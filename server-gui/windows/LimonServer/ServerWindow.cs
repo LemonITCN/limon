@@ -206,7 +206,7 @@ internal sealed class ServerWindow : Window
         if (shape == lastShape) return;
         lastShape = shape;
         col.Children.Clear();
-        var logo = new Image { Source = AppIcon.Image, Width = 40, Height = 40 };
+        var logo = Mascot.Image(44);
         col.Children.Add(K.Bar(logo, K.Col(2, K.Title("Limon Server", 18), K.Muted(version.Length > 0 ? "版本 " + version : "", 12)), busy ? K.Spinner(18) : null, 12));
 
         var running = server.Running || svc == ServiceControllerStatus.Running;

@@ -86,7 +86,7 @@ internal sealed class Sidebar : Border
         list.Children.Clear();
         if (s.Sessions.Count == 0)
         {
-            list.Children.Add(K.Margin(K.Muted("还没有会话", 13), 12, 12, 0, 0));
+            list.Children.Add(K.Margin(Mascot.Empty("还没有会话，点上面的「新会话」开始", null, 56), 0, 24, 0, 0));
             return;
         }
         string? group = null;
@@ -116,10 +116,16 @@ internal sealed class Sidebar : Border
             "error" => K.Dot(Th.Danger, 8),
             _ => null,
         };
-        var agent = s.Agent(ss["agent_id"] as string);
+        // 徽标：自定义智能体用它的色块，默认智能体（没有 agent_id）用柠檬宝宝；定时任务建的会话后面再跟一个时钟
+        var agentId = ss["agent_id"] as string;
+        var agent = s.Agent(agentId);
         UIElement? lead = agent != null ? K.Tip(AgentStyle.Badge(agent.Str("icon"), agent.Str("color"), 16), agent.Str("name"))
-            : ss.Str("source") == "task" ? K.Tip(K.Icon("clock", 13, Th.Text2), "定时任务") : null;
-        if (agent != null && ss.Str("source") == "task") lead = K.Row(4, lead, K.Tip(K.Icon("clock", 13, Th.Text2), "定时任务"));
+            : string.IsNullOrEmpty(agentId) ? AgentStyle.MascotBadge(16) : null;
+        if (ss.Str("source") == "task")
+        {
+            var clock = K.Tip(K.Icon("clock", 13, Th.Text2), "定时任务");
+            lead = lead == null ? clock : K.Row(4, lead, clock);
+        }
         var head = K.Bar(lead, title, K.Row(6, mark, K.Text(Fmt.Time(ss.Long("updated_at")), 12, Th.Text3)), 6);
 
         // 预览：引用的 worker（最多 2 个，多的 +n）+ 最后一条

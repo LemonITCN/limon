@@ -35,7 +35,7 @@ internal sealed class WorkersPage : Page
         var ws = S.Workers.Values.OrderByDescending(w => w.Bool("online")).ThenBy(w => w.Str("name")).ToList();
         if (ws.Count == 0)
         {
-            list.Children.Add(K.Empty("laptop", "还没有分配给你的 worker。请管理员在后台添加 worker 并分配给你。"));
+            list.Children.Add(Mascot.Empty("还没有分配给你的 worker。请管理员在后台添加 worker 并分配给你。"));
             return;
         }
         var col = new StackPanel();

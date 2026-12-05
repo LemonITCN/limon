@@ -51,7 +51,7 @@ internal static class Program
         catch (Exception e) { return "加载失败（" + (e.InnerException ?? e).Message + "）"; }
     }
 
-    /// <summary>--selftest：不开窗口，检查控件模板能解析、全部图标路径能解析、内核能加载（构建后在 Windows 上跑）</summary>
+    /// <summary>--selftest：不开窗口，检查控件模板能解析、全部图标路径能解析、柠檬宝宝图片能加载、内核能加载（构建后在 Windows 上跑）</summary>
     private static int SelfTest()
     {
         var bad = new List<string>();
@@ -69,6 +69,16 @@ internal static class Program
         foreach (var n in new[] { "paperclip", "upload", "hard-drive", "house", "folder-up", "file", "arrow-left", "eye-off" })
         {
             try { AgentStyle.Geometry(n); } catch (Exception e) { bad.Add($"图标 {n}：{e.Message}"); }
+        }
+        // 吉祥物柠檬宝宝：每个尺寸的 PNG 都在且能解码成对应像素
+        foreach (var px in Mascot.Sizes)
+        {
+            try
+            {
+                var b = Mascot.Decode(px);
+                if (b.PixelWidth != px || b.PixelHeight != px) bad.Add($"柠檬宝宝 {px}：尺寸是 {b.PixelWidth}×{b.PixelHeight}");
+            }
+            catch (Exception e) { bad.Add($"柠檬宝宝 {px}（{Mascot.FilePath(px)}）：{e.Message}"); }
         }
         try { LimonClientMethods.CoreVersion(); } catch (Exception e) { bad.Add("内核：" + (e.InnerException ?? e).Message); }
         foreach (var b in bad) Console.Error.WriteLine(b);

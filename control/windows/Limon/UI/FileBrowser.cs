@@ -79,7 +79,7 @@ internal sealed class FileBrowser : Window
         col.Children.Add(K.Margin(K.Title("选择电脑", 15), 4, 0, 0, 10));
         var list = s.Workers.Values.Where(w => w.Bool("online"))
             .OrderByDescending(w => sessionWorkers.Contains(w.Str("id"))).ThenBy(w => w.Str("name")).ToList();
-        if (list.Count == 0) col.Children.Add(K.Empty("laptop", "没有在线的 worker"));
+        if (list.Count == 0) col.Children.Add(Mascot.Empty("没有在线的 worker", null, 56));
         foreach (var w in list)
         {
             var id = w.Str("id");

@@ -114,6 +114,9 @@ internal static class AgentStyle
         };
     }
 
-    /// <summary>默认智能体 Limon 的徽标（柠檬黄底）</summary>
-    public static Border DefaultBadge(double size = 28) => Badge("sparkles", "lemon", size);
+    /// <summary>默认智能体 Limon 的徽标：柠檬宝宝（透明底，与 Badge 同尺寸占位，悬停显示「Limon」）</summary>
+    public static FrameworkElement MascotBadge(double size = 28) => Mascot.Image(size, "Limon");
+
+    /// <summary>智能体对应的回复者信息，传给对话渲染器 setAssistant（docs/renderer.md）：默认智能体只传名字，自定义智能体带颜色名</summary>
+    public static JObj Assistant(JObj? agent) => agent == null ? Json.O("name", "Limon") : Json.O("name", agent.Str("name"), "color", agent.Str("color") is { Length: > 0 } c ? c : "lemon");
 }

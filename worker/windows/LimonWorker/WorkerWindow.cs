@@ -128,7 +128,7 @@ internal sealed class WorkerWindow : Window
         if (!force && shape == lastShape) return;
         lastShape = shape;
         col.Children.Clear();
-        var logo = new Image { Source = AppIcon.Image, Width = 40, Height = 40 };
+        var logo = Mascot.Image(44);
         col.Children.Add(K.Bar(logo, K.Col(2, K.Title("Limon Worker", 18), K.Muted("版本 " + (status?.Version ?? ""), 12)), busy ? K.Spinner(18) : null, 12));
         if (error != null)
         {

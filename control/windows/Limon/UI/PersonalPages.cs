@@ -44,7 +44,7 @@ internal static class PersonalPages
             var mine = s.Agents.Where(a => a.Bool("editable")).ToList();
             var sys = s.Agents.Where(a => !a.Bool("editable")).ToList();
             var rows = new StackPanel();
-            if (mine.Count == 0) rows.Children.Add(K.Margin(K.Muted("还没有自己的智能体", 13), 14, 12, 14, 12));
+            if (mine.Count == 0) rows.Children.Add(K.Margin(Mascot.Inline("还没有自己的智能体"), 14, 12, 14, 12));
             foreach (var a in mine) AddRow(rows, Row(a));
             col.Children.Add(List(rows));
             if (sys.Count > 0)
@@ -118,7 +118,7 @@ internal static class PersonalPages
             var mine = list.Where(k => k.Bool("editable")).ToList();
             var sys = list.Where(k => !k.Bool("editable")).ToList();
             var rows = new StackPanel();
-            if (mine.Count == 0) rows.Children.Add(K.Margin(K.Muted("还没有自己的 Skill", 13), 14, 12, 14, 12));
+            if (mine.Count == 0) rows.Children.Add(K.Margin(Mascot.Inline("还没有自己的 Skill"), 14, 12, 14, 12));
             foreach (var k in mine) AddRow(rows, Row(k));
             col.Children.Add(List(rows));
             if (sys.Count > 0)
@@ -263,7 +263,7 @@ internal static class PersonalPages
                     .OrderByDescending(m => m.Bool("pinned")).ThenByDescending(m => m.Long("updated_at")).ToList();
                 listHost.Children.Clear();
                 var rows = new StackPanel();
-                if (list.Count == 0) rows.Children.Add(K.Margin(K.Muted(query.Length > 0 || type.Length > 0 || owner.Length > 0 ? "没有符合条件的记忆" : "还没有记忆", 13), 14, 12, 14, 12));
+                if (list.Count == 0) rows.Children.Add(K.Margin(Mascot.Inline(query.Length > 0 || type.Length > 0 || owner.Length > 0 ? "没有符合条件的记忆" : "还没有记忆"), 14, 12, 14, 12));
                 foreach (var m in list) AddRow(rows, Row(m));
                 listHost.Children.Add(List(rows));
             }

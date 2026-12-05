@@ -112,8 +112,11 @@ internal sealed class SettingsPage : Page
         // 关于
         var serverVersion = K.Text("", 13.5, Th.Text2);
         var updateRow = new ContentControl { Content = K.Btn("检查更新", () => W.Updater?.CheckNow(true)) };
+        // 头一行：柠檬宝宝 + 名字 + 版本号
+        var brand = K.Bar(Mascot.Image(52), K.Col(2, K.Text("Limon", 15, bold: true), K.Text("版本 " + AppInfo.Version, 12.5, Th.Text2)), null, 14);
+        brand.Margin = new Thickness(14, 12, 14, 12);
         col.Children.Add(K.Margin(K.Section("关于",
-            K.SettingRow("版本", K.Text(AppInfo.Version, 13.5, Th.Text2)),
+            brand,
             K.SettingRow("服务器", K.Row(4, K.Text(s.Api.Server, 12.5, Th.Text2), K.IconBtn("copy", "复制", () => W.ShowToast(Ui.CopyText(s.Api.Server) ? "已复制" : "复制失败"), 14))),
             K.SettingRow("服务器版本", serverVersion),
             K.SettingRow("检查更新", updateRow),

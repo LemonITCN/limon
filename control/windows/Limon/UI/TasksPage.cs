@@ -40,7 +40,7 @@ internal sealed class TasksPage : Page
         list.Children.Clear();
         if (tasks.Count == 0)
         {
-            list.Children.Add(K.Empty("calendarClock", "还没有定时任务", K.Btn("新建定时任务", () => W.Navigate(new TaskEditPage(null)), "primary", "plus")));
+            list.Children.Add(Mascot.Empty("还没有定时任务", K.Btn("新建定时任务", () => W.Navigate(new TaskEditPage(null)), "primary", "plus")));
             return;
         }
         var col = new StackPanel();

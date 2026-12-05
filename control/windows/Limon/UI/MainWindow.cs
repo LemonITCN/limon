@@ -157,7 +157,7 @@ internal sealed class MainWindow : Window
     /// <summary>有令牌后：取 me，按需改密码 / 锁定 / 解锁，再进主界面</summary>
     private async Task Boot(Api api)
     {
-        content.Content = K.Empty("hourglass", "正在连接服务器…");
+        content.Content = Mascot.Empty("正在连接服务器…", K.Spinner(18), 88);
         JObj me;
         try
         {
@@ -301,6 +301,9 @@ internal sealed class MainWindow : Window
 
     private void BuildShell()
     {
+        // 这几个常驻容器会被放进新外壳：先从旧外壳里摘下来（不然换外观重建时报「已经是另一个元素的逻辑子元素」）
+        foreach (FrameworkElement e in new FrameworkElement[] { sidebarDock, pageHost, headerTitle, headerActions, rightDock, overlay, overlayPanel })
+            if (e.Parent is Panel p) p.Children.Remove(e);
         sidebar = new Sidebar(this);
         Chat = new ChatHost(this);
         shell = new Grid();

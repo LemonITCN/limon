@@ -72,7 +72,7 @@ internal sealed class NotificationsPage : Page
         list.Children.Clear();
         if (items.Count == 0)
         {
-            list.Children.Add(K.Empty("bell", "没有通知"));
+            list.Children.Add(Mascot.Empty("没有通知"));
             return;
         }
         var col = new StackPanel();

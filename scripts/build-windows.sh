@@ -144,8 +144,14 @@ if [ "$MODE" = cross ]; then
   for d in "Limon" "Limon Worker" "Limon Server"; do cp "$LLVM_MINGW/x86_64-w64-mingw32/bin/libunwind.dll" "$OUT/$d/"; done
 fi
 [ -f "$OUT/Limon/Resources/renderer/renderer.html" ] || { echo "发布目录里缺少 renderer.html" >&2; exit 1; }
+# 吉祥物柠檬宝宝的 PNG（assets/brand，由 csproj 链接复制进 Resources\），三个应用都用
+for d in "Limon" "Limon Worker" "Limon Server"; do
+  for px in 32 48 64 96 128 192 256 512; do
+    [ -f "$OUT/$d/Resources/limon-mascot-$px.png" ] || { echo "发布目录 $d 里缺少 Resources/limon-mascot-$px.png" >&2; exit 1; }
+  done
+done
 ls -l "$OUT/Limon" "$OUT/Limon Worker" "$OUT/Limon Server"
-# Windows 上跑客户端自检：控件模板、全部图标路径、内核加载（不开窗口）
+# Windows 上跑客户端自检：控件模板、全部图标路径、柠檬宝宝图片、内核加载（不开窗口）
 if command -v powershell.exe >/dev/null 2>&1; then
   "$OUT/Limon/Limon.exe" --selftest
 fi

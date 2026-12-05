@@ -64,6 +64,8 @@
     <None Include="Resources\**\*" CopyToOutputDirectory="PreserveNewest" />
     <!-- 图标由 scripts/brand/gen-brand.py 生成（assets/brand），托盘与通知用多尺寸的 ico 文件 -->
     <None Include="..\..\..\assets\brand\limon.ico" Link="Resources\limon.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 吉祥物柠檬宝宝（透明底 PNG，界面里按尺寸挑一张，Shared/Mascot.cs） -->
+    <None Include="..\..\..\assets\brand\limon-mascot-*.png" Link="Resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Target Name="CheckGeneratedBindings" BeforeTargets="CoreCompile">

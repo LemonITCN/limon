@@ -222,7 +222,7 @@ internal sealed class ChatPage : Page
     {
         var s = S;
         var a = AgentDef;
-        var root = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Width = 560, Margin = new Thickness(16) };
+        var root = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 560, Margin = new Thickness(16) };
 
         // 智能体：可换行的卡片
         if (s.Agents.Count > 0)
@@ -233,9 +233,10 @@ internal sealed class ChatPage : Page
             root.Children.Add(wrap);
         }
 
-        UIElement logo = a == null ? new Image { Source = AppIcon.Image, Width = 44, Height = 44 } : AgentStyle.Badge(a.Str("icon"), a.Str("color"), 44);
-        root.Children.Add(K.Margin((FrameworkElement)logo, 0, 0, 0, 12));
-        ((FrameworkElement)logo).HorizontalAlignment = HorizontalAlignment.Center;
+        // 默认 Limon：开场白上方放大号柠檬宝宝；自定义智能体：它自己的图标色块
+        FrameworkElement logo = a == null ? Mascot.Image(96) : AgentStyle.Badge(a.Str("icon"), a.Str("color"), 48);
+        logo.HorizontalAlignment = HorizontalAlignment.Center;
+        root.Children.Add(K.Margin(logo, 0, 0, 0, a == null ? 10 : 14));
         var greeting = a?.Str("greeting") is { Length: > 0 } g ? g : a == null ? "有什么可以帮你？" : a.Str("name");
         root.Children.Add(K.Margin(new TextBlock { Text = greeting, FontSize = a?.Str("greeting").Length > 0 ? 15 : 18, FontWeight = a?.Str("greeting").Length > 0 ? FontWeights.Normal : FontWeights.SemiBold, Foreground = Th.Text, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 480 }, 0, 0, 0, 18));
 
@@ -253,7 +254,7 @@ internal sealed class ChatPage : Page
             }, new Thickness(14, 10, 14, 10));
             b.Background = Th.Bg2;
             b.Margin = new Thickness(0, 0, 0, 8);
-            b.Width = 420;
+            b.MaxWidth = 420;
             root.Children.Add(b);
         }
 
@@ -274,7 +275,7 @@ internal sealed class ChatPage : Page
     private FrameworkElement AgentCard(JObj? a)
     {
         var selected = (a?.Str("id")) == agentId;
-        UIElement badge = a == null ? new Image { Source = AppIcon.Image, Width = 30, Height = 30 } : AgentStyle.Badge(a.Str("icon"), a.Str("color"), 30);
+        UIElement badge = a == null ? AgentStyle.MascotBadge(30) : AgentStyle.Badge(a.Str("icon"), a.Str("color"), 30);
         var name = K.Text(a == null ? "Limon" : a.Str("name"), 13, bold: true);
         var desc = K.Text(a == null ? "默认智能体" : a.Str("description"), 11.5, Th.Text2);
         var head = K.Row(4, name, a?.Str("scope") == "global" ? K.Chip("系统") : null);
@@ -331,6 +332,7 @@ internal sealed class ChatPage : Page
         Chat.ClearPending();
         Chat.ApplyTheme();
         Chat.Call("clear");
+        PushAssistant();
     }
 
     /// <summary>网页（重新）就绪：重推主题、worker 名字、消息</summary>
@@ -351,10 +353,14 @@ internal sealed class ChatPage : Page
 
     private void PushAll()
     {
+        PushAssistant();
         Chat.Call("setMessages", Json.A(all), hasMore);
         Chat.Call("setBusy", busy);
         Chat.Call("setPendingConfirm", session?.Obj("pending_confirm"));
     }
+
+    /// <summary>回复者头像与名字（渲染器 setAssistant）：默认智能体是柠檬宝宝「Limon」，自定义智能体是它的名字与颜色。clear 不会重置，切换会话都要重推</summary>
+    private void PushAssistant() => Chat.Call("setAssistant", AgentStyle.Assistant(AgentDef));
 
     /// <summary>取 before 之前最近的一页消息（按 seq 正序）</summary>
     private async Task<List<JObj>> FetchPage(string sid, long before)
@@ -479,6 +485,7 @@ internal sealed class ChatPage : Page
             if (PresetAgent != null && agentId == null && S.Agent(PresetAgent) is { } pa) ApplyAgent(pa);
             ShowEmpty();
         }
+        else PushAssistant();
         RefreshHeader();
     }
 

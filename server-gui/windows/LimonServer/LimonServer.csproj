@@ -48,5 +48,7 @@
   <ItemGroup>
     <Compile Include="..\..\..\control\windows\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
     <None Include="..\..\..\assets\brand\limon-server.ico" Link="Resources\limon-server.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 吉祥物柠檬宝宝（透明底 PNG，界面里按尺寸挑一张，Shared/Mascot.cs） -->
+    <None Include="..\..\..\assets\brand\limon-mascot-*.png" Link="Resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

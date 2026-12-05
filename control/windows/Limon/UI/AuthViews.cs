@@ -8,18 +8,19 @@ namespace Limon;
 /// <summary>登录前后的整页视图：登录（含验证码 / 恢复码）、强制改密码、解锁（docs/ui.md 3.1、3.2）。</summary>
 internal static class AuthViews
 {
-    /// <summary>居中卡片：Limon 图标 + 标题 + 内容</summary>
+    /// <summary>居中卡片：柠檬宝宝 + 标题 + 内容。窗口拖窄时卡片跟着收窄（最宽 360）</summary>
     private static FrameworkElement Shell(string title, UIElement content, string? subtitle = null)
     {
-        var logo = new Image { Source = AppIcon.Image, Width = 56, Height = 56, HorizontalAlignment = HorizontalAlignment.Center };
+        var logo = Center(Mascot.Image(88));
+        logo.Margin = new Thickness(0, 0, 0, 8);
         var head = K.Col(6, logo, Center(K.Title(title, 20)), subtitle == null ? null : Center(K.Muted(subtitle, 13)));
         var col = K.Col(22, head, content);
-        col.Width = 360;
+        col.MaxWidth = 360;
         var bg = new Grid { Background = Th.Bg };
         bg.Children.Add(new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false,
-            Content = new Border { Child = col, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 40, 24, 40) },
+            Content = new Border { Child = col, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24, 40, 24, 40) },
         });
         return bg;
     }

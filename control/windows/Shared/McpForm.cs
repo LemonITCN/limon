@@ -40,7 +40,7 @@ internal static class McpViews
         host.Children.Clear();
         if (list.Count == 0)
         {
-            host.Children.Add(K.Margin(K.Muted("还没有 MCP 服务器", 13), 4, 0, 0, 0));
+            host.Children.Add(K.Margin(Mascot.Inline("还没有 MCP 服务器"), 4, 0, 0, 0));
             return;
         }
         var col = new StackPanel();
