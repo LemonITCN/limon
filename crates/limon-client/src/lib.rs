@@ -79,6 +79,28 @@ pub fn unlock_message(token_id: String, nonce: String) -> Vec<u8> {
     format!("limon-unlock-v1|{token_id}|{nonce}").into_bytes()
 }
 
+/// 发布清单里的一个文件。
+#[derive(uniffi::Record)]
+pub struct ReleaseFile {
+    pub name: String,
+    pub sha256: String,
+}
+
+/// 校验发布签名清单（`SHA256SUMS.txt` 原文与 `.<组件>.sig` 内容），通过后返回文件清单。
+/// `component` 为 server / worker / control，用编进内核的对应公钥。
+#[uniffi::export]
+pub fn verify_release(component: String, sums: String, signature: String) -> Result<Vec<ReleaseFile>, LimonError> {
+    let c = limon_proto::release::Component::parse(&component).ok_or_else(|| LimonError::Invalid { message: "组件不对".into() })?;
+    limon_crypto::verify_release(&limon_update::public_key(c), sums.as_bytes(), &signature).map_err(|_| LimonError::Invalid { message: "发布签名不对".into() })?;
+    Ok(limon_crypto::parse_sums(&sums).into_iter().map(|(sha256, name)| ReleaseFile { name, sha256 }).collect())
+}
+
+/// 计算 SHA-256（十六进制），给下载后核对用。
+#[uniffi::export]
+pub fn sha256_hex(data: Vec<u8>) -> String {
+    limon_crypto::sha256_hex(&data)
+}
+
 /// 事件流回调。
 #[uniffi::export(with_foreign)]
 pub trait EventListener: Send + Sync {

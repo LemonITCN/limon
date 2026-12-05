@@ -22,6 +22,7 @@ bindgen = ["uniffi/cli"]
 limon-proto.workspace = true
 limon-net.workspace = true
 limon-crypto.workspace = true
+limon-update.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true

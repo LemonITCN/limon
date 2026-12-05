@@ -1,0 +1,10 @@
+.gradle/
+build/
+/local.properties
+.idea/
+*.iml
+.DS_Store
+.kotlin/
+captures/
+# 渲染器由 scripts/build-android.sh 从 control/shared/renderer 复制进来，不进 git
+/app/src/main/assets/renderer.html
