@@ -353,11 +353,8 @@ impl Db {
             c.execute_batch(SCHEMA)?;
         }
         let mgr = SqliteConnectionManager::file(path).with_init(|c| c.execute_batch("PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;"));
-        let pool = r2d2::Pool::builder().max_size(8).build(mgr)?;
-        {
-            let c = pool.get()?;
-            c.execute_batch(SCHEMA)?;
-        }
+        // 连接按需创建：一开始就并发建 8 个连接，Windows 上会在启动时报几条 database is locked
+        let pool = r2d2::Pool::builder().max_size(8).min_idle(Some(1)).build(mgr)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

@@ -177,6 +177,31 @@ pub fn read_run_info(data_dir: &Path) -> Option<RunInfo> {
     serde_json::from_slice(&std::fs::read(run_info_path(data_dir)).ok()?).ok()
 }
 
+/// 服务的数据目录只有管理员 / root 能读；不带初始化网址的运行信息另存一份到安装目录，普通用户（托盘应用）也能读。
+fn public_info_path() -> Option<PathBuf> {
+    Some(platform::config_path()?.with_file_name("run-info.public.json"))
+}
+
+/// 以系统服务运行时写公开的运行信息（去掉初始化网址）。
+pub fn write_public_run_info(data_dir: &Path, info: &RunInfo) {
+    if service_data_dir().as_deref() != Some(data_dir) || query().is_none() {
+        return;
+    }
+    let Some(p) = public_info_path() else { return };
+    let mut i = info.clone();
+    i.setup_url = None;
+    if let Ok(b) = serde_json::to_vec_pretty(&i) {
+        let tmp = p.with_extension("json.tmp");
+        if std::fs::write(&tmp, b).and_then(|_| std::fs::rename(&tmp, &p)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+fn read_public_run_info() -> Option<RunInfo> {
+    serde_json::from_slice(&std::fs::read(public_info_path()?).ok()?).ok()
+}
+
 /// 等服务器写出这次启动的运行信息。服务已经停下（启动失败）时提前返回。
 fn wait_started(data_dir: &Path, since_ms: i64, timeout: Duration) -> anyhow::Result<RunInfo> {
     let start = std::time::Instant::now();
@@ -393,6 +418,45 @@ pub fn print_status(data_dir: &Path, fallback_address: &str, admins: Option<i64>
         }
         None => println!("客户端填写的服务器地址：{fallback_address}"),
     }
+}
+
+/// status --json：给托盘应用等程序读。数据目录读不了时用公开的运行信息（没有初始化网址）。
+pub fn status_json(data_dir: &Path, fallback_address: &str, admins: Option<i64>) -> serde_json::Value {
+    let st = query();
+    let readable = read_run_info(data_dir);
+    let has_info = readable.is_some();
+    let info = readable.or_else(|| if st.is_some() { read_public_run_info() } else { None }).map(|mut i| {
+        if admins.unwrap_or(0) > 0 {
+            i.setup_url = None;
+        }
+        i
+    });
+    let state = st.as_ref().map(|s| match s {
+        SvcState::Running(_) => "running",
+        SvcState::Starting => "starting",
+        SvcState::Stopping => "stopping",
+        SvcState::Stopped => "stopped",
+        SvcState::Failed => "failed",
+        SvcState::Paused => "paused",
+    });
+    serde_json::json!({
+        "version": limon_proto::version(),
+        "service": {
+            "installed": st.is_some(),
+            "name": platform::SERVICE_NAME,
+            "state": state,
+            "pid": match st { Some(SvcState::Running(p)) => p, _ => None },
+            "autostart": autostart(),
+            "exe": st.is_some().then(|| platform::installed_exe().display().to_string()),
+        },
+        "data_dir": data_dir.display().to_string(),
+        "run_info_readable": has_info,
+        "admins": admins,
+        "address": info.as_ref().map(|i| i.address.clone()).unwrap_or_else(|| fallback_address.to_string()),
+        "setup_url": info.as_ref().and_then(|i| i.setup_url.clone()),
+        "started_at": info.as_ref().map(|i| i.started_at),
+        "running_version": info.as_ref().map(|i| i.version.clone()),
+    })
 }
 
 /// 自动升级要替换的程序：装了服务就换服务用的那一份。

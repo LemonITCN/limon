@@ -25,7 +25,7 @@
 | POST | `/api/auth/lock` | 当前令牌进入锁定态（`launch` 模式冷启动时调；其他模式无效果） |
 | POST | `/api/auth/unlock` | `{code}` |
 | POST | `/api/auth/unlock/challenge` | → `{nonce, token_id}` |
-| POST | `/api/auth/unlock/biometric` | `{key_id, nonce, signature}`（signature 为 DER 编码的 ECDSA，base64） |
+| POST | `/api/auth/unlock/biometric` | `{key_id, nonce, signature}`（base64；P-256 密钥为 DER 或 r‖s 的 ECDSA，RSA 密钥为 PKCS#1 v1.5 SHA-256） |
 | GET | `/api/me` | → `Me`（锁定时也能调） |
 | PATCH | `/api/me` | `{display_name?, email?}` |
 | POST | `/api/me/password` | `{old_password, new_password}` |
@@ -33,7 +33,7 @@
 | POST | `/api/me/totp/enable` | `{code}` → `{recovery_codes}` |
 | POST | `/api/me/totp/disable` | `{password, code}` |
 | PUT | `/api/me/security` | `{twofa_mode: off/login/launch, launch_method: totp/biometric, lock_after_s}`（`login`/`launch` 要先启用 TOTP） |
-| POST | `/api/me/biometric-keys` | `{public_key, label}`（P-256 未压缩点 65 字节或 SPKI DER，base64）→ `{key_id}` |
+| POST | `/api/me/biometric-keys` | `{public_key, label}`（base64：P-256 未压缩点 65 字节或 SPKI DER；Windows Hello 为 RSA 2048–4096 位的 SPKI DER）→ `{key_id}` |
 | DELETE | `/api/me/biometric-keys/{id}` | |
 | GET | `/api/me/tokens` | 登录的设备列表（`current` 标出本机） |
 | DELETE | `/api/me/tokens/{id}` | |

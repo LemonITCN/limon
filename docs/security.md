@@ -35,7 +35,7 @@
   - 服务器给每个令牌记「最近活跃时间」（每个请求、事件流连接期间每 30 秒的心跳都算）。超过用户设定的锁定时间（默认 5 分钟，可选 1 / 5 / 15 / 60 分钟）没有活动，令牌进入锁定态。
   - 客户端冷启动时先调 `POST /api/auth/lock`，所以每次打开 App 都要解锁。
   - 锁定的令牌除了解锁、注销、`GET /api/me` 之外的接口一律返回 423 `locked`，事件流收到 `locked` 后断开。
-  - 解锁：TOTP（`/api/auth/unlock`），或生物识别：服务器给一次性挑战（60 秒），客户端用安全硬件里的 P-256 密钥签 `limon-unlock-v1|<令牌ID>|<挑战>`，密钥只能在生物识别通过后使用（iOS / macOS `biometryCurrentSet`，Android `setUserAuthenticationRequired(true)` + `BIOMETRIC_STRONG`，鸿蒙 HUKS 用户认证，Windows Hello `KeyCredentialManager`）。生物识别密钥绑定令牌（一台设备一把），令牌注销时一起作废。设备没有可用的生物识别时只能用 TOTP。
+  - 解锁：TOTP（`/api/auth/unlock`），或生物识别：服务器给一次性挑战（60 秒），客户端用安全硬件里的密钥（P-256；Windows Hello 为 RSA-2048，PKCS#1 v1.5 SHA-256）签 `limon-unlock-v1|<令牌ID>|<挑战>`，密钥只能在生物识别通过后使用（iOS / macOS `biometryCurrentSet`，Android `setUserAuthenticationRequired(true)` + `BIOMETRIC_STRONG`，鸿蒙 HUKS 用户认证，Windows Hello `KeyCredentialManager`）。生物识别密钥绑定令牌（一台设备一把），令牌注销时一起作废。设备没有可用的生物识别时只能用 TOTP。
 - 两步验证模式 `login`：只在登录时要验证码。
 
 ### 2.4 Web 管理后台

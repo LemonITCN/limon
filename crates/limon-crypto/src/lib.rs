@@ -211,6 +211,37 @@ pub fn normalize_p256(public: &[u8]) -> Result<Vec<u8>> {
     Ok(vk.to_encoded_point(false).as_bytes().to_vec())
 }
 
+// ---------- 生物识别密钥（P-256 或 Windows Hello 的 RSA） ----------
+
+/// 规范化生物识别公钥（存库用）：P-256 存 65 字节未压缩点；RSA（Windows Hello，2048–4096 位）存 SPKI DER。
+pub fn normalize_bio_key(public: &[u8]) -> Result<Vec<u8>> {
+    if let Ok(k) = normalize_p256(public) {
+        return Ok(k);
+    }
+    use rsa::pkcs1::DecodeRsaPublicKey;
+    use rsa::pkcs8::{DecodePublicKey, EncodePublicKey};
+    use rsa::traits::PublicKeyParts;
+    let k = rsa::RsaPublicKey::from_public_key_der(public).or_else(|_| rsa::RsaPublicKey::from_pkcs1_der(public)).map_err(|_| anyhow!("公钥无效（需要 P-256 或 RSA）"))?;
+    let bits = k.n().bits();
+    if !(2048..=4096).contains(&bits) {
+        bail!("RSA 公钥需要 2048–4096 位");
+    }
+    Ok(k.to_public_key_der().map_err(|_| anyhow!("公钥无效"))?.as_bytes().to_vec())
+}
+
+/// 校验生物识别签名：65 字节公钥按 P-256 ECDSA，其余按 RSA PKCS#1 v1.5 SHA-256。
+pub fn verify_bio(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<()> {
+    if public.len() == 65 || public.len() == 33 {
+        return verify_p256(public, msg, sig);
+    }
+    use rsa::pkcs8::DecodePublicKey;
+    use rsa::signature::Verifier as _;
+    let k = rsa::RsaPublicKey::from_public_key_der(public).map_err(|_| anyhow!("公钥无效"))?;
+    let vk = rsa::pkcs1v15::VerifyingKey::<sha2::Sha256>::new(k);
+    let s = rsa::pkcs1v15::Signature::try_from(sig).map_err(|_| anyhow!("签名格式不对"))?;
+    vk.verify(msg, &s).map_err(|_| anyhow!("签名不对"))
+}
+
 // ---------- 发布签名 ----------
 
 /// 签名清单：对 `SHA256SUMS.txt` 原文签名，签名文件内容是 base64。
@@ -272,5 +303,22 @@ mod tests {
         verify_p256(&pk, b"msg", sig.to_der().as_bytes()).unwrap();
         verify_p256(&pk, b"msg", &sig.to_bytes()).unwrap();
         assert!(verify_p256(&pk, b"x", &sig.to_bytes()).is_err());
+        assert_eq!(normalize_bio_key(&pk).unwrap(), pk);
+        verify_bio(&pk, b"msg", sig.to_der().as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn rsa_bio_verify() {
+        use rsa::pkcs8::EncodePublicKey;
+        use rsa::signature::{SignatureEncoding, Signer as _};
+        let sk = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 2048).unwrap();
+        let spki = sk.to_public_key().to_public_key_der().unwrap().as_bytes().to_vec();
+        let pk = normalize_bio_key(&spki).unwrap();
+        let signer = rsa::pkcs1v15::SigningKey::<sha2::Sha256>::new(sk);
+        let sig = signer.sign(b"limon-unlock-v1|t|n").to_vec();
+        verify_bio(&pk, b"limon-unlock-v1|t|n", &sig).unwrap();
+        assert!(verify_bio(&pk, b"other", &sig).is_err());
+        let small = rsa::RsaPrivateKey::new(&mut rand::rngs::OsRng, 1024).unwrap();
+        assert!(normalize_bio_key(small.to_public_key().to_public_key_der().unwrap().as_bytes()).is_err());
     }
 }

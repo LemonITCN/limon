@@ -6,6 +6,7 @@ use anyhow::{bail, Context, Result};
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg_attr(windows, allow(dead_code))]
 pub const LABEL: &str = "cn.lemonit.limon.worker";
 #[cfg(windows)]
 const TASK: &str = "Limon Worker";
@@ -139,8 +140,8 @@ pub fn install(system: bool) -> Result<()> {
     }
     #[cfg(windows)]
     {
-        let tr = format!("\"{}\" run", exe.display());
-        std::env::set_var("LIMON_WORKER_DATA", &data);
+        // 数据目录：SYSTEM 运行时自动用系统目录，用户运行时用用户目录（config::data_dir）。
+        let tr = format!("\"{}\" run --supervised", exe.display());
         let mut c = Command::new("schtasks");
         c.args(["/Create", "/F", "/TN", TASK, "/TR", &tr, "/RL", "HIGHEST"]);
         if system {

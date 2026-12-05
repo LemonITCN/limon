@@ -32,7 +32,11 @@ enum Cmd {
     /// 退出服务器（清除本地凭据）
     Leave,
     /// 前台运行
-    Run,
+    Run {
+        /// 由自启服务拉起（Windows 上会脱离控制台窗口）
+        #[arg(long, hide = true)]
+        supervised: bool,
+    },
     /// 查看状态
     Status {
         #[arg(long)]
@@ -139,6 +143,16 @@ fn init_log(dir: &std::path::Path, to_file: bool) {
     let _ = tracing_subscriber::registry().with(filter).with(console).with(file_layer).try_init();
 }
 
+/// Windows 计划任务拉起的控制台程序会在桌面弹黑窗口，关掉它进程就退出；被服务拉起时直接脱离控制台。
+#[cfg(windows)]
+fn detach_console() {
+    unsafe {
+        windows_sys::Win32::System::Console::FreeConsole();
+    }
+}
+#[cfg(not(windows))]
+fn detach_console() {}
+
 fn rt() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_multi_thread().enable_all().build()?)
 }
@@ -148,7 +162,11 @@ fn real_main() -> Result<()> {
     let dir = config::data_dir();
     match cli.cmd {
         None if std::io::stdin().is_terminal() && std::env::args_os().len() <= 1 => menu(&dir),
-        None | Some(Cmd::Run) => {
+        None | Some(Cmd::Run { .. }) => {
+            if matches!(cli.cmd, Some(Cmd::Run { supervised: true })) {
+                std::env::set_var("LIMON_SUPERVISED", "1");
+                detach_console();
+            }
             init_log(&dir, std::env::var("LIMON_SUPERVISED").is_ok());
             rt()?.block_on(run(dir))
         }

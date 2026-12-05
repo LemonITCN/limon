@@ -504,7 +504,7 @@ async fn unlock_biometric(State(st): State<St>, a: AuthAny, Json(req): Json<BioU
     let pk = pk.ok_or_else(|| ApiErr::invalid("这台设备没有登记生物识别，请用验证码"))?;
     let sig = limon_crypto::unb64(&req.signature).map_err(|_| ApiErr::invalid("签名格式不对"))?;
     let msg = format!("limon-unlock-v1|{}|{}", a.token_id, req.nonce);
-    limon_crypto::verify_p256(&pk, msg.as_bytes(), &sig).map_err(|_| ApiErr::invalid("生物识别验证失败"))?;
+    limon_crypto::verify_bio(&pk, msg.as_bytes(), &sig).map_err(|_| ApiErr::invalid("生物识别验证失败"))?;
     set_unlocked(&st, &a.token_id).await?;
     Ok(Json(json!({})))
 }
@@ -688,7 +688,7 @@ struct BioKeyReq {
 async fn add_bio_key(State(st): State<St>, a: Auth, Json(req): Json<BioKeyReq>) -> ApiResult<Json<Value>> {
     ensure(a.user.totp_enabled(), "请先启用两步验证")?;
     let raw = limon_crypto::unb64(&req.public_key).map_err(|_| ApiErr::invalid("公钥格式不对"))?;
-    let pk = limon_crypto::normalize_p256(&raw).map_err(|_| ApiErr::invalid("公钥无效（需要 P-256）"))?;
+    let pk = limon_crypto::normalize_bio_key(&raw).map_err(|e| ApiErr::invalid(e.to_string()))?;
     let id = new_id();
     let (uid, tid, label, now, id2) = (a.user.id.clone(), a.token_id.clone(), clip(&req.label, 60), now_ms(), id.clone());
     st.db

@@ -85,7 +85,11 @@ pub(crate) struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// 前台运行服务器（在终端里不带任何参数运行时进交互菜单）
-    Run,
+    Run {
+        /// 标准输入关闭时优雅退出（图形界面把服务器当子进程运行时用：界面退出、管道断开，服务器跟着停）
+        #[arg(long)]
+        stop_on_stdin_close: bool,
+    },
     /// 显示版本
     Version,
     /// 显示客户端地址与证书指纹
@@ -101,7 +105,11 @@ enum Cmd {
     /// 重启系统服务
     RestartService,
     /// 显示系统服务状态、客户端地址与初始化网址
-    Status,
+    Status {
+        /// 输出 JSON（给托盘应用读）
+        #[arg(long)]
+        json: bool,
+    },
     /// 由 Windows 服务管理器启动（内部使用）
     #[command(hide = true)]
     Service,
@@ -260,7 +268,7 @@ pub(crate) fn serve_ctx(cli: &Cli, default_dir: PathBuf) -> ServeCtx {
 fn real_main(double_click: bool) -> anyhow::Result<()> {
     let cli = Cli::parse();
     #[cfg(unix)]
-    if !matches!(cli.cmd, None | Some(Cmd::Run)) {
+    if !matches!(cli.cmd, None | Some(Cmd::Run { .. })) {
         unsafe {
             libc::signal(libc::SIGPIPE, libc::SIG_DFL);
         }
@@ -277,7 +285,7 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
             println!("limon-server {}", limon_proto::version());
             return Ok(());
         }
-        None | Some(Cmd::Run) => {
+        None | Some(Cmd::Run { .. }) => {
             init_logging(true, cli.log_file.as_deref())?;
             if double_click {
                 println!("Limon 服务器 {}，在这个窗口里前台运行，关闭窗口服务器就会停止。", limon_proto::version());
@@ -285,7 +293,17 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
                 println!("  .\\limon-server.exe install-service --public-host <你的域名或 IP>");
                 println!();
             }
-            return serve_blocking(serve_ctx(&cli, PathBuf::from(LOCAL_DATA_DIR)), shutdown_signal());
+            let stdin_close = matches!(cli.cmd, Some(Cmd::Run { stop_on_stdin_close: true }));
+            return serve_blocking(serve_ctx(&cli, PathBuf::from(LOCAL_DATA_DIR)), async move {
+                if stdin_close {
+                    tokio::select! {
+                        _ = shutdown_signal() => {}
+                        _ = stdin_closed() => tracing::info!("标准输入已关闭，正在停止"),
+                    }
+                } else {
+                    shutdown_signal().await
+                }
+            });
         }
         Some(Cmd::Service) => {
             #[cfg(not(windows))]
@@ -330,7 +348,12 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
             }
             return Ok(());
         }
-        Some(Cmd::Status) => {
+        Some(Cmd::Status { json: true }) => {
+            let v = service::status_json(&ctx.data_dir, &fallback_address(&ctx), admin_count(&ctx.data_dir));
+            println!("{}", serde_json::to_string_pretty(&v)?);
+            return Ok(());
+        }
+        Some(Cmd::Status { .. }) => {
             print_status(&ctx);
             return Ok(());
         }
@@ -403,6 +426,22 @@ pub(crate) async fn shutdown_signal() {
         }
     }
     tracing::info!("收到停止信号，正在停止");
+}
+
+/// 标准输入读到结尾（父进程退出或主动关闭管道）时返回。
+async fn stdin_closed() {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 256];
+        let mut stdin = std::io::stdin().lock();
+        while let Ok(n) = std::io::Read::read(&mut stdin, &mut buf) {
+            if n == 0 {
+                break;
+            }
+        }
+        let _ = tx.send(());
+    });
+    let _ = rx.await;
 }
 
 pub(crate) fn serve_blocking(ctx: ServeCtx, shutdown: impl Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
@@ -583,6 +622,7 @@ async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: imp
     if let Err(e) = service::write_run_info(&ctx.data_dir, &run_info) {
         tracing::warn!("写运行信息失败：{e}");
     }
+    service::write_public_run_info(&ctx.data_dir, &run_info);
 
     let stop = tokio_util::sync::CancellationToken::new();
     let stop2 = stop.clone();

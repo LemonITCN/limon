@@ -6,7 +6,7 @@
 |---|---|---|---|
 | **Limon**（control） | macOS、Windows、Linux、安卓、iOS、鸿蒙 | 对话、worker、定时任务、通知、设置（docs/ui.md） | `crates/limon-client`（uniffi 导出；鸿蒙经 napi 适配层） |
 | **Limon Worker**（有头版） | macOS（菜单栏）、Windows（托盘）、Linux（托盘 + GTK4 小窗口） | 加入服务器、显示连接状态、本机 MCP 列表与增删改、本机权限上限、装成登录自启、查看日志、macOS 引导「屏幕录制 / 辅助功能」授权 | 应用包里带 `limon-worker` 程序，界面调用它的命令行：`status --json`、`join <码>`、`leave`、`install-service`、`uninstall-service`、`restart-service`、`mcp list --json`、`mcp add …`、`mcp rm`、`mcp enable/disable`、`permission <级别>`、`logs`、`self-update`（见 worker/cli/src/main.rs）。服务运行时这些命令经本机控制接口生效 |
-| **Limon Server**（有头版） | macOS（菜单栏）、Windows（托盘）、Linux（托盘 + GTK4 小窗口） | 显示运行状态、启动 / 停止、后台运行（关窗口留托盘）、装成系统服务 / 卸载、设端口与对外地址、显示客户端地址（可复制）与初始化网址、打开管理网页 | 应用包里带 `limon-server` 程序：前台运行时由界面启动子进程 `limon-server run --data-dir <用户目录> --port <端口> --public-host <地址>` 并读它的输出；`status`、`install-service`（需管理员，macOS 用 osascript 提权、Windows 用 UAC runas、Linux 用 pkexec）、`uninstall-service`、`start-service`、`stop-service`；运行信息在数据目录 `run-info.json`（见 server/src/service/mod.rs 的 RunInfo：pid、version、address、setup_url） |
+| **Limon Server**（有头版） | macOS（菜单栏）、Windows（托盘）、Linux（托盘 + GTK4 小窗口） | 显示运行状态、启动 / 停止、后台运行（关窗口留托盘）、装成系统服务 / 卸载、设端口与对外地址、显示客户端地址（可复制）与初始化网址、打开管理网页 | 应用包里带 `limon-server` 程序：前台运行时由界面启动子进程 `limon-server run --stop-on-stdin-close --data-dir <用户目录> --port <端口> --public-host <地址>`，标准输入接管道，要停止时关掉管道（界面崩了服务器也跟着停），并读它的输出；`status --json`（服务状态、地址、初始化网址、版本；系统服务的数据目录普通用户读不了时，地址取自安装目录里不含初始化网址的 `run-info.public.json`）、`install-service`（需管理员，macOS 用 osascript 提权、Windows 用 UAC runas、Linux 用 pkexec）、`uninstall-service`、`start-service`、`stop-service`；运行信息在数据目录 `run-info.json`（见 server/src/service/mod.rs 的 RunInfo：pid、version、address、setup_url） |
 
 ## 内核 limon-client 用法（docs/api.md 是接口说明）
 
@@ -20,7 +20,7 @@ client.connectEvents(listener)                  // listener.onEvent(json) / onSt
 client.subscribe(sessionId) / unsubscribe(sessionId)
 normalizeServerAddress(s)、unlockMessage(tokenId, nonce)、coreVersion()
 ```
-错误是 `LimonError.Api{status, code, message}` / `Network{message}` / `Invalid{message}`，`message` 直接给用户看。`code` 为 `unauthorized` → 回登录页；`locked` → 显示解锁页；`password_change_required` → 改密码页。
+错误是 `LimonError.Api{status, code, reason}` / `Network{reason}` / `Invalid{reason}`，`reason` 直接给用户看。`code` 为 `unauthorized` → 回登录页；`locked` → 显示解锁页；`password_change_required` → 改密码页。
 
 生成绑定：`cargo build -p limon-client --features bindgen --bin uniffi-bindgen`，再 `target/<profile>/uniffi-bindgen generate --library <liblimon_client 动态库> --language swift|kotlin --out-dir …`。C# 用 uniffi-bindgen-cs（lemon-galaxy 仓库 tools/uniffi-bindgen-cs 有现成的，版本要和 uniffi 0.32 对应，可以复制到本仓库 tools/）。
 

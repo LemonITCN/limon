@@ -236,6 +236,48 @@ jobs:
             target/release/limon-worker.exe
           if-no-files-found: error
 
+  windows-apps:
+    name: Windows 应用（客户端、Worker、Server）
+    needs: [meta, web]
+    runs-on: windows-2025
+    env:
+      LIMON_VERSION: ${{ needs.meta.outputs.version }}
+      RUSTFLAGS: -C target-feature=+crt-static
+      LIMON_WINDOWS_CERT_PFX: ${{ secrets.LIMON_WINDOWS_CERT_PFX }}
+      LIMON_WINDOWS_CERT_PASSWORD: ${{ secrets.LIMON_WINDOWS_CERT_PASSWORD }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: server/web/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            tools/uniffi-bindgen-cs
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('control/windows/**/*.csproj', 'worker/windows/**/*.csproj', 'server-gui/windows/**/*.csproj') }}
+      - name: 核对签名证书
+        run: |
+          [ -n "$LIMON_WINDOWS_CERT_PFX" ] || { echo "缺少 Windows 签名证书 Secrets"; exit 1; }
+          scripts/ci-windows-sign.sh
+      - name: 编译、测试、签名、打包
+        run: scripts/build-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-windows
+          path: target/windows/*.zip
+          if-no-files-found: error
+
   apple:
     name: Apple 应用（Mac 三个 + iOS）
     needs: [meta, web]
@@ -382,7 +424,7 @@ jobs:
 
   release:
     name: 签名并发布
-    needs: [meta, test, cli-linux, cli-macos, cli-windows, apple, linux-gui, android]
+    needs: [meta, test, cli-linux, cli-macos, cli-windows, windows-apps, apple, linux-gui, android]
     if: needs.meta.outputs.publish == '1'
     runs-on: ubuntu-24.04
     permissions:
