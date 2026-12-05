@@ -19,9 +19,9 @@ pub type JsCallback = ThreadsafeFunction<String, Unknown<'static>, String, Statu
 
 fn to_js_err(e: LimonError) -> Error {
     let v = match e {
-        LimonError::Api { status, code, message } => serde_json::json!({ "kind": "api", "status": status, "code": code, "message": message }),
-        LimonError::Network { message } => serde_json::json!({ "kind": "network", "status": 0, "code": "", "message": message }),
-        LimonError::Invalid { message } => serde_json::json!({ "kind": "invalid", "status": 0, "code": "", "message": message }),
+        LimonError::Api { status, code, reason } => serde_json::json!({ "kind": "api", "status": status, "code": code, "message": reason }),
+        LimonError::Network { reason } => serde_json::json!({ "kind": "network", "status": 0, "code": "", "message": reason }),
+        LimonError::Invalid { reason } => serde_json::json!({ "kind": "invalid", "status": 0, "code": "", "message": reason }),
     };
     Error::new(Status::GenericFailure, v.to_string())
 }

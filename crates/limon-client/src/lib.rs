@@ -35,13 +35,13 @@ where
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum LimonError {
-    /// 服务器返回的错误（message 直接给用户看）
-    #[error("{message}")]
-    Api { status: u16, code: String, message: String },
-    #[error("{message}")]
-    Network { message: String },
-    #[error("{message}")]
-    Invalid { message: String },
+    /// 服务器返回的错误（reason 直接给用户看）。字段不叫 message：会和 Kotlin / C# 异常自带的 Message 冲突
+    #[error("{reason}")]
+    Api { status: u16, code: String, reason: String },
+    #[error("{reason}")]
+    Network { reason: String },
+    #[error("{reason}")]
+    Invalid { reason: String },
 }
 
 impl LimonError {
@@ -58,14 +58,14 @@ impl LimonError {
         } else {
             format!("网络错误：{s}")
         };
-        LimonError::Network { message: msg }
+        LimonError::Network { reason: msg }
     }
 }
 
 /// 解析并规范化服务器地址（`host:port#sha256-…`），格式不对返回错误。
 #[uniffi::export]
 pub fn normalize_server_address(address: String) -> Result<String, LimonError> {
-    ServerAddr::parse(&address).map(|a| a.to_string_full()).map_err(|e| LimonError::Invalid { message: e.to_string() })
+    ServerAddr::parse(&address).map(|a| a.to_string_full()).map_err(|e| LimonError::Invalid { reason: e.to_string() })
 }
 
 #[uniffi::export]
@@ -90,8 +90,8 @@ pub struct ReleaseFile {
 /// `component` 为 server / worker / control，用编进内核的对应公钥。
 #[uniffi::export]
 pub fn verify_release(component: String, sums: String, signature: String) -> Result<Vec<ReleaseFile>, LimonError> {
-    let c = limon_proto::release::Component::parse(&component).ok_or_else(|| LimonError::Invalid { message: "组件不对".into() })?;
-    limon_crypto::verify_release(&limon_update::public_key(c), sums.as_bytes(), &signature).map_err(|_| LimonError::Invalid { message: "发布签名不对".into() })?;
+    let c = limon_proto::release::Component::parse(&component).ok_or_else(|| LimonError::Invalid { reason: "组件不对".into() })?;
+    limon_crypto::verify_release(&limon_update::public_key(c), sums.as_bytes(), &signature).map_err(|_| LimonError::Invalid { reason: "发布签名不对".into() })?;
     Ok(limon_crypto::parse_sums(&sums).into_iter().map(|(sha256, name)| ReleaseFile { name, sha256 }).collect())
 }
 
@@ -131,7 +131,7 @@ impl LimonClient {
     /// `client_name` 形如 `ios/0.1.3`，放进请求头 X-Limon-Client。
     #[uniffi::constructor]
     pub fn new(server: String, client_name: String) -> Result<Arc<Self>, LimonError> {
-        let addr = ServerAddr::parse(&server).map_err(|e| LimonError::Invalid { message: e.to_string() })?;
+        let addr = ServerAddr::parse(&server).map_err(|e| LimonError::Invalid { reason: e.to_string() })?;
         let _ = rt();
         let http = addr.http_client(Some(Duration::from_secs(60))).map_err(LimonError::net)?;
         let upload_http = addr.http_client(Some(Duration::from_secs(600))).map_err(LimonError::net)?;
@@ -161,7 +161,7 @@ impl LimonClient {
         let token = self.token();
         let name = self.client_name.clone();
         run(async move {
-            let m = reqwest::Method::from_bytes(method.to_uppercase().as_bytes()).map_err(|_| LimonError::Invalid { message: "请求方法不对".into() })?;
+            let m = reqwest::Method::from_bytes(method.to_uppercase().as_bytes()).map_err(|_| LimonError::Invalid { reason: "请求方法不对".into() })?;
             let mut rb = http.request(m, &url).header("x-limon-client", name);
             if let Some(t) = token {
                 rb = rb.bearer_auth(t);
@@ -185,7 +185,7 @@ impl LimonClient {
         let token = self.token();
         let name = self.client_name.clone();
         run(async move {
-            let part = reqwest::multipart::Part::bytes(data).file_name(file_name).mime_str(if mime.is_empty() { "application/octet-stream" } else { &mime }).map_err(|_| LimonError::Invalid { message: "文件类型不对".into() })?;
+            let part = reqwest::multipart::Part::bytes(data).file_name(file_name).mime_str(if mime.is_empty() { "application/octet-stream" } else { &mime }).map_err(|_| LimonError::Invalid { reason: "文件类型不对".into() })?;
             let form = reqwest::multipart::Form::new().part("file", part);
             let mut rb = http.post(&url).header("x-limon-client", name).multipart(form);
             if let Some(t) = token {
@@ -258,8 +258,8 @@ async fn api_err(resp: reqwest::Response) -> LimonError {
     let status = resp.status().as_u16();
     let text = resp.text().await.unwrap_or_default();
     match serde_json::from_str::<limon_proto::api::ApiErrorBody>(&text) {
-        Ok(b) => LimonError::Api { status, code: b.error.code, message: b.error.message },
-        Err(_) => LimonError::Api { status, code: "http".into(), message: format!("服务器返回 {status}") },
+        Ok(b) => LimonError::Api { status, code: b.error.code, reason: b.error.message },
+        Err(_) => LimonError::Api { status, code: "http".into(), reason: format!("服务器返回 {status}") },
     }
 }
 

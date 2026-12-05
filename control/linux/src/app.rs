@@ -79,9 +79,9 @@ impl ApiError {
 impl From<LimonError> for ApiError {
     fn from(e: LimonError) -> Self {
         match e {
-            LimonError::Api { status, code, message } => ApiError { status, code, message },
-            LimonError::Network { message } => ApiError { status: 0, code: "network".into(), message },
-            LimonError::Invalid { message } => ApiError { status: 0, code: "invalid".into(), message },
+            LimonError::Api { status, code, reason } => ApiError { status, code, message: reason },
+            LimonError::Network { reason } => ApiError { status: 0, code: "network".into(), message: reason },
+            LimonError::Invalid { reason } => ApiError { status: 0, code: "invalid".into(), message: reason },
         }
     }
 }
