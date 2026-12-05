@@ -183,10 +183,11 @@ impl LimonClient {
         let http = self.upload_http.clone();
         let url = format!("{}/api/attachments", self.addr.base_url());
         let token = self.token();
+        let name = self.client_name.clone();
         run(async move {
             let part = reqwest::multipart::Part::bytes(data).file_name(file_name).mime_str(if mime.is_empty() { "application/octet-stream" } else { &mime }).map_err(|_| LimonError::Invalid { message: "文件类型不对".into() })?;
             let form = reqwest::multipart::Form::new().part("file", part);
-            let mut rb = http.post(&url).multipart(form);
+            let mut rb = http.post(&url).header("x-limon-client", name).multipart(form);
             if let Some(t) = token {
                 rb = rb.bearer_auth(t);
             }

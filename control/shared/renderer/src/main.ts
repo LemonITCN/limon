@@ -145,6 +145,14 @@ function enhance(root: HTMLElement) {
   root.querySelectorAll<HTMLImageElement>('img[data-att]:not([src])').forEach(img => needImage(img.dataset.att!, img.dataset.thumb === '1'))
 }
 
+/** requestAnimationFrame，窗口被遮挡（WebKit 暂停 rAF）时用定时器兜底。 */
+function frame(cb: () => void) {
+  let done = false
+  const run = () => { if (!done) { done = true; cb() } }
+  requestAnimationFrame(run)
+  setTimeout(run, 80)
+}
+
 // ---------------- 状态 ----------------
 
 const state = {
@@ -328,7 +336,7 @@ let renderQueued = false
 function render() {
   if (renderQueued) return
   renderQueued = true
-  requestAnimationFrame(() => {
+  frame(() => {
     renderQueued = false
     const atBottom = isAtBottom()
     $more.hidden = !state.hasMore
@@ -603,7 +611,7 @@ let tailQueued = false
 function renderTailOnly() {
   if (tailQueued) return
   tailQueued = true
-  requestAnimationFrame(() => {
+  frame(() => {
     tailQueued = false
     const atBottom = isAtBottom()
     renderTail()

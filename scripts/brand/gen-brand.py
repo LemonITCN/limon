@@ -131,6 +131,11 @@ def main():
             body, '-geometry', '+100+100', '-composite', '-strip', os.path.join(OUT, f'{name}-macos-1024.png'))
         # 托盘 / 菜单栏用的单色模板图标（只有气泡与切片轮廓）
         print('写入', name)
+    # iOS：全出血、不透明（系统自己切圆角）
+    ios = icon_svg('control').replace('rx="230"', 'rx="0"')
+    open(os.path.join(tmp, 'ios.svg'), 'w').write(ios)
+    run('rsvg-convert', '-w', '1024', '-h', '1024', '-b', BG, os.path.join(tmp, 'ios.svg'), '-o', os.path.join(tmp, 'ios.png'))
+    run('magick', os.path.join(tmp, 'ios.png'), '-background', BG, '-alpha', 'remove', '-alpha', 'off', os.path.join(OUT, 'limon-ios-1024.png'))
     # 菜单栏模板图标（黑色，系统自动反色）
     b, (cx, cy) = bubble()
     tpl = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><g transform="translate(512 512) scale(1.12) translate(-512 -512)">'

@@ -1,4 +1,5 @@
 /target/
+/control/linux/target/
 **/node_modules/
 server/web/dist/
 .DS_Store
@@ -28,3 +29,13 @@ oh_modules/
 .hvigor/
 out/
 control/shared/renderer/dist/
+# Apple 端生成物（scripts/build-ffi-apple.sh、scripts/build-apple.sh 生成）
+control/apple/LimonKit/Vendor/
+control/apple/LimonKit/Sources/LimonCore/LimonCore.swift
+control/ios/App/Resources/renderer.html
+*.noindex/
+.swiftpm/
+# Windows 客户端：生成的 C# 绑定、构建时复制进来的渲染器、绑定生成器的编译目录（scripts/build-windows.sh）
+control/windows/Limon/Core/Generated/
+control/windows/Limon/Resources/renderer/
+tools/uniffi-bindgen-cs/target/

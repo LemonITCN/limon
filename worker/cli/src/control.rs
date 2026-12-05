@@ -53,11 +53,17 @@ pub fn status_value(sh: &Shared) -> Value {
         .iter()
         .map(|m| {
             let st = states.get(&m.id).cloned().unwrap_or_default();
-            json!({"id": m.id, "name": m.config.name, "enabled": m.config.enabled, "transport": m.config.transport, "command": m.config.command, "args": m.config.args, "url": m.config.url, "state": st.state, "error": st.error, "tools": st.tools.len()})
+            let mut v = serde_json::to_value(&m.config).unwrap_or(json!({}));
+            v["id"] = json!(m.id);
+            v["state"] = json!(st.state);
+            v["error"] = json!(st.error);
+            v["tools"] = json!(st.tools.len());
+            v
         })
         .collect();
     let pending = config::load_pending(&sh.dir).len();
-    json!({"status": s, "mcp": mcp, "pending_changes": pending, "data_dir": sh.dir.display().to_string()})
+    let (screen, access) = limon_tools::permissions();
+    json!({"status": s, "mcp": mcp, "pending_changes": pending, "data_dir": sh.dir.display().to_string(), "permissions": {"screen_recording": screen, "accessibility": access}})
 }
 
 async fn status(State(c): State<Ctl>, h: HeaderMap) -> Response {

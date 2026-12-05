@@ -45,6 +45,26 @@ pub fn home_dir() -> String {
     std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default()
 }
 
+/// macOS 上本进程的「屏幕录制」「辅助功能」授权（其他系统总是 true）。
+pub fn permissions() -> (bool, bool) {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGPreflightScreenCaptureAccess() -> bool;
+        }
+        #[link(name = "ApplicationServices", kind = "framework")]
+        extern "C" {
+            fn AXIsProcessTrusted() -> bool;
+        }
+        unsafe { (CGPreflightScreenCaptureAccess(), AXIsProcessTrusted()) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (true, true)
+    }
+}
+
 /// 这台机器有没有可用的图形会话。
 pub fn has_gui() -> bool {
     #[cfg(not(feature = "gui"))]

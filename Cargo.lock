@@ -2547,6 +2547,7 @@ dependencies = [
  "limon-crypto",
  "limon-net",
  "limon-proto",
+ "limon-update",
  "parking_lot 0.12.5",
  "reqwest",
  "rustls",

@@ -89,6 +89,24 @@ enum McpCmd {
         #[arg(last = true)]
         command: Vec<String>,
     },
+    /// 修改（按名字或 ID 找，参数同 add；没写的保持原样，写了命令就整体替换命令与参数）
+    Edit {
+        name: String,
+        #[arg(long = "rename")]
+        new_name: Option<String>,
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long = "env")]
+        env: Vec<String>,
+        #[arg(long = "header")]
+        header: Vec<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        #[arg(long)]
+        trusted: Option<bool>,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
     /// 删除（按名字或 ID）
     Rm { name: String },
     Enable { name: String },
@@ -292,6 +310,7 @@ fn status_value(dir: &std::path::Path) -> Value {
         "live": running,
         "data_dir": dir.display().to_string(),
         "has_gui": limon_tools::has_gui(),
+        "permissions": {"screen_recording": limon_tools::permissions().0, "accessibility": limon_tools::permissions().1},
     })
 }
 
@@ -351,7 +370,16 @@ fn mcp_cmd(dir: &std::path::Path, cmd: McpCmd) -> Result<()> {
         McpCmd::List { json: as_json } => {
             let live = rt.block_on(control::call(dir, "GET", "/status", None)).ok();
             if as_json {
-                println!("{}", serde_json::to_string_pretty(&live.map(|l| l["mcp"].clone()).unwrap_or_else(|| json!(list())))?);
+                let offline: Vec<Value> = list()
+                    .into_iter()
+                    .map(|m| {
+                        let mut v = serde_json::to_value(&m.config).unwrap_or(json!({}));
+                        v["id"] = json!(m.id);
+                        v["state"] = json!("not_running");
+                        v
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&live.map(|l| l["mcp"].clone()).unwrap_or_else(|| json!(offline)))?);
                 return Ok(());
             }
             let items = list();
@@ -375,6 +403,34 @@ fn mcp_cmd(dir: &std::path::Path, cmd: McpCmd) -> Result<()> {
                 }
             };
             send("POST", "/mcp", Some(serde_json::to_value(&m)?), config::PendingOp::Upsert { id: None, server: m })
+        }
+        McpCmd::Edit { name, new_name, url, env, header, cwd, trusted, command } => {
+            let mut m = find(&name).ok_or_else(|| anyhow::anyhow!("没有叫 {name} 的 MCP"))?;
+            if let Some(n) = new_name {
+                m.config.name = n;
+            }
+            if let Some(u) = url {
+                m.config.transport = McpTransport::Http;
+                m.config.url = u;
+            }
+            if let Some((c, args)) = command.split_first() {
+                m.config.transport = McpTransport::Stdio;
+                m.config.command = c.clone();
+                m.config.args = args.to_vec();
+            }
+            if !env.is_empty() {
+                m.config.env = kv(&env)?;
+            }
+            if !header.is_empty() {
+                m.config.headers = kv(&header)?;
+            }
+            if let Some(c) = cwd {
+                m.config.cwd = c;
+            }
+            if let Some(t) = trusted {
+                m.config.trusted = t;
+            }
+            send("PUT", &format!("/mcp/{}", m.id), Some(serde_json::to_value(&m.config)?), config::PendingOp::Upsert { id: Some(m.id.clone()), server: m.config })
         }
         McpCmd::Rm { name } => {
             let m = find(&name).ok_or_else(|| anyhow::anyhow!("没有叫 {name} 的 MCP"))?;

@@ -236,6 +236,49 @@ jobs:
             target/release/limon-worker.exe
           if-no-files-found: error
 
+  apple:
+    name: Apple 应用（Mac 三个 + iOS）
+    needs: [meta, web]
+    runs-on: macos-15
+    env:
+      LIMON_VERSION: ${{ needs.meta.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      LIMON_MACOS_CERT_P12: ${{ secrets.LIMON_MACOS_CERT_P12 }}
+      LIMON_MACOS_CERT_PASSWORD: ${{ secrets.LIMON_MACOS_CERT_PASSWORD }}
+      LIMON_MACOS_SIGN_IDENTITY: ${{ secrets.LIMON_MACOS_SIGN_IDENTITY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: server/web/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 选用最新的正式版 Xcode
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_[0-9]*.app | grep -v -i -E 'beta|rc' | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE" && xcodebuild -version
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: apple
+      - name: 导入签名证书
+        run: |
+          [ -n "$LIMON_MACOS_CERT_P12" ] || { echo "缺少 macOS 签名证书 Secrets"; exit 1; }
+          scripts/ci-macos-keychain.sh
+      - name: 构建
+        run: scripts/build-apple.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-apple
+          path: |
+            out/limon-control-*-macos-universal.zip
+            out/Limon-Worker-*-macos.zip
+            out/Limon-Server-*-macos.zip
+            out/limon-control-*-ios.ipa
+          if-no-files-found: error
+
   android:
     name: 安卓客户端
     needs: meta
@@ -300,7 +343,7 @@ jobs:
 
   release:
     name: 签名并发布
-    needs: [meta, test, cli-linux, cli-macos, cli-windows, android]
+    needs: [meta, test, cli-linux, cli-macos, cli-windows, apple, android]
     if: needs.meta.outputs.publish == '1'
     runs-on: ubuntu-24.04
     permissions:

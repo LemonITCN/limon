@@ -1,0 +1,244 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		7A11C10000000000000000B1 /* LimonKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7A11C10000000000000000D1 /* LimonKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		7A11C10000000000000000A1 /* Limon.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Limon.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A11C10000000000000000C1 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		7A11C10000000000000000C2 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		7A11C10000000000000000C3 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		7A11C10000000000000000F1 /* App */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		7A11C1000000000000000022 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7A11C10000000000000000B1 /* LimonKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		7A11C1000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				7A11C10000000000000000F1 /* App */,
+				7A11C10000000000000000C0 /* Config */,
+				7A11C1000000000000000002 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		7A11C1000000000000000002 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7A11C10000000000000000A1 /* Limon.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		7A11C10000000000000000C0 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				7A11C10000000000000000C1 /* Base.xcconfig */,
+				7A11C10000000000000000C2 /* Signing.xcconfig */,
+				7A11C10000000000000000C3 /* Info.plist */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7A11C1000000000000000010 /* Limon */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7A11C1000000000000000032 /* Build configuration list for PBXNativeTarget "Limon" */;
+			buildPhases = (
+				7A11C1000000000000000021 /* Sources */,
+				7A11C1000000000000000022 /* Frameworks */,
+				7A11C1000000000000000023 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				7A11C10000000000000000F1 /* App */,
+			);
+			name = Limon;
+			packageProductDependencies = (
+				7A11C10000000000000000D1 /* LimonKit */,
+			);
+			productName = Limon;
+			productReference = 7A11C10000000000000000A1 /* Limon.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		7A11C1000000000000000000 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					7A11C1000000000000000010 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+				};
+			};
+			buildConfigurationList = 7A11C1000000000000000031 /* Build configuration list for PBXProject "Limon" */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = 7A11C1000000000000000001;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				7A11C10000000000000000E1 /* XCLocalSwiftPackageReference "../apple/LimonKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 7A11C1000000000000000002 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7A11C1000000000000000010 /* Limon */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		7A11C1000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7A11C1000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		7A11C1000000000000000041 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		7A11C1000000000000000042 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_OPTIMIZATION_LEVEL = s;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		7A11C1000000000000000043 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7A11C10000000000000000C1 /* Base.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		7A11C1000000000000000044 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7A11C10000000000000000C1 /* Base.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7A11C1000000000000000031 /* Build configuration list for PBXProject "Limon" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A11C1000000000000000041 /* Debug */,
+				7A11C1000000000000000042 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7A11C1000000000000000032 /* Build configuration list for PBXNativeTarget "Limon" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A11C1000000000000000043 /* Debug */,
+				7A11C1000000000000000044 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		7A11C10000000000000000E1 /* XCLocalSwiftPackageReference "../apple/LimonKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../apple/LimonKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7A11C10000000000000000D1 /* LimonKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7A11C10000000000000000E1 /* XCLocalSwiftPackageReference "../apple/LimonKit" */;
+			productName = LimonKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 7A11C1000000000000000000 /* Project object */;
+}
