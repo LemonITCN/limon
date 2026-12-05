@@ -316,8 +316,8 @@ jobs:
           name: app-apple
           path: |
             out/limon-control-*-macos-universal.zip
-            out/Limon-Worker-*-macos.zip
-            out/Limon-Server-*-macos.zip
+            out/Limon-Worker-App-*-macos.zip
+            out/Limon-Server-App-*-macos.zip
             out/limon-control-*-ios.ipa
           if-no-files-found: error
 
@@ -444,6 +444,9 @@ jobs:
           mkdir -p rel
           for d in dl/cli-* dl/app-*; do [ -d "$d" ] && cp "$d"/* rel/; done
           ls -l rel
+          # GitHub 的发布文件名不区分大小写，重名会在上传到一半时失败
+          DUP="$(ls rel | tr '[:upper:]' '[:lower:]' | sort | uniq -d)"
+          [ -z "$DUP" ] || { echo "发布文件重名（不区分大小写）：$DUP"; exit 1; }
       - name: 签名清单
         run: pip install -q cryptography && python3 scripts/sign-release.py rel
       - name: 发布

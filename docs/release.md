@@ -20,8 +20,8 @@ GitHub Actions（`.github/workflows/release.yml`）在推送 `v*` 标签或手�
 | `limon-control-<v>-linux-x86_64.deb` / `.tar.gz` | Limon（control）Linux 版 |
 | `limon-control-<v>-android.apk` | 安卓 |
 | `limon-control-<v>-ios.ipa` | iOS（未签名） |
-| `Limon-Worker-<v>-macos.zip` / `-windows-x86_64.zip` / `-linux-x86_64.deb` | Limon Worker 有头版（内含 limon-worker） |
-| `Limon-Server-<v>-macos.zip` / `-windows-x86_64.zip` / `-linux-x86_64.deb` | Limon Server 有头版（内含 limon-server） |
+| `Limon-Worker-App-<v>-macos.zip` / `-windows-x86_64.zip` / `-linux-x86_64.deb` | Limon Worker 有头版（内含 limon-worker） |
+| `Limon-Server-App-<v>-macos.zip` / `-windows-x86_64.zip` / `-linux-x86_64.deb` | Limon Server 有头版（内含 limon-server） |
 | `SHA256SUMS.txt` 与 `SHA256SUMS.txt.{server,worker,control}.sig` | 签名清单 |
 
 有头版的 Worker / Server 不参与自动升级的文件匹配（名字以大写 `Limon-` 开头），由用户下载新版覆盖；它们内含的命令行程序版本与发布一致。

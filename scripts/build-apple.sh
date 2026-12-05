@@ -10,7 +10,7 @@
 #     --skip-rust      不重新编 limon-worker / limon-server（用 target/apple-build/bin 里已有的通用二进制）
 #
 # 产物放进 out/：
-#   limon-control-<v>-macos-universal.zip   Limon-Worker-<v>-macos.zip   Limon-Server-<v>-macos.zip   limon-control-<v>-ios.ipa
+#   limon-control-<v>-macos-universal.zip   Limon-Worker-App-<v>-macos.zip   Limon-Server-App-<v>-macos.zip   limon-control-<v>-ios.ipa
 # 版本：环境变量 LIMON_VERSION（默认 Cargo.toml 的 workspace 版本）；构建号 LIMON_BUILD（默认 年月日时分）。
 # 签名：环境变量 LIMON_MACOS_SIGN_IDENTITY 存在时用它签（deep、hardened runtime、entitlements），否则临时签名（ad-hoc）。
 #   CI 先用 scripts/ci-macos-keychain.sh 导入证书。三个 App 用同一身份，系统授权在升级后保留（docs/spec.md 11）。
@@ -170,10 +170,10 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 for a in "$CONTROL_APP" "$WORKER_APP" "$SERVER_APP"; do "$LSREGISTER" -u "$a" >/dev/null 2>&1 || true; done
 
 step "打包 macOS"
-rm -f "$OUT/limon-control-$VERSION-macos-universal.zip" "$OUT/Limon-Worker-$VERSION-macos.zip" "$OUT/Limon-Server-$VERSION-macos.zip"
+rm -f "$OUT/limon-control-$VERSION-macos-universal.zip" "$OUT/Limon-Worker-App-$VERSION-macos.zip" "$OUT/Limon-Server-App-$VERSION-macos.zip"
 (cd "$WORK/apps" && ditto -c -k --sequesterRsrc --keepParent "Limon.app" "$OUT/limon-control-$VERSION-macos-universal.zip")
-(cd "$WORK/apps" && ditto -c -k --sequesterRsrc --keepParent "Limon Worker.app" "$OUT/Limon-Worker-$VERSION-macos.zip")
-(cd "$WORK/apps" && ditto -c -k --sequesterRsrc --keepParent "Limon Server.app" "$OUT/Limon-Server-$VERSION-macos.zip")
+(cd "$WORK/apps" && ditto -c -k --sequesterRsrc --keepParent "Limon Worker.app" "$OUT/Limon-Worker-App-$VERSION-macos.zip")
+(cd "$WORK/apps" && ditto -c -k --sequesterRsrc --keepParent "Limon Server.app" "$OUT/Limon-Server-App-$VERSION-macos.zip")
 for a in "$CONTROL_APP" "$WORKER_APP" "$SERVER_APP"; do
   for f in "$a/Contents/MacOS/"*; do
     echo "$(basename "$a")/$(basename "$f")：$(lipo -archs "$f")"

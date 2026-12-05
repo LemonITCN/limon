@@ -10,8 +10,8 @@
 #
 # 产物（target/windows/）：
 #   limon-control-<v>-windows-x86_64.zip   Limon\  Limon.exe、limon_client.dll、Resources\renderer\renderer.html、WebView2 与 WebView2 库
-#   Limon-Worker-<v>-windows-x86_64.zip    Limon Worker\  LimonWorker.exe、limon-worker.exe
-#   Limon-Server-<v>-windows-x86_64.zip    Limon Server\  LimonServer.exe、limon-server.exe
+#   Limon-Worker-App-<v>-windows-x86_64.zip    Limon Worker\  LimonWorker.exe、limon-worker.exe
+#   Limon-Server-App-<v>-windows-x86_64.zip    Limon Server\  LimonServer.exe、limon-server.exe
 #
 # 环境变量：
 #   LIMON_VERSION                版本（默认取 Cargo.toml 的 workspace 版本）
@@ -186,6 +186,6 @@ pack() { # $1 = 目录名，$2 = 压缩包名
   echo "已生成 target/windows/$2"
 }
 pack "Limon" "limon-control-$VERSION-windows-x86_64.zip"
-pack "Limon Worker" "Limon-Worker-$VERSION-windows-x86_64.zip"
-pack "Limon Server" "Limon-Server-$VERSION-windows-x86_64.zip"
+pack "Limon Worker" "Limon-Worker-App-$VERSION-windows-x86_64.zip"
+pack "Limon Server" "Limon-Server-App-$VERSION-windows-x86_64.zip"
 if command -v sha256sum >/dev/null 2>&1; then (cd "$OUT" && sha256sum ./*.zip); else (cd "$OUT" && shasum -a 256 ./*.zip); fi

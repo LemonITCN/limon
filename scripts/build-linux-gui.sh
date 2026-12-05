@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Linux 三个 GTK 应用的构建与打包（docs/release.md）：
 #   limon-control-<v>-linux-<arch>.deb / .tar.gz   Limon（control）
-#   Limon-Worker-<v>-linux-<arch>.deb               Limon Worker 有头版（内含 limon-worker）
-#   Limon-Server-<v>-linux-<arch>.deb               Limon Server 有头版（内含 limon-server）
+#   Limon-Worker-App-<v>-linux-<arch>.deb               Limon Worker 有头版（内含 limon-worker）
+#   Limon-Server-App-<v>-linux-<arch>.deb               Limon Server 有头版（内含 limon-server）
 # 产物放 out/。
 #
 # 在 CI 的 ubuntu-24.04 runner 上跑（WebKitGTK 6.0 / libadwaita 1.5 要 24.04 起）。需要的系统包：
@@ -145,7 +145,7 @@ install -Dm644 LICENSE "$R/usr/share/doc/limon-worker/copyright"
 install_icons "$R" limon-worker cn.lemonit.LimonWorker
 DEPS="$(shlibdeps "$R/usr/bin/limon-worker-gui" "$R/usr/bin/limon-worker")"
 build_deb "$R" limon-worker "Limon Worker：让 Limon 服务器指挥这台电脑干活（含托盘界面）" "${DEPS:-libgtk-4-1, libadwaita-1-0}" \
-  "" "Limon-Worker-$V-linux-$ARCH.deb"
+  "" "Limon-Worker-App-$V-linux-$ARCH.deb"
 
 # ---------------- Limon Server ----------------
 
@@ -159,4 +159,4 @@ install -Dm644 LICENSE "$R/usr/share/doc/limon-server/copyright"
 install_icons "$R" limon-server cn.lemonit.LimonServer
 DEPS="$(shlibdeps "$R/usr/bin/limon-server-gui" "$R/usr/bin/limon-server")"
 build_deb "$R" limon-server "Limon Server：Limon 服务器（含托盘界面）" "${DEPS:-libgtk-4-1, libadwaita-1-0}" \
-  "Recommends: pkexec | policykit-1" "Limon-Server-$V-linux-$ARCH.deb"
+  "Recommends: pkexec | policykit-1" "Limon-Server-App-$V-linux-$ARCH.deb"
