@@ -1,0 +1,271 @@
+# 构建全部端并发布到 GitHub Releases（docs/release.md）。
+# 推送 v* 标签时发布该版本；手动触发可填版本号（不填则只构建、不发布）。
+# 签名密钥全部在 Secrets（docs/signing.md），缺任何一把直接失败，不退回调试签名。
+name: release
+
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布的版本号（如 0.1.3），留空只构建不发布'
+        required: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  meta:
+    name: 版本号
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - id: v
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            V="${GITHUB_REF#refs/tags/v}"; P=1
+          elif [ -n "${{ github.event.inputs.version }}" ]; then
+            V="${{ github.event.inputs.version }}"; P=1
+          else
+            V="0.1.0-ci.${GITHUB_RUN_NUMBER}"; P=0
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "publish=$P" >> "$GITHUB_OUTPUT"
+          echo "版本 $V，发布 $P"
+
+  web:
+    name: 管理后台与渲染器
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 管理后台
+        working-directory: server/web
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: 对话渲染器
+        run: scripts/build-renderer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: server/web/dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renderer
+          path: control/shared/renderer/dist/renderer.html
+          if-no-files-found: error
+
+  test:
+    name: 测试
+    needs: web
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: server/web/dist
+      - name: 系统依赖
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev libgbm-dev libxdo-dev libxtst-dev libxkbcommon-dev libx11-dev libxi-dev >/dev/null
+      - uses: Swatinem/rust-cache@v2
+      - name: 密钥扫描
+        run: scripts/check-secrets.sh
+      - name: 单元测试
+        run: cargo test --workspace
+      - name: 端到端测试
+        run: cargo build -p limon-server -p limon-worker && python3 scripts/e2e.py target/debug
+
+  cli-linux:
+    name: 服务器与 worker（Linux ${{ matrix.arch }}）
+    needs: [meta, web]
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      LIMON_VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: server/web/dist
+      - name: 工具链
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev libgbm-dev libxdo-dev libxtst-dev libxkbcommon-dev libx11-dev libxi-dev >/dev/null
+          rustup target add ${{ matrix.arch }}-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.arch }}
+      - name: 编译
+        run: |
+          M=${{ matrix.arch }}-unknown-linux-musl
+          cargo build --release --target $M -p limon-server
+          cargo build --release --target $M -p limon-worker --no-default-features
+          cargo build --release -p limon-worker
+      - name: 打包
+        run: |
+          V=$LIMON_VERSION; A=${{ matrix.arch }}; M=$A-unknown-linux-musl
+          mkdir -p out pk
+          pk() { rm -rf pk/*; cp "$2" pk/; cp LICENSE pk/; tar -czf "out/$1" -C pk .; }
+          pk limon-server-$V-linux-$A.tar.gz target/$M/release/limon-server
+          pk limon-worker-$V-linux_headless-$A.tar.gz target/$M/release/limon-worker
+          pk limon-worker-$V-linux-$A.tar.gz target/release/limon-worker
+          ./target/$M/release/limon-server version
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-linux-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+      # 有头版 Linux 应用要用到的 limon-worker / limon-server（gnu 版 worker 与静态 server）
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-linux-${{ matrix.arch }}
+          path: |
+            target/${{ matrix.arch }}-unknown-linux-musl/release/limon-server
+            target/release/limon-worker
+          if-no-files-found: error
+
+  cli-macos:
+    name: 服务器与 worker（macOS）
+    needs: [meta, web]
+    runs-on: macos-15
+    env:
+      LIMON_VERSION: ${{ needs.meta.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      LIMON_MACOS_CERT_P12: ${{ secrets.LIMON_MACOS_CERT_P12 }}
+      LIMON_MACOS_CERT_PASSWORD: ${{ secrets.LIMON_MACOS_CERT_PASSWORD }}
+      LIMON_MACOS_SIGN_IDENTITY: ${{ secrets.LIMON_MACOS_SIGN_IDENTITY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: server/web/dist
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: 编译（通用二进制）
+        run: |
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release --target $t -p limon-server -p limon-worker; done
+          mkdir -p bin
+          for b in limon-server limon-worker; do lipo -create target/aarch64-apple-darwin/release/$b target/x86_64-apple-darwin/release/$b -output bin/$b; done
+      - name: 代码签名
+        run: |
+          [ -n "$LIMON_MACOS_CERT_P12" ] || { echo "缺少 macOS 签名证书 Secrets"; exit 1; }
+          scripts/ci-macos-keychain.sh
+          for b in bin/*; do codesign --force --options runtime --timestamp=none --sign "$LIMON_MACOS_SIGN_IDENTITY" "$b"; done
+          codesign -dv bin/limon-server 2>&1 | grep -q "Signature size" || { echo "签名失败"; exit 1; }
+      - name: 打包
+        run: |
+          V=$LIMON_VERSION; mkdir -p out pk
+          pk() { rm -rf pk/*; cp "$2" pk/; cp LICENSE pk/; tar -czf "out/$1" -C pk .; }
+          pk limon-server-$V-macos-universal.tar.gz bin/limon-server
+          pk limon-worker-$V-macos-universal.tar.gz bin/limon-worker
+          bin/limon-server version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-macos
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-macos
+          path: bin/*
+          if-no-files-found: error
+
+  cli-windows:
+    name: 服务器与 worker（Windows）
+    needs: [meta, web]
+    runs-on: windows-2022
+    env:
+      LIMON_VERSION: ${{ needs.meta.outputs.version }}
+      LIMON_WINDOWS_CERT_PFX: ${{ secrets.LIMON_WINDOWS_CERT_PFX }}
+      LIMON_WINDOWS_CERT_PASSWORD: ${{ secrets.LIMON_WINDOWS_CERT_PASSWORD }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: server/web/dist
+      - uses: Swatinem/rust-cache@v2
+      - name: 编译
+        run: cargo build --release -p limon-server -p limon-worker
+      - name: 代码签名
+        run: |
+          [ -n "$LIMON_WINDOWS_CERT_PFX" ] || { echo "缺少 Windows 签名证书 Secrets"; exit 1; }
+          scripts/ci-windows-sign.sh target/release/limon-server.exe target/release/limon-worker.exe
+      - name: 打包
+        run: |
+          V=$LIMON_VERSION; mkdir -p out
+          for b in limon-server limon-worker; do
+            rm -rf pk && mkdir pk && cp target/release/$b.exe LICENSE pk/
+            (cd pk && 7z a -tzip ../out/$b-$V-windows-x86_64.zip . >/dev/null)
+          done
+          target/release/limon-server.exe version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-windows
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-windows
+          path: |
+            target/release/limon-server.exe
+            target/release/limon-worker.exe
+          if-no-files-found: error
+
+  release:
+    name: 签名并发布
+    needs: [meta, test, cli-linux, cli-macos, cli-windows]
+    if: needs.meta.outputs.publish == '1'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      LIMON_SERVER_RELEASE_KEY: ${{ secrets.LIMON_SERVER_RELEASE_KEY }}
+      LIMON_WORKER_RELEASE_KEY: ${{ secrets.LIMON_WORKER_RELEASE_KEY }}
+      LIMON_CONTROL_RELEASE_KEY: ${{ secrets.LIMON_CONTROL_RELEASE_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - name: 汇总
+        run: |
+          mkdir -p rel
+          for d in dl/cli-* dl/app-*; do [ -d "$d" ] && cp "$d"/* rel/; done
+          ls -l rel
+      - name: 签名清单
+        run: pip install -q cryptography && python3 scripts/sign-release.py rel
+      - name: 发布
+        run: |
+          V=${{ needs.meta.outputs.version }}
+          NOTES="Limon $V。下载说明与签名见 README；各文件的 SHA-256 在 SHA256SUMS.txt，三份 .sig 是发布签名。"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            gh release upload "v$V" rel/* --clobber
+          else
+            gh release create "v$V" rel/* --title "Limon $V" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi

@@ -9,9 +9,7 @@ use axum::extract::{ConnectInfo, State};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures::{SinkExt, StreamExt};
-#[allow(unused_imports)]
-use futures as _;
+use futures::StreamExt;
 use limon_proto::api::*;
 use limon_proto::worker::*;
 use std::time::Duration;

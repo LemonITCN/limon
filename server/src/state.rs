@@ -84,12 +84,14 @@ pub async fn save_settings(st: &St, s: Settings) -> anyhow::Result<()> {
 pub struct WorkerConn {
     pub conn_id: u64,
     pub tx: mpsc::UnboundedSender<ServerToWorker>,
+    #[allow(dead_code)]
     pub has_gui: bool,
 }
 
 pub struct ClientConn {
     pub user_id: String,
     pub token_id: String,
+    #[allow(dead_code)]
     pub is_admin: bool,
     pub tx: mpsc::UnboundedSender<ServerWs>,
     pub subs: HashSet<String>,
@@ -109,6 +111,7 @@ pub struct ActiveRun {
     pub task_run_id: Option<String>,
     pub cancel: limon_llm::tokio_util_cancel::Token,
     pub cancelled: bool,
+    #[allow(dead_code)]
     pub started: Instant,
 }
 

@@ -96,6 +96,7 @@ pub struct UserRow {
     pub lock_after_s: i64,
     pub models_all: bool,
     pub notify_prefs: String,
+    #[allow(dead_code)]
     pub failed_logins: i64,
     pub locked_until: i64,
 }

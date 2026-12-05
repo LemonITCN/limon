@@ -420,7 +420,9 @@ mod tests {
     fn redacts() {
         let s = super::redact("key=sk-abcdefghijklmnopqrstuvwxyz123 ok");
         assert!(!s.contains("abcdefghijklmnop"), "{s}");
-        let p = super::redact("a\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\nb");
+        let k = ["-----BEGIN OPENSSH ", "PRIVATE KEY-----"].concat();
+        let e = ["-----END OPENSSH ", "PRIVATE KEY-----"].concat();
+        let p = super::redact(&format!("a\n{k}\nAAAA\n{e}\nb"));
         assert!(p.contains("[私钥已遮蔽]") && !p.contains("AAAA"), "{p}");
     }
 }

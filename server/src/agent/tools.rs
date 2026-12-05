@@ -439,9 +439,29 @@ async fn owned_attachment(ctx: &ExecCtx<'_>, id: &str) -> Option<(String, Vec<u8
     Some((mime, crate::sessions::read_attachment(ctx.st, id).await?))
 }
 
-async fn web_fetch(st: &St, url: &str) -> Result<String, String> {
-    crate::mcp::check_public_url(url).await.map_err(|e| e.message)?;
-    let resp = st.http.get(url).timeout(Duration::from_secs(30)).send().await.map_err(|e| format!("抓取失败：{e}"))?;
+async fn web_fetch(_st: &St, url: &str) -> Result<String, String> {
+    // 不自动跟随重定向：每一跳都要重新检查不是内网地址
+    let client = reqwest::Client::builder()
+        .use_rustls_tls()
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(format!("Mozilla/5.0 (compatible; Limon/{})", limon_proto::version()))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut url = url.to_string();
+    let mut resp = None;
+    for _ in 0..6 {
+        crate::mcp::check_public_url(&url).await.map_err(|e| e.message)?;
+        let r = client.get(&url).send().await.map_err(|e| format!("抓取失败：{e}"))?;
+        if r.status().is_redirection() {
+            let loc = r.headers().get("location").and_then(|h| h.to_str().ok()).ok_or("重定向没有目标地址")?;
+            url = reqwest::Url::parse(&url).and_then(|b| b.join(loc)).map_err(|_| "重定向地址不对")?.to_string();
+            continue;
+        }
+        resp = Some(r);
+        break;
+    }
+    let resp = resp.ok_or("重定向次数太多")?;
     let status = resp.status();
     let ct = resp.headers().get("content-type").and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
     let bytes = resp.bytes().await.map_err(|e| format!("读取失败：{e}"))?;
