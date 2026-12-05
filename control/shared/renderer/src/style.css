@@ -164,3 +164,12 @@ pre.mono { margin: 0 0 6px; padding: 8px 10px; background: var(--code-bg); borde
 [data-theme='dark'] .hljs-title, [data-theme='dark'] .hljs-section { color: #d2a8ff; }
 [data-theme='dark'] .hljs-comment { color: #8b949e; }
 [data-theme='dark'] .hljs-meta { color: #ffa657; }
+
+.refs { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.ref { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; max-width: 100%; }
+.ref-w { color: var(--text2); white-space: nowrap; }
+.ref-p { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-list { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-top: 4px; }
+.delivered { font-size: 12px; color: var(--text2); display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.delivered.ok .ic { color: var(--green); }
+.delivered.fail { color: var(--danger); }

@@ -17,6 +17,8 @@ interface Message {
   role: 'user' | 'assistant' | 'tool' | 'compaction' | 'notice'
   text: string; reasoning: string; tool_calls: ToolCall[]; tool_call_id: string; tool_name: string
   worker_id?: string; ok: boolean; attachments: Attachment[]; created_at: number; queued?: boolean
+  refs?: { worker_id: string; path: string; is_dir: boolean }[]
+  delivered?: { attachment_id: string; worker_id: string; path: string; ok: boolean; error: string }[]
 }
 interface ConfirmInfo { id: string; kind: string; tool: string; worker_id?: string; summary: string; reason: string; expires_at: number }
 type SessionEvent =
@@ -302,8 +304,15 @@ function stepHtml(s: Step, open: boolean) {
 
 function blockHtml(b: Block, isLastSteps: boolean): string {
   switch (b.t) {
-    case 'user':
-      return `<div class="msg user" data-id="${b.m.id}"><div class="bubble">${b.m.text ? `<div class="md">${renderMd(b.m.text)}</div>` : ''}${attachmentsHtml(b.m.attachments, false)}</div><div class="meta">${fmtTime(b.m.created_at)}${b.m.queued ? ' · 排队中' : ''}</div></div>`
+    case 'user': {
+      const w = (id: string) => esc(state.workers[id] || '电脑')
+      const refs = (b.m.refs || []).map(r => `<span class="ref">${icon(r.is_dir ? 'folder' : 'file')}<span class="ref-w">${w(r.worker_id)}</span><span class="ref-p">${esc(r.path)}</span></span>`).join('')
+      const dl = (b.m.delivered || []).map(d => {
+        const a = b.m.attachments.find(x => x.id === d.attachment_id)
+        return `<div class="delivered ${d.ok ? 'ok' : 'fail'}">${icon(d.ok ? 'check' : 'x')}${esc(a ? a.name : '附件')} ${d.ok ? '已存到' : '没有存到'} ${w(d.worker_id)}${d.ok ? `：<span class="ref-p">${esc(d.path)}</span>` : `（${esc(d.error)}）`}</div>`
+      }).join('')
+      return `<div class="msg user" data-id="${b.m.id}"><div class="bubble">${b.m.text ? `<div class="md">${renderMd(b.m.text)}</div>` : ''}${attachmentsHtml(b.m.attachments, false)}${refs ? `<div class="refs">${refs}</div>` : ''}</div>${dl ? `<div class="dl-list">${dl}</div>` : ''}<div class="meta">${fmtTime(b.m.created_at)}${b.m.queued ? ' · 排队中' : ''}</div></div>`
+    }
     case 'text': {
       const r = b.m.reasoning ? `<details class="reasoning"><summary>${icon('sparkle')}思考过程</summary><div class="md">${renderMd(b.m.reasoning)}</div></details>` : ''
       return `<div class="msg assistant" data-id="${b.m.id}">${r}<div class="md">${renderMd(b.m.text)}</div>${attachmentsHtml(b.m.attachments, true)}${b.m.text ? `<div class="actions">${btn2('copymsg', b.m.id, 'copy', '复制')}</div>` : ''}</div>`
