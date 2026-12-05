@@ -12,9 +12,13 @@ use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+/// 每页消息条数
+const PAGE: i64 = 100;
+
 pub struct ChatPage {
     pub root: adw::ToolbarView,
     title: gtk::Label,
+    title_icon: LIcon,
     title_btn: gtk::Button,
     menu_btn: gtk::MenuButton,
     pub panel_split: adw::OverlaySplitView,
@@ -23,6 +27,11 @@ pub struct ChatPage {
     examples: gtk::Box,
     chips: gtk::FlowBox,
     attach_row: gtk::Box,
+    refs_row: gtk::FlowBox,
+    deliver_box: gtk::Box,
+    deliver_sw: gtk::Switch,
+    deliver_dd: gtk::DropDown,
+    deliver_ids: RefCell<Vec<String>>,
     text: gtk::TextView,
     send: gtk::Button,
     send_icon: LIcon,
@@ -42,7 +51,16 @@ pub struct ChatPage {
     permission: RefCell<String>,
     disabled_mcp: RefCell<Vec<String>>,
     attachments: RefCell<Vec<(Value, Option<gdk::Texture>)>>,
-    uploading: Cell<u32>,
+    /// 正在上传：(编号, 文件名, 进度 0–1)
+    uploads: RefCell<Vec<(u64, String, f64)>>,
+    upload_seq: Cell<u64>,
+    /// 引用的 worker 文件：{worker_id, path, is_dir}
+    refs: RefCell<Vec<Value>>,
+    /// 新会话选中的智能体（Null = 默认 Limon）；打开已有会话时为它所属的智能体
+    agent: RefCell<Value>,
+    incognito: Cell<bool>,
+    has_more: Cell<bool>,
+    loading_more: Cell<bool>,
     busy: Cell<bool>,
     gen: Cell<u64>,
 }
@@ -84,8 +102,13 @@ impl ChatPage {
         let title = gtk::Label::new(Some("新会话"));
         title.add_css_class("heading");
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let title_icon = LIcon::new("bot", 20);
+        title_icon.set_visible(false);
+        let tbx = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        tbx.append(&title_icon);
+        tbx.append(&title);
         let title_btn = gtk::Button::new();
-        title_btn.set_child(Some(&title));
+        title_btn.set_child(Some(&tbx));
         title_btn.add_css_class("flat");
         title_btn.set_tooltip_text(Some("重命名"));
 
@@ -108,13 +131,42 @@ impl ChatPage {
         chips.set_row_spacing(4);
         chips.set_homogeneous(false);
         composer.append(&chips);
+        let refs_row = gtk::FlowBox::new();
+        refs_row.set_selection_mode(gtk::SelectionMode::None);
+        refs_row.set_max_children_per_line(30);
+        refs_row.set_column_spacing(6);
+        refs_row.set_row_spacing(4);
+        refs_row.set_visible(false);
+        composer.append(&refs_row);
+        let attach_line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let attach_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         attach_row.set_visible(false);
-        composer.append(&attach_row);
+        let asc = gtk::ScrolledWindow::new();
+        asc.set_vscrollbar_policy(gtk::PolicyType::Never);
+        asc.set_propagate_natural_height(true);
+        asc.set_hexpand(true);
+        asc.set_child(Some(&attach_row));
+        attach_line.append(&asc);
+        // 「同时存到 [电脑]」
+        let deliver_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        deliver_box.set_valign(gtk::Align::Center);
+        deliver_box.set_visible(false);
+        let deliver_sw = gtk::Switch::new();
+        deliver_sw.set_valign(gtk::Align::Center);
+        deliver_box.append(&deliver_sw);
+        deliver_box.append(&util::label("同时存到", &["caption"]));
+        let deliver_dd = gtk::DropDown::from_strings(&[]);
+        deliver_dd.add_css_class("flat");
+        deliver_box.append(&deliver_dd);
+        attach_line.append(&deliver_box);
+        composer.append(&attach_line);
 
         let input = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         input.add_css_class("input-box");
-        let plus = icons::button("plus", "添加图片");
+        let plus = gtk::MenuButton::new();
+        plus.set_child(Some(&LIcon::new("plus", 18)));
+        plus.add_css_class("flat");
+        plus.set_tooltip_text(Some("添加"));
         plus.set_valign(gtk::Align::End);
         input.append(&plus);
         let text = gtk::TextView::new();
@@ -228,6 +280,7 @@ impl ChatPage {
         let p = Rc::new(ChatPage {
             root,
             title,
+            title_icon,
             title_btn,
             menu_btn,
             panel_split,
@@ -236,6 +289,11 @@ impl ChatPage {
             examples,
             chips,
             attach_row,
+            refs_row,
+            deliver_box,
+            deliver_sw,
+            deliver_dd,
+            deliver_ids: RefCell::new(vec![]),
             text,
             send,
             send_icon,
@@ -255,7 +313,13 @@ impl ChatPage {
             permission: RefCell::new("confirm".into()),
             disabled_mcp: RefCell::new(vec![]),
             attachments: RefCell::new(vec![]),
-            uploading: Cell::new(0),
+            uploads: RefCell::new(vec![]),
+            upload_seq: Cell::new(0),
+            refs: RefCell::new(vec![]),
+            agent: RefCell::new(Value::Null),
+            incognito: Cell::new(false),
+            has_more: Cell::new(false),
+            loading_more: Cell::new(false),
             busy: Cell::new(false),
             gen: Cell::new(0),
         });
@@ -263,7 +327,7 @@ impl ChatPage {
         p
     }
 
-    fn wire(self: &Rc<Self>, plus: &gtk::Button, placeholder: &gtk::Label, drop_area: &gtk::Box) {
+    fn wire(self: &Rc<Self>, plus: &gtk::MenuButton, placeholder: &gtk::Label, drop_area: &gtk::Box) {
         let w = Rc::downgrade(self);
         self.web.on_message(move |m| {
             if let Some(p) = w.upgrade() {
@@ -451,26 +515,49 @@ impl ChatPage {
         });
         drop_area.add_controller(drop);
 
-        let w = Rc::downgrade(self);
-        plus.connect_clicked(move |_| {
-            let Some(p) = w.upgrade() else { return };
-            let fd = gtk::FileDialog::new();
-            fd.set_title("添加图片");
-            let filter = gtk::FileFilter::new();
-            filter.set_name(Some("图片"));
-            filter.add_mime_type("image/*");
-            let fs = gio::ListStore::new::<gtk::FileFilter>();
-            fs.append(&filter);
-            fd.set_filters(Some(&fs));
-            fd.open_multiple(Some(&app().win), gio::Cancellable::NONE, move |r| {
-                if let Ok(files) = r {
-                    for i in 0..files.n_items() {
-                        if let Some(f) = files.item(i).and_downcast::<gio::File>() {
-                            p.upload_file(f);
-                        }
-                    }
+        // 「+」菜单：上传文件、从电脑选择（弹出时按当前智能体刷新「从电脑选择」能不能点）
+        {
+            let p = self;
+            let pop = gtk::Popover::new();
+            let bx = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            let up = gtk::Button::new();
+            up.set_child(Some(&icons::label_box("upload", "上传文件", 16)));
+            up.add_css_class("flat");
+            let pc = gtk::Button::new();
+            pc.set_child(Some(&icons::label_box("laptop", "从电脑选择", 16)));
+            pc.add_css_class("flat");
+            let w = Rc::downgrade(p);
+            let pc0 = pc.clone();
+            pop.connect_show(move |_| {
+                if let Some(p) = w.upgrade() {
+                    pc0.set_sensitive(p.computer_ok());
                 }
             });
+            bx.append(&up);
+            bx.append(&pc);
+            pop.set_child(Some(&bx));
+            let (w1, pop1) = (Rc::downgrade(p), pop.clone());
+            up.connect_clicked(move |_| {
+                pop1.popdown();
+                if let Some(p1) = w1.upgrade() {
+                    p1.pick_files();
+                }
+            });
+            let (w2, pop2) = (Rc::downgrade(p), pop.clone());
+            pc.connect_clicked(move |_| {
+                pop2.popdown();
+                let Some(p2) = w2.upgrade() else { return };
+                let me = p2.clone();
+                let sel = p2.sel_workers.borrow().clone();
+                crate::fsbrowser::open(sel, move |picked| me.add_refs(picked));
+            });
+            plus.set_popover(Some(&pop));
+        }
+        let w = Rc::downgrade(self);
+        self.deliver_sw.connect_active_notify(move |_| {
+            if let Some(p) = w.upgrade() {
+                p.render_attachments();
+            }
         });
         let w = Rc::downgrade(self);
         self.send.connect_clicked(move |_| {
@@ -517,7 +604,7 @@ impl ChatPage {
         self.push_workers();
         if self.sid.borrow().is_some() {
             let msgs = Value::Array(self.messages.borrow().clone());
-            self.web.call("setMessages", &[msgs, Value::Bool(false)]);
+            self.web.call("setMessages", &[msgs, Value::Bool(self.has_more.get())]);
             let pc = self.session.borrow().get("pending_confirm").cloned().unwrap_or(Value::Null);
             self.web.call("setPendingConfirm", &[pc]);
             self.web.call("setBusy", &[Value::Bool(self.busy.get())]);
@@ -557,7 +644,7 @@ impl ChatPage {
                     call("POST", format!("/api/sessions/{sid}/messages"), Some(json!({"text": s(&last, "text"), "attachments": ids})), move |v| me.upsert_message(&v));
                 }
             }
-            "loadMore" => self.web.call("prependMessages", &[Value::Array(vec![]), Value::Bool(false)]),
+            "loadMore" => self.load_more(),
             "copy" => {
                 util::copy_text(&s(&m, "text"));
                 toast("已复制");
@@ -621,24 +708,13 @@ impl ChatPage {
                     return;
                 }
             };
-            // 消息按 seq 分页取全
-            let mut all: Vec<Value> = vec![];
-            let mut after = 0i64;
-            loop {
-                let Ok(v) = app::req("GET", &format!("/api/sessions/{sid}/messages?after_seq={after}&limit=500"), None).await else { break };
-                let page = v.as_array().cloned().unwrap_or_default();
-                let n = page.len();
-                if let Some(last) = page.last() {
-                    after = util::i(last, "seq");
-                }
-                all.extend(page);
-                if n < 500 {
-                    break;
-                }
-            }
+            // 先取最新一页，往上翻时再按 before_seq 取更早的
+            let all = app::req("GET", &format!("/api/sessions/{sid}/messages?before_seq={}&limit={PAGE}", i64::MAX), None).await.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
             if me.gen.get() != g {
                 return;
             }
+            me.has_more.set(all.len() as i64 >= PAGE);
+            me.loading_more.set(false);
             me.messages.replace(all);
             me.apply_session(&sess, true);
             me.push_all();
@@ -646,8 +722,49 @@ impl ChatPage {
         });
     }
 
+    /// 往前翻一页（渲染器滚到顶时发 loadMore）。
+    fn load_more(self: &Rc<Self>) {
+        let Some(sid) = self.current_sid() else { return };
+        if !self.has_more.get() || self.loading_more.get() {
+            if !self.has_more.get() {
+                self.web.call("prependMessages", &[Value::Array(vec![]), Value::Bool(false)]);
+            }
+            return;
+        }
+        let Some(first) = self.messages.borrow().first().map(|m| util::i(m, "seq")) else { return };
+        self.loading_more.set(true);
+        let (me, g) = (self.clone(), self.gen.get());
+        spawn(async move {
+            let r = app::req("GET", &format!("/api/sessions/{sid}/messages?before_seq={first}&limit={PAGE}"), None).await;
+            me.loading_more.set(false);
+            if me.gen.get() != g {
+                return;
+            }
+            let page = r.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+            let more = page.len() as i64 >= PAGE;
+            me.has_more.set(more);
+            {
+                let mut ms = me.messages.borrow_mut();
+                let mut v = page.clone();
+                v.extend(ms.drain(..));
+                *ms = v;
+            }
+            me.web.call("prependMessages", &[Value::Array(page), Value::Bool(more)]);
+        });
+    }
+
+    /// 智能体能不能操作电脑（不能时不显示 worker 标签行）。
+    fn computer_ok(&self) -> bool {
+        let a = self.agent.borrow();
+        a.is_null() || a["capabilities"]["computer"].as_bool().unwrap_or(true)
+    }
+
     fn apply_session(self: &Rc<Self>, sess: &Value, composer: bool) {
         self.session.replace(sess.clone());
+        let aid = s(sess, "agent_id");
+        let agent = if aid.is_empty() { Value::Null } else { app().agents.borrow().iter().find(|a| s(a, "id") == aid).cloned().unwrap_or(Value::Null) };
+        self.set_title_agent(&agent);
+        self.agent.replace(agent);
         let t = s(sess, "title");
         self.title.set_text(if t.is_empty() { "新会话" } else { &t });
         let st = s(sess, "status");
@@ -675,8 +792,13 @@ impl ChatPage {
         self.session.replace(Value::Null);
         self.messages.borrow_mut().clear();
         self.busy.set(false);
+        self.has_more.set(false);
         self.title.set_text("新会话");
         self.web.call("clear", &[]);
+        self.refs.borrow_mut().clear();
+        self.render_refs();
+        self.clear_attachments();
+        self.incognito.set(false);
         // 模型与引用的 worker 沿用上次的
         let cfg = app().cfg.borrow().clone();
         let known: Vec<String> = app().workers.borrow().iter().map(|w| s(w, "id")).collect();
@@ -684,10 +806,71 @@ impl ChatPage {
         self.model.replace(cfg.last_model.unwrap_or(Value::Null));
         self.permission.replace(if cfg.last_permission.is_empty() { "confirm".into() } else { cfg.last_permission });
         self.disabled_mcp.replace(vec![]);
-        self.refresh_composer();
-        self.render_examples();
+        // 保留上次选的智能体（它可能已被删除或不再分给我）
+        let cur = s(&self.agent.borrow(), "id");
+        let still = app().agents.borrow().iter().find(|a| s(a, "id") == cur).cloned();
+        self.select_agent(still.unwrap_or(Value::Null));
         self.update_send();
         self.text.grab_focus();
+    }
+
+    /// 新会话选智能体：开场白、示例换成它的；模型、worker、档位换成它的默认值（没设的沿用上次）。
+    pub fn select_agent(self: &Rc<Self>, agent: Value) {
+        if !agent.is_null() {
+            if agent["model"].is_object() {
+                self.model.replace(agent["model"].clone());
+            }
+            let p = s(&agent, "permission");
+            if !p.is_empty() {
+                self.permission.replace(p);
+            }
+            let ws = util::strs(&agent, "workers");
+            if !ws.is_empty() {
+                self.sel_workers.replace(ws);
+            }
+        } else {
+            let cfg = app().cfg.borrow().clone();
+            if let Some(m) = cfg.last_model {
+                self.model.replace(m);
+            }
+        }
+        self.set_title_agent(&agent);
+        self.agent.replace(agent);
+        if !self.computer_ok() {
+            self.sel_workers.replace(vec![]);
+        }
+        self.refresh_composer();
+        self.render_examples();
+        self.render_attachments();
+    }
+
+    fn set_title_agent(&self, agent: &Value) {
+        if agent.is_null() {
+            self.title_icon.set_visible(false);
+        } else {
+            self.title_icon.set_badge(&s(agent, "icon"), &s(agent, "color"));
+            self.title_icon.set_visible(true);
+            self.title_icon.set_tooltip_text(Some(&s(agent, "name")));
+        }
+    }
+
+    /// 智能体列表变了：新会话页重画（选中的被删了就回到默认）。
+    pub fn refresh_new(self: &Rc<Self>) {
+        let cur = s(&self.agent.borrow(), "id");
+        if !cur.is_empty() {
+            let still = app().agents.borrow().iter().find(|a| s(a, "id") == cur).cloned();
+            match still {
+                Some(a) => {
+                    self.set_title_agent(&a);
+                    self.agent.replace(a);
+                }
+                None => {
+                    self.agent.replace(Value::Null);
+                    self.set_title_agent(&Value::Null);
+                }
+            }
+        }
+        self.render_examples();
     }
 
     pub fn preset_workers(self: &Rc<Self>, ws: Vec<String>) {
@@ -772,6 +955,7 @@ impl ChatPage {
     }
 
     fn render_chips(&self) {
+        self.chips.set_visible(self.computer_ok());
         while let Some(c) = self.chips.first_child() {
             if let Some(fc) = c.downcast_ref::<gtk::FlowBoxChild>() {
                 fc.set_child(None::<&gtk::Widget>);
@@ -820,6 +1004,8 @@ impl ChatPage {
         fc.set_child(Some(&self.add_worker));
         fc.set_focusable(false);
         self.chips.append(&fc);
+        // 引用的电脑变了：「同时存到 [电脑]」跟着变
+        self.render_attachments();
     }
 
     fn toggle_worker(self: &Rc<Self>, id: &str) {
@@ -1102,65 +1288,234 @@ impl ChatPage {
         head.set_margin_start(6);
         head.set_margin_top(6);
         self.panel.append(&head);
-        self.panel.append(&section_title("引用的 Worker"));
-        self.panel.append(&self.worker_list());
+        if self.computer_ok() {
+            self.panel.append(&section_title("引用的 Worker"));
+            self.panel.append(&self.worker_list());
+        }
         self.panel.append(&section_title("模型"));
         self.panel.append(&self.model_list(Rc::new(|| {})));
         self.panel.append(&section_title("权限档位"));
         self.panel.append(&self.perm_list(Rc::new(|| {})));
+        self.panel.append(&section_title("记忆"));
+        if self.sid.borrow().is_some() {
+            let sess = self.session.borrow().clone();
+            for (key, label) in [("use_memory", "使用记忆"), ("contribute_memory", "贡献记忆")] {
+                let on = sess.get(key).and_then(|x| x.as_bool()).unwrap_or(true);
+                self.panel.append(&self.switch_row(label, on, move |me, v| me.patch_memory(key, v)));
+            }
+        } else {
+            let on = self.incognito.get();
+            self.panel.append(&self.switch_row("无痕（不用也不留下记忆）", on, |me, v| {
+                me.incognito.set(v);
+                me.render_examples();
+            }));
+        }
         self.panel.append(&section_title("MCP"));
         let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
         self.panel.append(&holder);
         self.fill_mcp_list(&holder);
     }
 
+    fn switch_row(self: &Rc<Self>, label: &str, on: bool, f: impl Fn(&Rc<Self>, bool) + 'static) -> gtk::Box {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.add_css_class("pick-row");
+        let l = util::label(label, &[]);
+        l.set_hexpand(true);
+        row.append(&l);
+        let sw = gtk::Switch::new();
+        sw.set_valign(gtk::Align::Center);
+        sw.set_active(on);
+        let me = self.clone();
+        sw.connect_state_set(move |_, v| {
+            f(&me, v);
+            glib::Propagation::Proceed
+        });
+        row.append(&sw);
+        row
+    }
+
+    fn patch_memory(self: &Rc<Self>, key: &'static str, on: bool) {
+        let Some(sid) = self.current_sid() else { return };
+        let me = self.clone();
+        let mut body = json!({});
+        body[key] = Value::Bool(on);
+        call("PATCH", format!("/api/sessions/{sid}"), Some(body), move |v| {
+            if v.is_object() {
+                me.apply_session(&v, false);
+            }
+        });
+    }
+
+    /// 新会话空白页：智能体选择、开场白、示例问题、无痕开关。
     fn render_examples(self: &Rc<Self>) {
         util::clear_box(&self.examples);
         if self.sid.borrow().is_some() {
             self.examples.set_visible(false);
             return;
         }
-        let logo = gtk::Image::new();
-        if let Some(t) = crate::login::brand_texture() {
-            logo.set_paintable(Some(&t));
+        let agent = self.agent.borrow().clone();
+        let agents = app().agents.borrow().clone();
+        // 智能体选择（横向滚动）
+        if !agents.is_empty() {
+            let strip = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let mut all = vec![Value::Null];
+            all.extend(agents.iter().cloned());
+            for a in all {
+                let selected = s(&a, "id") == s(&agent, "id");
+                let card = gtk::Button::new();
+                card.add_css_class("agent-card");
+                if selected {
+                    card.add_css_class("selected");
+                }
+                let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
+                let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                if a.is_null() {
+                    let img = gtk::Image::new();
+                    if let Some(t) = crate::login::brand_texture() {
+                        img.set_paintable(Some(&t));
+                    }
+                    img.set_pixel_size(24);
+                    top.append(&img);
+                    top.append(&util::label("Limon", &["heading"]));
+                } else {
+                    top.append(&LIcon::badge(&s(&a, "icon"), &s(&a, "color"), 24));
+                    let n = util::label(&s(&a, "name"), &["heading"]);
+                    n.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    n.set_max_width_chars(12);
+                    top.append(&n);
+                    if s(&a, "scope") == "global" {
+                        top.append(&util::label("系统", &["tag"]));
+                    }
+                }
+                v.append(&top);
+                let desc = if a.is_null() { "通用助手".to_string() } else { s(&a, "description") };
+                let d = util::label(&desc, &["caption", "dim-label"]);
+                d.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                d.set_max_width_chars(18);
+                d.set_lines(1);
+                v.append(&d);
+                card.set_child(Some(&v));
+                let me = self.clone();
+                card.connect_clicked(move |_| me.select_agent(a.clone()));
+                strip.append(&card);
+            }
+            let sc = gtk::ScrolledWindow::new();
+            sc.set_vscrollbar_policy(gtk::PolicyType::Never);
+            sc.set_propagate_natural_height(true);
+            sc.set_max_content_width(640);
+            sc.set_propagate_natural_width(true);
+            sc.set_child(Some(&strip));
+            sc.set_margin_bottom(16);
+            self.examples.append(&sc);
         }
-        logo.set_pixel_size(56);
-        logo.set_margin_bottom(8);
-        self.examples.append(&logo);
+        if agent.is_null() {
+            let logo = gtk::Image::new();
+            if let Some(t) = crate::login::brand_texture() {
+                logo.set_paintable(Some(&t));
+            }
+            logo.set_pixel_size(56);
+            self.examples.append(&logo);
+        } else {
+            let badge = LIcon::badge(&s(&agent, "icon"), &s(&agent, "color"), 56);
+            self.examples.append(&badge);
+        }
+        let greeting = s(&agent, "greeting");
+        if !greeting.is_empty() {
+            let g = gtk::Label::new(Some(&greeting));
+            g.set_wrap(true);
+            g.set_max_width_chars(48);
+            g.set_justify(gtk::Justification::Center);
+            g.add_css_class("greeting");
+            self.examples.append(&g);
+        }
+        let custom = util::strs(&agent, "examples");
         let with_worker = !self.sel_workers.borrow().is_empty();
-        let list: [&str; 3] = if with_worker { ["看看这台电脑的磁盘空间", "截个屏告诉我屏幕上有什么", "整理下载文件夹"] } else { ["用简单的话解释一下什么是向量数据库", "帮我写一封请假邮件，语气正式一点", "用表格对比 Rust 和 Go 的特点"] };
+        let list: Vec<String> = if !custom.is_empty() {
+            custom.into_iter().take(6).collect()
+        } else if with_worker {
+            ["看看这台电脑的磁盘空间", "截个屏告诉我屏幕上有什么", "整理下载文件夹"].iter().map(|x| x.to_string()).collect()
+        } else {
+            ["用简单的话解释一下什么是向量数据库", "帮我写一封请假邮件，语气正式一点", "用表格对比 Rust 和 Go 的特点"].iter().map(|x| x.to_string()).collect()
+        };
         for t in list {
-            let bt = gtk::Button::with_label(t);
+            let bt = gtk::Button::with_label(&t);
             bt.add_css_class("example");
+            if let Some(l) = bt.child().and_downcast::<gtk::Label>() {
+                l.set_wrap(true);
+                l.set_max_width_chars(40);
+            }
             let me = self.clone();
             bt.connect_clicked(move |_| {
-                me.text.buffer().set_text(t);
+                me.text.buffer().set_text(&t);
                 me.text.grab_focus();
             });
             self.examples.append(&bt);
         }
+        // 无痕
+        let inc = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        inc.set_halign(gtk::Align::Center);
+        inc.set_margin_top(8);
+        inc.append(&LIcon::new("eye-off", 16));
+        inc.append(&util::label("无痕", &[]));
+        inc.append(&util::info_button("这个会话不使用记忆，也不会留下新的记忆。"));
+        let sw = gtk::Switch::new();
+        sw.set_valign(gtk::Align::Center);
+        sw.set_active(self.incognito.get());
+        let me = self.clone();
+        sw.connect_state_set(move |_, v| {
+            me.incognito.set(v);
+            glib::Propagation::Proceed
+        });
+        inc.append(&sw);
+        self.examples.append(&inc);
         self.examples.set_visible(true);
     }
 
     // ---------------- 附件 ----------------
 
+    fn pick_files(self: &Rc<Self>) {
+        let me = self.clone();
+        let fd = gtk::FileDialog::new();
+        fd.set_title("上传文件");
+        fd.open_multiple(Some(&app().win), gio::Cancellable::NONE, move |r| {
+            if let Ok(files) = r {
+                for i in 0..files.n_items() {
+                    if let Some(f) = files.item(i).and_downcast::<gio::File>() {
+                        me.upload_file(f);
+                    }
+                }
+            }
+        });
+    }
+
+    /// 任何类型的文件；单个上限由服务器决定（默认 100 MB，超了服务器返回错误）。
     fn upload_file(self: &Rc<Self>, f: gio::File) {
         let me = self.clone();
         spawn(async move {
-            let name = f.basename().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "图片".into());
+            let name = f.basename().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "文件".into());
+            if let Ok(info) = f.query_info_future("standard::size,standard::type,standard::content-type", gio::FileQueryInfoFlags::NONE, glib::Priority::DEFAULT).await {
+                if info.file_type() == gio::FileType::Directory {
+                    toast("不能上传文件夹；要引用电脑上的文件夹请用「从电脑选择」");
+                    return;
+                }
+                // 服务器的单个附件上限（GET /api/me 的 max_upload_mb，默认 100）
+                let max_mb = app().me.borrow().get("max_upload_mb").and_then(|x| x.as_i64()).filter(|x| *x > 0).unwrap_or(100);
+                if info.size() > max_mb << 20 {
+                    toast(&format!("「{name}」超过 {max_mb} MB，不能上传"));
+                    return;
+                }
+            }
             match f.load_contents_future().await {
                 Ok((bytes, _)) => {
-                    let mime = sniff_mime(&bytes);
-                    if !mime.starts_with("image/") {
-                        toast("只能添加图片");
-                        return;
+                    let mut mime = sniff_mime(&bytes).to_string();
+                    if mime == "application/octet-stream" {
+                        let (ct, _) = gio::content_type_guess(Some(name.as_str()), &bytes[..bytes.len().min(4096)]);
+                        if let Some(m) = gio::content_type_get_mime_type(&ct) {
+                            mime = m.to_string();
+                        }
                     }
-                    if bytes.len() > 10 << 20 {
-                        toast("图片不能超过 10 MB");
-                        return;
-                    }
-                    let tex = gdk::Texture::from_bytes(&glib::Bytes::from(&bytes[..])).ok();
-                    me.upload_bytes(name, mime.into(), bytes.to_vec(), tex);
+                    let tex = if mime.starts_with("image/") { gdk::Texture::from_bytes(&glib::Bytes::from(&bytes[..])).ok() } else { None };
+                    me.upload_bytes(name, mime, bytes.to_vec(), tex);
                 }
                 Err(e) => toast(&format!("读取文件失败：{e}")),
             }
@@ -1168,12 +1523,22 @@ impl ChatPage {
     }
 
     fn upload_bytes(self: &Rc<Self>, name: String, mime: String, data: Vec<u8>, tex: Option<gdk::Texture>) {
-        self.uploading.set(self.uploading.get() + 1);
+        let id = self.upload_seq.get() + 1;
+        self.upload_seq.set(id);
+        self.uploads.borrow_mut().push((id, name.clone(), 0.0));
         self.render_attachments();
         let me = self.clone();
         spawn(async move {
-            let r = app::upload(&name, &mime, data).await;
-            me.uploading.set(me.uploading.get().saturating_sub(1));
+            let me2 = me.clone();
+            let r = crate::net::upload(name, mime, data, move |done, total| {
+                let f = if total == 0 { 1.0 } else { done as f64 / total as f64 };
+                if let Some(u) = me2.uploads.borrow_mut().iter_mut().find(|u| u.0 == id) {
+                    u.2 = f;
+                }
+                me2.update_progress();
+            })
+            .await;
+            me.uploads.borrow_mut().retain(|u| u.0 != id);
             match r {
                 Ok(v) if v.is_object() => me.attachments.borrow_mut().push((v, tex)),
                 Ok(_) => {}
@@ -1186,50 +1551,184 @@ impl ChatPage {
 
     fn clear_attachments(&self) {
         self.attachments.borrow_mut().clear();
+        self.deliver_sw.set_active(false);
         self.render_attachments();
+    }
+
+    /// 只刷新进度条（不重建整排）。
+    fn update_progress(&self) {
+        let ups = self.uploads.borrow().clone();
+        let mut c = self.attach_row.first_child();
+        while let Some(w) = c {
+            if let Some(id) = w.widget_name().strip_prefix("up-").and_then(|x| x.parse::<u64>().ok()) {
+                if let (Some(u), Some(bar)) = (ups.iter().find(|u| u.0 == id), w.last_child().and_downcast::<gtk::ProgressBar>()) {
+                    bar.set_fraction(u.2);
+                }
+            }
+            c = w.next_sibling();
+        }
+    }
+
+    fn remove_attachment(&self, i: usize) {
+        if i < self.attachments.borrow().len() {
+            self.attachments.borrow_mut().remove(i);
+        }
+        self.render_attachments();
+        self.update_send();
     }
 
     fn render_attachments(&self) {
         util::clear_box(&self.attach_row);
         let list = self.attachments.borrow().clone();
         for (i, (a, tex)) in list.iter().enumerate() {
-            let ov = gtk::Overlay::new();
-            let pic = gtk::Picture::new();
-            pic.set_size_request(56, 56);
-            pic.set_content_fit(gtk::ContentFit::Cover);
-            pic.add_css_class("thumb");
-            if let Some(t) = tex {
-                pic.set_paintable(Some(t));
-            }
-            pic.set_tooltip_text(Some(&s(a, "name")));
-            ov.set_child(Some(&pic));
             let x = gtk::Button::new();
             x.set_child(Some(&LIcon::new("x", 12)));
-            x.add_css_class("circular");
-            x.add_css_class("osd");
-            x.add_css_class("thumb-x");
-            x.set_halign(gtk::Align::End);
-            x.set_valign(gtk::Align::Start);
+            x.set_tooltip_text(Some("移除"));
+            x.connect_clicked(move |_| {
+                if let Some(m) = app().main.get() {
+                    m.chat.remove_attachment(i);
+                }
+            });
+            if let Some(t) = tex {
+                let ov = gtk::Overlay::new();
+                let pic = gtk::Picture::new();
+                pic.set_size_request(56, 56);
+                pic.set_content_fit(gtk::ContentFit::Cover);
+                pic.add_css_class("thumb");
+                pic.set_paintable(Some(t));
+                pic.set_tooltip_text(Some(&s(a, "name")));
+                ov.set_child(Some(&pic));
+                x.add_css_class("circular");
+                x.add_css_class("osd");
+                x.add_css_class("thumb-x");
+                x.set_halign(gtk::Align::End);
+                x.set_valign(gtk::Align::Start);
+                ov.add_overlay(&x);
+                self.attach_row.append(&ov);
+            } else {
+                let chip = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                chip.add_css_class("file-chip");
+                chip.set_valign(gtk::Align::Center);
+                chip.append(&LIcon::new("file", 18));
+                let v = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                let n = util::label(&s(a, "name"), &[]);
+                n.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                n.set_max_width_chars(22);
+                v.append(&n);
+                v.append(&util::label(&util::fmt_size(util::i(a, "size")), &["caption", "dim-label"]));
+                chip.append(&v);
+                x.add_css_class("flat");
+                x.add_css_class("chip-x");
+                chip.append(&x);
+                self.attach_row.append(&chip);
+            }
+        }
+        for (id, name, f) in self.uploads.borrow().iter() {
+            let bx = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            bx.set_widget_name(&format!("up-{id}"));
+            bx.add_css_class("file-chip");
+            bx.set_valign(gtk::Align::Center);
+            bx.set_size_request(160, -1);
+            let n = util::label(&format!("正在上传 {name}"), &["caption"]);
+            n.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            n.set_max_width_chars(22);
+            bx.append(&n);
+            let bar = gtk::ProgressBar::new();
+            bar.set_fraction(*f);
+            bx.append(&bar);
+            self.attach_row.append(&bx);
+        }
+        let busy = !self.uploads.borrow().is_empty();
+        self.attach_row.set_visible(!list.is_empty() || busy);
+        // 有附件且会话引用了 worker：「同时存到 [电脑]」
+        let workers = app().workers.borrow().clone();
+        let ids: Vec<String> = self.sel_workers.borrow().iter().filter(|w| workers.iter().any(|x| s(x, "id") == **w)).cloned().collect();
+        let show = !list.is_empty() && !ids.is_empty() && self.computer_ok();
+        self.deliver_box.set_visible(show);
+        if show && *self.deliver_ids.borrow() != ids {
+            let names: Vec<String> = ids.iter().map(|id| workers.iter().find(|w| s(w, "id") == *id).map(|w| s(w, "name")).unwrap_or_default()).collect();
+            let refs: Vec<&str> = names.iter().map(|x| x.as_str()).collect();
+            self.deliver_dd.set_model(Some(&gtk::StringList::new(&refs)));
+            self.deliver_dd.set_selected(0);
+            self.deliver_ids.replace(ids);
+        }
+        self.deliver_dd.set_sensitive(self.deliver_sw.is_active());
+    }
+
+    fn deliver_worker(&self) -> Option<String> {
+        if !self.deliver_box.is_visible() || !self.deliver_sw.is_active() {
+            return None;
+        }
+        self.deliver_ids.borrow().get(self.deliver_dd.selected() as usize).cloned()
+    }
+
+    // ---------------- 引用电脑上的文件 ----------------
+
+    fn add_refs(self: &Rc<Self>, picked: Vec<Value>) {
+        {
+            let mut r = self.refs.borrow_mut();
+            for p in picked {
+                if !r.iter().any(|x| s(x, "worker_id") == s(&p, "worker_id") && s(x, "path") == s(&p, "path")) {
+                    r.push(p);
+                }
+            }
+        }
+        // 引用的文件所在的电脑自动加入会话引用（服务器也会加）
+        let ws: Vec<String> = self.refs.borrow().iter().map(|r| s(r, "worker_id")).collect();
+        let mut sel = self.sel_workers.borrow().clone();
+        let mut changed = false;
+        for w in ws {
+            if !sel.contains(&w) {
+                sel.push(w);
+                changed = true;
+            }
+        }
+        if changed && self.sid.borrow().is_none() {
+            self.sel_workers.replace(sel);
+            self.render_chips();
+        }
+        self.render_refs();
+        self.update_send();
+    }
+
+    fn render_refs(&self) {
+        while let Some(c) = self.refs_row.first_child() {
+            self.refs_row.remove(&c);
+        }
+        let workers = app().workers.borrow().clone();
+        let list = self.refs.borrow().clone();
+        for (i, r) in list.iter().enumerate() {
+            let chip = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            chip.add_css_class("chip");
+            chip.append(&LIcon::new(if b(r, "is_dir") { "folder" } else { "file" }, 14));
+            let wn = workers.iter().find(|w| s(w, "id") == s(r, "worker_id")).map(|w| s(w, "name")).unwrap_or_else(|| "电脑".into());
+            let l = gtk::Label::new(Some(&format!("{wn} · {}", s(r, "path"))));
+            l.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            l.set_max_width_chars(36);
+            l.set_tooltip_text(Some(&s(r, "path")));
+            chip.append(&l);
+            let x = gtk::Button::new();
+            x.set_child(Some(&LIcon::new("x", 12)));
+            x.add_css_class("flat");
+            x.add_css_class("chip-x");
+            x.set_tooltip_text(Some("移除"));
             x.connect_clicked(move |_| {
                 if let Some(m) = app().main.get() {
                     let c = &m.chat;
-                    if i < c.attachments.borrow().len() {
-                        c.attachments.borrow_mut().remove(i);
+                    if i < c.refs.borrow().len() {
+                        c.refs.borrow_mut().remove(i);
                     }
-                    c.render_attachments();
+                    c.render_refs();
                     c.update_send();
                 }
             });
-            ov.add_overlay(&x);
-            self.attach_row.append(&ov);
+            chip.append(&x);
+            let fc = gtk::FlowBoxChild::new();
+            fc.set_child(Some(&chip));
+            fc.set_focusable(false);
+            self.refs_row.append(&fc);
         }
-        if self.uploading.get() > 0 {
-            let sp = util::spinner();
-            sp.set_size_request(24, 24);
-            sp.set_tooltip_text(Some("正在上传"));
-            self.attach_row.append(&sp);
-        }
-        self.attach_row.set_visible(!list.is_empty() || self.uploading.get() > 0);
+        self.refs_row.set_visible(!list.is_empty());
     }
 
     // ---------------- 发送 ----------------
@@ -1240,7 +1739,7 @@ impl ChatPage {
     }
 
     fn is_empty(&self) -> bool {
-        self.text_value().trim().is_empty() && self.attachments.borrow().is_empty()
+        self.text_value().trim().is_empty() && self.attachments.borrow().is_empty() && self.refs.borrow().is_empty()
     }
 
     fn update_send(&self) {
@@ -1267,29 +1766,46 @@ impl ChatPage {
     }
 
     fn on_send(self: &Rc<Self>) {
-        let text = self.text_value().trim().to_string();
+        let mut text = self.text_value().trim().to_string();
         let atts: Vec<Value> = self.attachments.borrow().iter().map(|(a, _)| Value::String(s(a, "id"))).collect();
-        if text.is_empty() && atts.is_empty() {
+        let refs = Value::Array(self.refs.borrow().clone());
+        if text.is_empty() && atts.is_empty() && self.refs.borrow().is_empty() {
             return;
         }
-        if self.uploading.get() > 0 {
-            toast("图片还在上传");
+        if !self.uploads.borrow().is_empty() {
+            toast("文件还在上传");
             return;
+        }
+        // 只引用了文件、没写字：给一句默认说明（服务器要求消息不为空）
+        if text.is_empty() && atts.is_empty() {
+            text = "请看我引用的文件".into();
         }
         let model = self.model.borrow().clone();
         if s(&model, "model_id").is_empty() {
             toast("没有可用的模型，请联系管理员");
             return;
         }
+        let deliver = self.deliver_worker();
+        let mut msg = json!({"text": text, "attachments": atts, "refs": refs});
+        if let Some(d) = deliver {
+            msg["deliver_worker"] = Value::String(d);
+        }
         self.text.buffer().set_text("");
         self.clear_attachments();
+        self.refs.borrow_mut().clear();
+        self.render_refs();
         self.update_send();
         let me = self.clone();
         spawn(async move {
             let sid = match me.current_sid() {
                 Some(s) => s,
                 None => {
-                    let body = json!({"model": model, "permission": me.permission.borrow().clone(), "workers": me.sel_workers.borrow().clone(), "disabled_mcp": me.disabled_mcp.borrow().clone()});
+                    let mem = !me.incognito.get();
+                    let mut body = json!({"model": model, "permission": me.permission.borrow().clone(), "workers": me.sel_workers.borrow().clone(), "disabled_mcp": me.disabled_mcp.borrow().clone(), "use_memory": mem, "contribute_memory": mem});
+                    let agent_id = s(&me.agent.borrow(), "id");
+                    if !agent_id.is_empty() {
+                        body["agent_id"] = Value::String(agent_id);
+                    }
                     {
                         let a = app();
                         let mut c = a.cfg.borrow_mut();
@@ -1323,7 +1839,7 @@ impl ChatPage {
                     }
                 }
             };
-            match app::req("POST", &format!("/api/sessions/{sid}/messages"), Some(json!({"text": text, "attachments": atts}))).await {
+            match app::req("POST", &format!("/api/sessions/{sid}/messages"), Some(msg)).await {
                 Ok(m) => {
                     if me.current_sid().as_deref() == Some(sid.as_str()) {
                         me.upsert_message(&m);

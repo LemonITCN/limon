@@ -11,6 +11,7 @@ use std::rc::Rc;
 pub struct SettingsPage {
     pub root: adw::ToolbarView,
     bin: adw::Bin,
+    pub nav: adw::NavigationView,
 }
 
 fn prop_row(title: &str, value: &str) -> adw::ActionRow {
@@ -24,8 +25,13 @@ fn prop_row(title: &str, value: &str) -> adw::ActionRow {
 impl SettingsPage {
     pub fn new() -> Rc<SettingsPage> {
         let bin = adw::Bin::new();
-        let (root, _) = crate::shell::page(&adw::WindowTitle::new("设置", ""), &bin);
-        Rc::new(SettingsPage { root, bin })
+        // 设置首页 + 智能体 / Skills / 记忆 / 指令 子页面（导航栈）
+        let nav = adw::NavigationView::new();
+        let (home, _) = crate::shell::page(&adw::WindowTitle::new("设置", ""), &bin);
+        nav.add(&adw::NavigationPage::new(&home, "设置"));
+        let root = adw::ToolbarView::new();
+        root.set_content(Some(&nav));
+        Rc::new(SettingsPage { root, bin, nav })
     }
 
     pub fn reload(self: &Rc<Self>) {
@@ -45,6 +51,21 @@ impl SettingsPage {
         let page = adw::PreferencesPage::new();
         let user = &me_v["user"];
         let sec = &me_v["security"];
+
+        // ---- 智能体、Skills、记忆、指令（docs/ui.md 6.3） ----
+        let gx = adw::PreferencesGroup::new();
+        for (icon, title, sub, key) in [("bot", "智能体", "预设的角色：提示词、能力、默认模型与电脑", "agents"), ("book-open", "Skills", "按需加载的专业知识与操作步骤", "skills"), ("brain", "记忆", "Limon 记住的关于你的事", "memory"), ("file-text", "指令", "每次对话都会带上的个人要求", "instructions")] {
+            let r = adw::ActionRow::new();
+            r.set_title(title);
+            r.set_subtitle(sub);
+            r.add_prefix(&LIcon::new(icon, 20));
+            r.add_suffix(&LIcon::new("chevronRight", 16));
+            r.set_activatable(true);
+            let nav = self.nav.clone();
+            r.connect_activated(move |_| crate::personal::open(&nav, key));
+            gx.add(&r);
+        }
+        page.add(&gx);
 
         // ---- 账号 ----
         let g = adw::PreferencesGroup::new();

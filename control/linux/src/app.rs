@@ -21,6 +21,8 @@ pub struct App {
     pub me: RefCell<Value>,
     pub models: RefCell<Vec<Value>>,
     pub workers: RefCell<Vec<Value>>,
+    /// 我能用的智能体（GET /api/agents）
+    pub agents: RefCell<Vec<Value>>,
     pub unread: Cell<i64>,
     /// 钥匙串不可用时令牌只留在内存
     pub token_volatile: Cell<bool>,
@@ -104,6 +106,12 @@ pub async fn req(method: &str, path: &str, body: Option<Value>) -> Result<Value,
     }
 }
 
+/// 401 / 423 / 要改密码交给全局处理，原样返回错误。
+pub fn global_error(e: ApiError) -> ApiError {
+    handle_global(&e);
+    e
+}
+
 fn handle_global(e: &ApiError) {
     match e.code.as_str() {
         "unauthorized" => app().signed_out(Some("登录已失效，请重新登录")),
@@ -131,18 +139,6 @@ pub async fn download(path: &str) -> Result<Vec<u8>, ApiError> {
         handle_global(&e);
         e
     })
-}
-
-pub async fn upload(name: &str, mime: &str, data: Vec<u8>) -> Result<Value, ApiError> {
-    let Some(c) = client() else { return Err(ApiError { status: 0, code: "unauthorized".into(), message: "还没有登录".into() }) };
-    match c.upload(name.to_string(), mime.to_string(), data).await {
-        Ok(t) => Ok(serde_json::from_str(&t).unwrap_or(Value::Null)),
-        Err(e) => {
-            let e: ApiError = e.into();
-            handle_global(&e);
-            Err(e)
-        }
-    }
 }
 
 // ---------------- 事件流 ----------------
@@ -189,6 +185,7 @@ impl App {
             me: RefCell::new(Value::Null),
             models: RefCell::new(vec![]),
             workers: RefCell::new(vec![]),
+            agents: RefCell::new(vec![]),
             unread: Cell::new(0),
             token_volatile: Cell::new(false),
             main: OnceCell::new(),

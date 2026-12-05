@@ -111,6 +111,7 @@ impl Shell {
             if let Ok(v) = app::req("GET", "/api/workers", None).await {
                 app().workers.replace(v.as_array().cloned().unwrap_or_default());
             }
+            me.reload_agents().await;
             me.chat.refresh_composer();
             me.workers_changed();
         });
@@ -126,6 +127,23 @@ impl Shell {
             Some("settings") => self.settings.reload(),
             _ => {}
         }
+    }
+
+    /// 重新取智能体列表（设置里改了智能体后也调）。
+    pub async fn reload_agents(&self) {
+        if let Ok(v) = app::req("GET", "/api/agents", None).await {
+            app().agents.replace(v.as_array().cloned().unwrap_or_default());
+        }
+        if self.chat.current_sid().is_none() {
+            self.chat.refresh_new();
+        }
+        self.sidebar.render();
+    }
+
+    /// 用某个智能体开新会话（设置 → 智能体的「开新会话」）。
+    pub fn new_session_with_agent(&self, agent: &Value) {
+        self.new_session();
+        self.chat.select_agent(agent.clone());
     }
 
     pub fn set_conn(&self, ok: bool) {
@@ -506,6 +524,14 @@ impl Sidebar {
                 top.append(&d);
             }
             _ => {}
+        }
+        let aid = s(x, "agent_id");
+        if !aid.is_empty() {
+            if let Some(a) = app().agents.borrow().iter().find(|a| s(a, "id") == aid) {
+                let bd = LIcon::badge(&s(a, "icon"), &s(a, "color"), 16);
+                bd.set_tooltip_text(Some(&s(a, "name")));
+                top.append(&bd);
+            }
         }
         if s(x, "source") == "task" {
             let c = LIcon::new("clock", 13);

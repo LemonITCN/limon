@@ -552,7 +552,7 @@ impl Ui {
         r
     }
 
-    /// 新增 / 编辑本机 MCP。命令行没有 edit：编辑 = 删掉旧的再按新内容添加。
+    /// 新增 / 编辑本机 MCP（mcp add / mcp edit）。
     fn edit_mcp(self: &Rc<Self>, existing: Option<Value>) {
         let e = existing.clone().unwrap_or(Value::Null);
         let d = adw::Dialog::new();
@@ -651,7 +651,11 @@ impl Ui {
                 let b = t.buffer();
                 b.text(&b.start_iter(), &b.end_iter(), false).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
             };
-            let mut a: Vec<String> = vec!["mcp".into(), "add".into(), n.clone()];
+            // 新增：mcp add <名字> …；编辑：mcp edit <ID> --rename <名字> …（没写的环境变量 / 请求头保持原样）
+            let mut a: Vec<String> = match &old_id {
+                Some(id) => vec!["mcp".into(), "edit".into(), id.clone(), "--rename".into(), n.clone()],
+                None => vec!["mcp".into(), "add".into(), n.clone()],
+            };
             if transport.selected() == 1 {
                 if url.text().trim().is_empty() {
                     u.toast("请填写 URL");
@@ -672,12 +676,15 @@ impl Ui {
                     a.push("--env".into());
                     a.push(kv);
                 }
-                if !cwd.text().trim().is_empty() {
+                if !cwd.text().trim().is_empty() || old_id.is_some() {
                     a.push("--cwd".into());
                     a.push(cwd.text().trim().to_string());
                 }
             }
-            if trusted.is_active() {
+            if old_id.is_some() {
+                a.push("--trusted".into());
+                a.push(trusted.is_active().to_string());
+            } else if trusted.is_active() {
                 a.push("--trusted".into());
             }
             if transport.selected() == 0 {
@@ -685,15 +692,8 @@ impl Ui {
                 a.push(command.text().trim().to_string());
                 a.extend(lines(&args_tv));
             }
-            let (u2, old) = (u.clone(), old_id.clone());
+            let u2 = u.clone();
             glib::spawn_future_local(async move {
-                if let Some(id) = old {
-                    let r = run(vec!["mcp".into(), "rm".into(), id]).await;
-                    if !r.ok {
-                        u2.error(&r.message());
-                        return;
-                    }
-                }
                 let o = run(a).await;
                 if o.ok {
                     u2.toast("已保存");

@@ -86,6 +86,19 @@ pub fn day_group(ms: i64) -> &'static str {
     }
 }
 
+pub fn fmt_size(n: i64) -> String {
+    let f = n as f64;
+    if n < 1024 {
+        format!("{n} B")
+    } else if f < 1024.0 * 1024.0 {
+        format!("{:.1} KB", f / 1024.0)
+    } else if f < 1024.0 * 1024.0 * 1024.0 {
+        format!("{:.1} MB", f / 1024.0 / 1024.0)
+    } else {
+        format!("{:.1} GB", f / 1024.0 / 1024.0 / 1024.0)
+    }
+}
+
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }

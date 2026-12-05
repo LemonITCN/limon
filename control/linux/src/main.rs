@@ -2,10 +2,13 @@
 
 mod app;
 mod chat;
+mod fsbrowser;
 mod icons;
 mod login;
 mod mcp;
+mod net;
 mod notifs;
+mod personal;
 mod settings;
 mod shell;
 mod tasks;

@@ -1693,6 +1693,7 @@ name = "limon-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "futures",
  "limon-crypto",
  "limon-net",

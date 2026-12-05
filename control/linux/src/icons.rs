@@ -7,6 +7,11 @@ use gtk::{gdk, gdk_pixbuf, gio, glib, graphene, prelude::*, subclass::prelude::*
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+/// 智能体图标（Lucide 全名，如 "file-text"）。worker / server 小窗口经 #[path] 引入本文件时也能用。
+#[path = "agent_icons.rs"]
+#[allow(dead_code)]
+pub mod agent_icons;
+
 pub fn path(name: &str) -> &'static str {
     match name {
         "terminal" => r#"<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>"#,
@@ -48,6 +53,7 @@ pub fn path(name: &str) -> &'static str {
         "message" => r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
         "squarePen" => r#"<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>"#,
         "calendarClock" => r#"<path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/>"#,
+        "blank" => "",
         "menu" => r#"<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>"#,
         "more" => r#"<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>"#,
         "pin" => r#"<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>"#,
@@ -64,7 +70,7 @@ pub fn path(name: &str) -> &'static str {
         "user" => r#"<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>"#,
         "cpu" => r#"<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>"#,
         "loader" => r#"<path d="M21 12a9 9 0 1 1-6.219-8.56"/>"#,
-        _ => r#"<rect x="7" y="7" width="10" height="10" rx="2"/>"#,
+        _ => agent_icons::path(name).unwrap_or(r#"<rect x="7" y="7" width="10" height="10" rx="2"/>"#),
     }
 }
 
@@ -106,6 +112,8 @@ mod imp {
         pub size: Cell<i32>,
         /// 固定颜色（状态点等）；None 表示跟随前景色
         pub color: RefCell<Option<gdk::RGBA>>,
+        /// 圆角底色（智能体徽标）；有底色时图标缩小居中
+        pub bg: RefCell<Option<gdk::RGBA>>,
     }
 
     #[glib::object_subclass]
@@ -125,7 +133,18 @@ mod imp {
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let w = self.obj();
-            let s = self.size.get().max(1);
+            let full = self.size.get().max(1);
+            let mut s = full;
+            if let Some(bg) = *self.bg.borrow() {
+                let x = ((w.width() - full) as f32 / 2.0).max(0.0);
+                let y = ((w.height() - full) as f32 / 2.0).max(0.0);
+                let r = graphene::Rect::new(x, y, full as f32, full as f32);
+                let rr = gtk::gsk::RoundedRect::from_rect(r, full as f32 * 0.28);
+                snapshot.push_rounded_clip(&rr);
+                snapshot.append_color(&bg, &r);
+                snapshot.pop();
+                s = ((full as f32) * 0.62).round() as i32;
+            }
             let color = self.color.borrow().unwrap_or_else(|| w.color());
             let px = s * w.scale_factor().max(1);
             let stroke = if s <= 14 { 2.25 } else { 2.0 };
@@ -153,6 +172,22 @@ impl LIcon {
 
     pub fn set_name(&self, name: &str) {
         self.imp().name.replace(name.to_string());
+        self.queue_draw();
+    }
+
+    /// 智能体徽标：颜色圆角方块 + 白色线条图标（docs/platform.md 1.1，图标、颜色都是名字）。
+    pub fn badge(icon: &str, color: &str, size: i32) -> Self {
+        let o = Self::new(if icon.is_empty() { "bot" } else { icon }, size);
+        o.set_badge(icon, color);
+        o
+    }
+
+    pub fn set_badge(&self, icon: &str, color: &str) {
+        let c = agent_icons::color_hex(color);
+        let known = icon == "blank" || agent_icons::AGENT_ICONS.contains(&icon);
+        self.imp().name.replace(if known { icon.to_string() } else { "bot".into() });
+        self.imp().bg.replace(gdk::RGBA::parse(c).ok());
+        self.imp().color.replace(gdk::RGBA::parse("#FFFFFF").ok());
         self.queue_draw();
     }
 
