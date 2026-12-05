@@ -1,0 +1,65 @@
+[package]
+name = "limon-control-linux"
+description = "Limon（control）Linux 客户端：GTK 4 + libadwaita 原生界面，对话区用 WebKitGTK 6.0 加载共用渲染器；直接把 crates/limon-client 当 Rust 库用"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "limon"
+path = "src/main.rs"
+
+# Linux 三个图形应用自成一个工作区：它们依赖 GTK 4 / WebKitGTK 等只在 Linux 上有的系统库，
+# 不能进根工作区（否则其他平台 cargo build --workspace 会失败）。target 目录在 control/linux/target。
+[workspace]
+resolver = "2"
+members = [".", "../../worker/linux", "../../server-gui/linux"]
+
+[workspace.dependencies]
+# Ubuntu 24.04：GTK 4.14、libadwaita 1.5、WebKitGTK 6.0 2.44+
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 后台线程 → GTK 主循环的消息通道
+async-channel = "2"
+# 托盘：StatusNotifierItem，纯 Rust 的 D-Bus（不依赖 libappindicator）；GNOME 没有托盘扩展时窗口照常可用
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+libc = "0.2"
+
+[dependencies]
+limon-client = { path = "../../crates/limon-client" }
+# 检查更新：版本比较、验发布签名（公钥编进程序）
+limon-proto = { path = "../../crates/limon-proto" }
+limon-crypto = { path = "../../crates/limon-crypto" }
+limon-update = { path = "../../crates/limon-update" }
+gtk.workspace = true
+adw.workspace = true
+webkit = { package = "webkit6", version = "0.6", features = ["v2_42"] }
+serde.workspace = true
+serde_json.workspace = true
+async-channel.workspace = true
+# 令牌存系统钥匙串（Secret Service：GNOME Keyring / KWallet）
+oo7 = { version = "0.5", default-features = false, features = ["tokio", "native_crypto"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+base64 = "0.22"
+sha2 = "0.10"
+# 定时任务 Cron 预览（与服务器用同一个库）
+croner = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+iana-time-zone = "0.1"
+qrcode = { version = "0.14", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev]
+# 调试信息只留行号表：完整调试信息时链接 WebKit / GTK 绑定内存峰值很高
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1

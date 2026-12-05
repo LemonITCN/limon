@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>cn.lemonit.LimonWorker</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Limon Worker</name>
+  <summary>让 Limon 服务器指挥这台电脑干活</summary>
+  <description>
+    <p>加入 Limon 服务器、查看连接状态、管理本机 MCP 服务器与本机权限上限，装成登录后自动运行。</p>
+  </description>
+  <launchable type="desktop-id">cn.lemonit.LimonWorker.desktop</launchable>
+  <developer id="cn.lemonit">
+    <name>LemonIT</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+</component>

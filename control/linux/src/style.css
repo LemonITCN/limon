@@ -1,0 +1,51 @@
+/* Limon 视觉（docs/ui.md 1）：主色柠檬黄 #FFE73C，文字在主色上 #1F2328；浅色主题下强调色 #C9A800。 */
+@define-color accent_bg_color #FFE73C;
+@define-color accent_fg_color #1F2328;
+@define-color accent_color #C9A800;
+@define-color destructive_bg_color #E5484D;
+@define-color success_color #5AD94C;
+@define-color warning_color #F5A524;
+@define-color error_color #E5484D;
+
+window, .background { font-size: 14px; }
+
+.dot { min-width: 8px; min-height: 8px; border-radius: 999px; background: alpha(currentColor, 0.35); }
+.dot.ok { background: #5AD94C; }
+.dot.err { background: #E5484D; }
+.dot.warn { background: #F5A524; }
+.dot.off { background: alpha(currentColor, 0.3); }
+.ok-fg { color: #3fb535; }
+.err-fg { color: #E5484D; }
+.warn-fg { color: #F5A524; }
+
+.badge { background: #E5484D; color: white; border-radius: 999px; padding: 0 6px; font-size: 11px; font-weight: bold; min-width: 10px; }
+.new-session { border-radius: 10px; padding: 8px 10px; }
+.group-title { margin: 10px 10px 2px 10px; }
+.session-title { font-weight: 500; }
+.mini-chip { background: alpha(currentColor, 0.08); border-radius: 6px; padding: 0 4px; }
+.tag { font-size: 11px; border-radius: 6px; padding: 0 5px; background: alpha(currentColor, 0.1); }
+
+.composer { padding: 8px 12px 12px 12px; }
+.input-box { border-radius: 16px; background: alpha(currentColor, 0.05); border: 1px solid alpha(currentColor, 0.12); padding: 4px 6px; }
+.input-box:focus-within { border-color: alpha(@accent_color, 0.8); }
+.message-input, .message-input text { background: transparent; }
+.placeholder { opacity: 0.6; }
+.send-btn { min-width: 34px; min-height: 34px; }
+.stop-btn { background: alpha(currentColor, 0.15); }
+.chip { background: alpha(currentColor, 0.07); border-radius: 10px; padding: 2px 4px 2px 8px; }
+.chip.offline { opacity: 0.6; }
+.chip-x { min-width: 20px; min-height: 20px; padding: 0; }
+.chip-add { border-radius: 10px; padding: 2px 8px; }
+.thumb { border-radius: 10px; }
+.thumb-x { min-width: 20px; min-height: 20px; padding: 0; margin: 2px; }
+.pick-row { padding: 6px 8px; border-radius: 8px; }
+.examples button.example { border-radius: 12px; padding: 10px 16px; min-width: 320px; }
+.session-panel { padding: 8px; }
+
+.code-entry { font-size: 22px; letter-spacing: 6px; font-family: monospace; }
+.monospace, .mono-input { font-family: monospace; }
+.qr { background: white; border-radius: 12px; }
+
+row.unread { border-left: 3px solid #FFE73C; }
+row.unread .title { font-weight: bold; }
+.pick-row label { font-weight: normal; }

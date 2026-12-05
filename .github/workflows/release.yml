@@ -279,6 +279,39 @@ jobs:
             out/limon-control-*-ios.ipa
           if-no-files-found: error
 
+  linux-gui:
+    name: Linux 应用（三个 GTK 应用）
+    needs: [meta, cli-linux]
+    runs-on: ubuntu-24.04
+    env:
+      LIMON_VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-linux-x86_64
+          path: bin
+      - name: 系统依赖
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev pkg-config dpkg-dev >/dev/null
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: control/linux
+      - name: 构建
+        run: |
+          W=$(find bin -name limon-worker -type f | head -1); S=$(find bin -name limon-server -type f | head -1)
+          chmod +x "$W" "$S"
+          LIMON_WORKER_BIN="$PWD/$W" LIMON_SERVER_BIN="$PWD/$S" scripts/build-linux-gui.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-linux
+          path: |
+            out/*.deb
+            out/limon-control-*-linux-*.tar.gz
+          if-no-files-found: error
+
   android:
     name: 安卓客户端
     needs: meta
@@ -343,7 +376,7 @@ jobs:
 
   release:
     name: 签名并发布
-    needs: [meta, test, cli-linux, cli-macos, cli-windows, apple, android]
+    needs: [meta, test, cli-linux, cli-macos, cli-windows, apple, linux-gui, android]
     if: needs.meta.outputs.publish == '1'
     runs-on: ubuntu-24.04
     permissions:

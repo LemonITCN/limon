@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>cn.lemonit.Limon</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Limon</name>
+  <summary>可以私有部署的 AI 管家</summary>
+  <description>
+    <p>在电脑上和 Limon 对话：大模型在你自己的服务器上运行，需要时通过你引用的电脑执行命令、读写文件、截屏看屏幕、调用 MCP 工具。</p>
+  </description>
+  <launchable type="desktop-id">cn.lemonit.Limon.desktop</launchable>
+  <url type="homepage">https://github.com/LemonITCN/limon</url>
+  <developer id="cn.lemonit">
+    <name>LemonIT</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+</component>

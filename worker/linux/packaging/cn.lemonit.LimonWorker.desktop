@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Limon Worker
+Comment=让 Limon 服务器指挥这台电脑干活
+Exec=limon-worker-gui
+Icon=cn.lemonit.LimonWorker
+Terminal=false
+Categories=Network;Utility;
+Keywords=Limon;Worker;MCP;
+StartupNotify=true

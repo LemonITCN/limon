@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>cn.lemonit.LimonServer</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Limon Server</name>
+  <summary>在这台电脑上运行 Limon 服务器</summary>
+  <description>
+    <p>启动 / 停止服务器、后台运行、装成系统服务、设端口与对外地址、复制客户端地址、打开管理网页。</p>
+  </description>
+  <launchable type="desktop-id">cn.lemonit.LimonServer.desktop</launchable>
+  <developer id="cn.lemonit">
+    <name>LemonIT</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,20 @@
+[package]
+name = "limon-worker-gui"
+description = "Limon Worker 有头版的 Linux 界面：托盘 + GTK 4 小窗口，调用同目录或系统里的 limon-worker 命令行（docs/client-dev.md）"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+# 与 control/linux、server-gui/linux 同属 Linux 图形应用工作区（不进根工作区）
+workspace = "../../control/linux"
+
+[[bin]]
+name = "limon-worker-gui"
+path = "src/main.rs"
+
+[dependencies]
+gtk.workspace = true
+adw.workspace = true
+serde_json.workspace = true
+async-channel.workspace = true
+ksni.workspace = true

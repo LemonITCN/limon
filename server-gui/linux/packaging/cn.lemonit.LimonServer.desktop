@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Limon Server
+Comment=在这台电脑上运行 Limon 服务器
+Exec=limon-server-gui
+Icon=cn.lemonit.LimonServer
+Terminal=false
+Categories=Network;Utility;
+Keywords=Limon;Server;服务器;
+StartupNotify=true
