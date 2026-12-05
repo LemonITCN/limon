@@ -20,8 +20,13 @@ build/
 DerivedData/
 *.xcuserstate
 xcuserdata/
-bin/
-obj/
+# C# 编译输出（只忽略 .NET 工程目录下的）
+control/windows/**/bin/
+control/windows/**/obj/
+worker/windows/**/bin/
+worker/windows/**/obj/
+server-gui/windows/**/bin/
+server-gui/windows/**/obj/
 .idea/
 .vscode/
 *.hap
