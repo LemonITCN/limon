@@ -1,0 +1,77 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/limon-proto",
+    "crates/limon-crypto",
+    "crates/limon-net",
+    "crates/limon-update",
+    "crates/limon-llm",
+    "crates/limon-mcp",
+    "crates/limon-tools",
+    "crates/limon-client",
+    "server",
+    "worker/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+rust-version = "1.85"
+
+[workspace.dependencies]
+limon-proto = { path = "crates/limon-proto" }
+limon-crypto = { path = "crates/limon-crypto" }
+limon-net = { path = "crates/limon-net" }
+limon-update = { path = "crates/limon-update" }
+limon-llm = { path = "crates/limon-llm" }
+limon-mcp = { path = "crates/limon-mcp" }
+limon-tools = { path = "crates/limon-tools", default-features = false }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+hex = "0.4"
+bytes = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["codec", "io"] }
+futures = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+parking_lot = "0.12"
+uuid = { version = "1", features = ["v4", "serde"] }
+time = { version = "0.3", features = ["formatting", "macros", "local-offset"] }
+rand = "0.8"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+p256 = { version = "0.13", features = ["ecdsa"] }
+zeroize = { version = "1", features = ["derive"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
+rustls-pemfile = "2"
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "json", "stream", "http2", "multipart"] }
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "handshake", "__rustls-tls"] }
+webpki-roots = "0.26"
+clap = { version = "4", features = ["derive", "env"] }
+url = "2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.release.build-override]
+opt-level = 2
+strip = false
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 2

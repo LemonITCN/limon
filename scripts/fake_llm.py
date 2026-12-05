@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""端到端测试用的假大模型服务（OpenAI 兼容）。按固定剧本回复，不联网。
+
+- GET  /models                    两个模型：fake-chat（对话）、fake-seedream（画图）
+- POST /chat/completions          流式：
+    * 没有工具（起标题、压缩）       → 回一句话
+    * 最后一条是用户消息且有 worker 工具 → 调用 run_command（worker 取工具定义里的第一个名字）
+      用户消息里含「写文件 <路径>」时改为调用 write_file
+      用户消息里含「画」时改为调用 generate_image
+    * 最后一条是工具结果            → 把结果第一行带输出的内容复述出来
+- POST /images/generations        返回一张 1x1 的 PNG
+"""
+import base64, json, re, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PNG = base64.b64encode(bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360f8cf00000301010018dd8db40000000049454e44ae426082"
+)).decode()
+
+
+def sse(handler, chunks):
+    handler.send_response(200)
+    handler.send_header("content-type", "text/event-stream")
+    handler.end_headers()
+    for c in chunks:
+        handler.wfile.write(f"data: {json.dumps(c, ensure_ascii=False)}\n\n".encode())
+        handler.wfile.flush()
+    handler.wfile.write(b"data: [DONE]\n\n")
+
+
+def text_chunks(text):
+    out = [{"choices": [{"index": 0, "delta": {"content": text[i:i + 4]}}]} for i in range(0, len(text), 4)]
+    out.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 50, "completion_tokens": 10}})
+    return out
+
+
+def tool_chunks(name, args):
+    a = json.dumps(args, ensure_ascii=False)
+    return [
+        {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": name, "arguments": ""}}]}}]},
+        {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": a[: len(a) // 2]}}]}}]},
+        {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": a[len(a) // 2:]}}]}}]},
+        {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 80, "completion_tokens": 20}},
+    ]
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if self.path.endswith("/models"):
+            body = json.dumps({"data": [{"id": "fake-chat"}, {"id": "fake-seedream"}]}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        n = int(self.headers.get("content-length", 0))
+        req = json.loads(self.rfile.read(n) or b"{}")
+        if self.path.endswith("/images/generations"):
+            body = json.dumps({"data": [{"b64_json": PNG}]}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        msgs = req.get("messages", [])
+        tools = req.get("tools", [])
+        last = msgs[-1] if msgs else {}
+        if not tools:
+            return sse(self, text_chunks("测试会话"))
+        if last.get("role") == "tool":
+            out = str(last.get("content", ""))
+            line = next((l for l in out.splitlines() if "limon-e2e" in l), out.splitlines()[0] if out else "")
+            return sse(self, text_chunks(f"结果：{line}"))
+        content = last.get("content")
+        if isinstance(content, list):
+            content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
+        content = content or ""
+        names = {t["function"]["name"]: t for t in tools}
+        worker = None
+        if "run_command" in names:
+            worker = names["run_command"]["function"]["parameters"]["properties"]["worker"]["enum"][0]
+        m = re.search(r"写文件 (\S+)", content)
+        if "画" in content and "generate_image" in names:
+            return sse(self, tool_chunks("generate_image", {"prompt": "一只柠檬"}))
+        if m and worker:
+            return sse(self, tool_chunks("write_file", {"worker": worker, "path": m.group(1), "content": "hi"}))
+        if worker and "echo" in content:
+            return sse(self, tool_chunks("run_command", {"worker": worker, "command": "echo limon-e2e-$((40+2))"}))
+        return sse(self, text_chunks("2"))
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 18999
+    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

@@ -1,0 +1,481 @@
+//! Limon Worker（docs/spec.md 5）：受服务器指挥控制本机、以本机身份调用本机 MCP。
+
+mod config;
+mod conn;
+mod control;
+mod service;
+mod update;
+
+use anyhow::{bail, Context, Result};
+use clap::{Parser, Subcommand};
+use config::Config;
+use limon_proto::api::{KeyValue, McpServerInput, McpTransport, Permission};
+use serde_json::{json, Value};
+use std::io::{BufRead, IsTerminal, Write};
+
+#[derive(Parser)]
+#[command(name = "limon-worker", version = limon_proto::version(), about = "Limon Worker：让 Limon 服务器指挥这台电脑干活")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// 用管理后台生成的注册码加入服务器
+    Join {
+        code: String,
+        /// 这台电脑在 Limon 里显示的名字（默认主机名）
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// 退出服务器（清除本地凭据）
+    Leave,
+    /// 前台运行
+    Run,
+    /// 查看状态
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 装成自启服务（默认在当前用户登录后运行，能截屏和操作鼠标键盘；--system 为开机以 root / SYSTEM 运行的无头服务）
+    InstallService {
+        #[arg(long)]
+        system: bool,
+    },
+    /// 卸载服务
+    UninstallService,
+    StartService,
+    StopService,
+    RestartService,
+    /// 本机的 MCP 服务器
+    Mcp {
+        #[command(subcommand)]
+        cmd: McpCmd,
+    },
+    /// 设本机允许的最高权限：full（完全信任）/ confirm（危险操作需确认）/ readonly（只读）
+    Permission { level: String },
+    /// 查看最近的日志
+    Logs,
+    /// 立即检查并升级
+    SelfUpdate,
+    /// 显示版本
+    Version,
+}
+
+#[derive(Subcommand)]
+enum McpCmd {
+    /// 列出
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// 添加：stdio 方式写命令与参数（limon-worker mcp add files -- npx -y @modelcontextprotocol/server-filesystem ~/Documents），HTTP 方式用 --url
+    Add {
+        name: String,
+        #[arg(long)]
+        url: Option<String>,
+        /// 环境变量 KEY=VALUE，可多次
+        #[arg(long = "env")]
+        env: Vec<String>,
+        /// HTTP 请求头 KEY=VALUE，可多次
+        #[arg(long = "header")]
+        header: Vec<String>,
+        #[arg(long)]
+        cwd: Option<String>,
+        /// 信任：确认档下调用它不用确认
+        #[arg(long)]
+        trusted: bool,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// 删除（按名字或 ID）
+    Rm { name: String },
+    Enable { name: String },
+    Disable { name: String },
+}
+
+fn main() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    if let Err(e) = real_main() {
+        eprintln!("错误：{e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn init_log(dir: &std::path::Path, to_file: bool) {
+    use tracing_subscriber::prelude::*;
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,hyper=warn,rustls=warn".into());
+    let console = tracing_subscriber::fmt::layer().with_ansi(cfg!(unix) && std::io::stdout().is_terminal());
+    let file = to_file.then(|| {
+        let _ = std::fs::create_dir_all(dir);
+        let p = dir.join("worker.log");
+        // 简单轮换：超过 10 MB 改名
+        if std::fs::metadata(&p).map(|m| m.len() > 10 << 20).unwrap_or(false) {
+            let _ = std::fs::rename(&p, dir.join("worker.log.1"));
+        }
+        std::fs::OpenOptions::new().create(true).append(true).open(p).ok()
+    });
+    let file_layer = file.flatten().map(|f| tracing_subscriber::fmt::layer().with_ansi(false).with_writer(std::sync::Mutex::new(f)));
+    let _ = tracing_subscriber::registry().with(filter).with(console).with(file_layer).try_init();
+}
+
+fn rt() -> Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_multi_thread().enable_all().build()?)
+}
+
+fn real_main() -> Result<()> {
+    let cli = Cli::parse();
+    let dir = config::data_dir();
+    match cli.cmd {
+        None if std::io::stdin().is_terminal() && std::env::args_os().len() <= 1 => menu(&dir),
+        None | Some(Cmd::Run) => {
+            init_log(&dir, std::env::var("LIMON_SUPERVISED").is_ok());
+            rt()?.block_on(run(dir))
+        }
+        Some(Cmd::Version) => {
+            println!("limon-worker {}", limon_proto::version());
+            Ok(())
+        }
+        Some(Cmd::Join { code, name }) => rt()?.block_on(join(&dir, &code, name)),
+        Some(Cmd::Leave) => {
+            let _ = service::uninstall();
+            let _ = std::fs::remove_file(Config::path(&dir));
+            let _ = std::fs::remove_file(dir.join("mcp.json"));
+            println!("已退出服务器，本地凭据已清除。管理员可在后台删除这台 worker。");
+            Ok(())
+        }
+        Some(Cmd::Status { json: as_json }) => {
+            let v = status_value(&dir);
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+            } else {
+                print_status(&v);
+            }
+            Ok(())
+        }
+        Some(Cmd::InstallService { system }) => {
+            if Config::load(&dir).map(|c| !c.joined()).unwrap_or(true) && !system {
+                eprintln!("提示：还没有加入服务器，服务装好后会一直等待加入（运行 limon-worker join <注册码>）。");
+            }
+            service::install(system)?;
+            println!("已安装并启动服务（{}）。", if system { "开机自启，无头" } else { "登录后自启" });
+            Ok(())
+        }
+        Some(Cmd::UninstallService) => {
+            service::uninstall()?;
+            println!("已卸载服务。");
+            Ok(())
+        }
+        Some(Cmd::StartService) => service::control("start"),
+        Some(Cmd::StopService) => service::control("stop"),
+        Some(Cmd::RestartService) => service::control("restart"),
+        Some(Cmd::Permission { level }) => {
+            let p = Permission::parse(&level).context("档位只能是 full、confirm、readonly")?;
+            match rt()?.block_on(control::call(&dir, "PUT", "/permission", Some(json!({"permission": p})))) {
+                Ok(_) => {}
+                Err(_) => {
+                    let mut c = Config::load(&dir).context("还没有加入服务器")?;
+                    c.local_max_permission = p;
+                    c.save(&dir)?;
+                }
+            }
+            println!("本机最高权限已设为「{}」。", p.label());
+            Ok(())
+        }
+        Some(Cmd::Mcp { cmd }) => mcp_cmd(&dir, cmd),
+        Some(Cmd::Logs) => {
+            let p = dir.join("worker.log");
+            let t = std::fs::read_to_string(&p).unwrap_or_default();
+            let lines: Vec<&str> = t.lines().collect();
+            for l in &lines[lines.len().saturating_sub(80)..] {
+                println!("{l}");
+            }
+            Ok(())
+        }
+        Some(Cmd::SelfUpdate) => {
+            if update::managed_elsewhere() {
+                bail!("这份 worker 由桌面应用或包管理器管理，请用它们升级");
+            }
+            match rt()?.block_on(control::call(&dir, "POST", "/update", None)) {
+                Ok(_) => println!("已让后台服务检查并升级，稍后用 limon-worker status 查看版本。"),
+                Err(_) => {
+                    let sh = conn::new_shared(dir.clone());
+                    match rt()?.block_on(update::check_and_apply(&sh))? {
+                        Some(v) => println!("已升级到 {v}。"),
+                        None => println!("已是最新版本 {}。", limon_proto::version()),
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn run(dir: std::path::PathBuf) -> Result<()> {
+    let sh = conn::new_shared(dir);
+    tracing::info!("Limon Worker {} 启动，数据目录 {}", limon_proto::version(), sh.dir.display());
+    let sh2 = sh.clone();
+    tokio::spawn(async move {
+        if let Err(e) = control::serve(sh2).await {
+            tracing::warn!("本机控制接口启动失败：{e:#}");
+        }
+    });
+    tokio::spawn(update::run(sh.clone()));
+    let sh3 = sh.clone();
+    tokio::spawn(async move {
+        loop {
+            limon_tools::fs::sweep_backups(&sh3.tools).await;
+            tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+        }
+    });
+    tokio::select! {
+        _ = conn::run_forever(sh.clone()) => {}
+        _ = tokio::signal::ctrl_c() => tracing::info!("收到停止信号"),
+    }
+    let _ = std::fs::remove_file(sh.dir.join("control.json"));
+    Ok(())
+}
+
+async fn join(dir: &std::path::Path, code: &str, name: Option<String>) -> Result<()> {
+    let (server, token) = config::parse_join_code(code)?;
+    let addr = limon_net::ServerAddr::parse(&server)?;
+    let key = limon_crypto::SignKey::generate();
+    let hostname = hostname::get().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
+    let req = limon_proto::worker::EnrollReq {
+        token,
+        name: name.unwrap_or_default(),
+        hostname,
+        os: limon_proto::release::current_os().into(),
+        arch: limon_proto::release::current_arch().into(),
+        sign_pub: limon_crypto::b64(&key.public()),
+    };
+    let http = addr.http_client(Some(std::time::Duration::from_secs(30)))?;
+    let resp = http.post(format!("{}/api/worker/enroll", addr.base_url())).json(&req).send().await.with_context(|| format!("连不上服务器 {}", addr.base_url()))?;
+    if !resp.status().is_success() {
+        return Err(limon_net::api_error(resp).await);
+    }
+    let r: limon_proto::worker::EnrollResp = resp.json().await?;
+    let old = Config::load(dir);
+    let cfg = Config {
+        server: addr.to_string_full(),
+        worker_id: r.worker_id,
+        name: r.name.clone(),
+        sign_key: limon_crypto::b64(&key.to_bytes()),
+        local_max_permission: old.as_ref().map(|c| c.local_max_permission).unwrap_or_default(),
+        auto_update: true,
+    };
+    cfg.save(dir)?;
+    let _ = std::fs::remove_file(dir.join("mcp.json"));
+    println!("已加入服务器，这台电脑在 Limon 里叫「{}」。", r.name);
+    if service::installed().is_some() {
+        let _ = service::control("restart");
+        println!("服务已重启并连接服务器。");
+    } else {
+        println!("下一步：运行 limon-worker install-service 装成登录自启（或 limon-worker run 前台运行）。");
+    }
+    Ok(())
+}
+
+fn status_value(dir: &std::path::Path) -> Value {
+    let running = rt().ok().and_then(|r| r.block_on(control::call(dir, "GET", "/status", None)).ok());
+    let cfg = Config::load(dir);
+    json!({
+        "version": limon_proto::version(),
+        "joined": cfg.as_ref().map(|c| c.joined()).unwrap_or(false),
+        "server": cfg.as_ref().map(|c| c.server.clone()),
+        "name": cfg.as_ref().map(|c| c.name.clone()),
+        "local_max_permission": cfg.as_ref().map(|c| c.local_max_permission),
+        "service": service::installed().map(|s| if s { "system" } else { "user" }),
+        "running": running.is_some(),
+        "live": running,
+        "data_dir": dir.display().to_string(),
+        "has_gui": limon_tools::has_gui(),
+    })
+}
+
+fn print_status(v: &Value) {
+    println!("Limon Worker {}", v["version"].as_str().unwrap_or(""));
+    if !v["joined"].as_bool().unwrap_or(false) {
+        println!("  还没有加入服务器：运行 limon-worker join <注册码>");
+    } else {
+        println!("  名字：{}", v["name"].as_str().unwrap_or(""));
+        println!("  服务器：{}", v["server"].as_str().unwrap_or(""));
+        let p = v["local_max_permission"].as_str().and_then(Permission::parse).unwrap_or_default();
+        println!("  本机最高权限：{}", p.label());
+    }
+    println!("  服务：{}", match v["service"].as_str() { Some("system") => "已安装（开机自启，无头）", Some(_) => "已安装（登录后自启）", None => "未安装" });
+    match v.get("live").filter(|l| !l.is_null()) {
+        Some(l) => {
+            let s = &l["status"];
+            println!("  运行中：{}", if s["connected"].as_bool().unwrap_or(false) { "已连接服务器".to_string() } else { format!("未连接（{}）", s["last_error"].as_str().unwrap_or("")) });
+            if let Some(m) = l["mcp"].as_array() {
+                for x in m {
+                    println!("  MCP {}：{}{}", x["name"].as_str().unwrap_or(""), x["state"].as_str().unwrap_or(""), x["error"].as_str().filter(|e| !e.is_empty()).map(|e| format!("（{e}）")).unwrap_or_default());
+                }
+            }
+        }
+        None => println!("  运行中：否"),
+    }
+    println!("  图形会话：{}", if v["has_gui"].as_bool().unwrap_or(false) { "有" } else { "没有（不能截屏和操作鼠标键盘）" });
+    println!("  数据目录：{}", v["data_dir"].as_str().unwrap_or(""));
+}
+
+fn kv(list: &[String]) -> Result<Vec<KeyValue>> {
+    list.iter()
+        .map(|s| {
+            let (k, v) = s.split_once('=').ok_or_else(|| anyhow::anyhow!("格式要 KEY=VALUE：{s}"))?;
+            Ok(KeyValue { key: k.trim().into(), value: v.into() })
+        })
+        .collect()
+}
+
+fn mcp_cmd(dir: &std::path::Path, cmd: McpCmd) -> Result<()> {
+    let rt = rt()?;
+    let list = || -> Vec<limon_proto::worker::McpServerFull> { config::load_mcp_cache(dir) };
+    let find = |name: &str| list().into_iter().find(|m| m.id == name || m.config.name == name);
+    let send = |method: &str, path: &str, body: Option<Value>, op: config::PendingOp| -> Result<()> {
+        match rt.block_on(control::call(dir, method, path, body)) {
+            Ok(_) => println!("已提交，服务器确认后生效（limon-worker mcp list 查看）。"),
+            Err(_) => {
+                let mut p = config::load_pending(dir);
+                p.push(op);
+                config::save_pending(dir, &p);
+                println!("worker 服务没在运行，已记下，下次连上服务器时同步。");
+            }
+        }
+        Ok(())
+    };
+    match cmd {
+        McpCmd::List { json: as_json } => {
+            let live = rt.block_on(control::call(dir, "GET", "/status", None)).ok();
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&live.map(|l| l["mcp"].clone()).unwrap_or_else(|| json!(list())))?);
+                return Ok(());
+            }
+            let items = list();
+            if items.is_empty() {
+                println!("还没有 MCP 服务器。");
+            }
+            let states: std::collections::HashMap<String, Value> = live.and_then(|l| l["mcp"].as_array().cloned()).unwrap_or_default().into_iter().map(|x| (x["id"].as_str().unwrap_or("").to_string(), x)).collect();
+            for m in items {
+                let st = states.get(&m.id);
+                let target = if m.config.transport == McpTransport::Http { m.config.url.clone() } else { format!("{} {}", m.config.command, m.config.args.join(" ")) };
+                println!("{}{}  {}  {}", m.config.name, if m.config.enabled { "" } else { "（已停用）" }, st.and_then(|s| s["state"].as_str()).unwrap_or("未运行"), target);
+            }
+            Ok(())
+        }
+        McpCmd::Add { name, url, env, header, cwd, trusted, command } => {
+            let m = match url {
+                Some(u) => McpServerInput { name, enabled: true, trusted, transport: McpTransport::Http, url: u, headers: kv(&header)?, ..Default::default() },
+                None => {
+                    let (c, args) = command.split_first().ok_or_else(|| anyhow::anyhow!("请在 -- 后面写命令，或用 --url"))?;
+                    McpServerInput { name, enabled: true, trusted, transport: McpTransport::Stdio, command: c.clone(), args: args.to_vec(), env: kv(&env)?, cwd: cwd.unwrap_or_default(), ..Default::default() }
+                }
+            };
+            send("POST", "/mcp", Some(serde_json::to_value(&m)?), config::PendingOp::Upsert { id: None, server: m })
+        }
+        McpCmd::Rm { name } => {
+            let m = find(&name).ok_or_else(|| anyhow::anyhow!("没有叫 {name} 的 MCP"))?;
+            send("DELETE", &format!("/mcp/{}", m.id), None, config::PendingOp::Delete { id: m.id.clone() })
+        }
+        McpCmd::Enable { name } => toggle(dir, &rt, find(&name), true, &name),
+        McpCmd::Disable { name } => toggle(dir, &rt, find(&name), false, &name),
+    }
+}
+
+fn toggle(dir: &std::path::Path, rt: &tokio::runtime::Runtime, m: Option<limon_proto::worker::McpServerFull>, enabled: bool, name: &str) -> Result<()> {
+    let mut m = m.ok_or_else(|| anyhow::anyhow!("没有叫 {name} 的 MCP"))?;
+    m.config.enabled = enabled;
+    match rt.block_on(control::call(dir, "PUT", &format!("/mcp/{}", m.id), Some(serde_json::to_value(&m.config)?))) {
+        Ok(_) => println!("已{}。", if enabled { "启用" } else { "停用" }),
+        Err(_) => {
+            let mut p = config::load_pending(dir);
+            p.push(config::PendingOp::Upsert { id: Some(m.id), server: m.config });
+            config::save_pending(dir, &p);
+            println!("worker 服务没在运行，已记下，下次连上服务器时同步。");
+        }
+    }
+    Ok(())
+}
+
+/// 终端里不带参数运行：简单的数字菜单。
+fn menu(dir: &std::path::Path) -> Result<()> {
+    let stdin = std::io::stdin();
+    loop {
+        let v = status_value(dir);
+        println!();
+        print_status(&v);
+        println!();
+        let joined = v["joined"].as_bool().unwrap_or(false);
+        let mut items: Vec<(&str, &str)> = Vec::new();
+        if !joined {
+            items.push(("join", "加入服务器（粘贴注册码）"));
+        }
+        items.push(("install", "装成登录自启服务（能截屏、操作鼠标键盘）"));
+        items.push(("install-system", "装成开机自启的无头服务（需要 root / 管理员）"));
+        items.push(("restart", "重启服务"));
+        items.push(("uninstall", "卸载服务"));
+        items.push(("perm", "设置本机最高权限"));
+        items.push(("mcp", "查看 MCP 服务器"));
+        items.push(("logs", "查看最近日志"));
+        items.push(("update", "检查更新"));
+        if joined {
+            items.push(("leave", "退出服务器"));
+        }
+        for (i, (_, t)) in items.iter().enumerate() {
+            println!("  {}. {t}", i + 1);
+        }
+        println!("  0. 退出");
+        print!("选择：");
+        std::io::stdout().flush()?;
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        let n: usize = match line.trim().parse() {
+            Ok(n) => n,
+            Err(_) => continue,
+        };
+        if n == 0 {
+            return Ok(());
+        }
+        let Some((k, _)) = items.get(n - 1) else { continue };
+        let exe = std::env::current_exe()?;
+        let call = |args: &[&str]| {
+            let _ = std::process::Command::new(&exe).args(args).status();
+        };
+        match *k {
+            "join" => {
+                print!("注册码：");
+                std::io::stdout().flush()?;
+                let mut c = String::new();
+                stdin.lock().read_line(&mut c)?;
+                call(&["join", c.trim()]);
+            }
+            "install" => call(&["install-service"]),
+            "install-system" => call(&["install-service", "--system"]),
+            "restart" => call(&["restart-service"]),
+            "uninstall" => call(&["uninstall-service"]),
+            "perm" => {
+                print!("1. 完全信任  2. 危险操作需确认  3. 只读：");
+                std::io::stdout().flush()?;
+                let mut c = String::new();
+                stdin.lock().read_line(&mut c)?;
+                let l = match c.trim() {
+                    "1" => "full",
+                    "2" => "confirm",
+                    "3" => "readonly",
+                    _ => continue,
+                };
+                call(&["permission", l]);
+            }
+            "mcp" => call(&["mcp", "list"]),
+            "logs" => call(&["logs"]),
+            "update" => call(&["self-update"]),
+            "leave" => call(&["leave"]),
+            _ => {}
+        }
+    }
+}

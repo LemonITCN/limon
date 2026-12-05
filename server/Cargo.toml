@@ -1,0 +1,67 @@
+[package]
+name = "limon-server"
+description = "Limon 服务器：用户、Agent、会话转发、定时任务、大模型供应商、Web 管理后台"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "limon-server"
+path = "src/main.rs"
+
+[dependencies]
+limon-proto.workspace = true
+limon-crypto.workspace = true
+limon-net.workspace = true
+limon-update.workspace = true
+limon-llm.workspace = true
+limon-mcp.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+hex.workspace = true
+bytes.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+parking_lot.workspace = true
+uuid.workspace = true
+time.workspace = true
+rand.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pemfile.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
+clap.workspace = true
+url.workspace = true
+argon2 = "0.5"
+axum = { version = "0.8.9", features = ["ws", "macros", "multipart"] }
+r2d2 = "0.8"
+r2d2_sqlite = { version = "0.37.1", features = ["bundled"] }
+totp-rs = { version = "6.0.0", features = ["otpauth", "gen_secret"] }
+rust-embed = "8"
+mime_guess = "2"
+tower-http = { version = "0.7.1", features = ["set-header", "compression-gzip"] }
+socket2 = { version = "0.5", features = ["all"] }
+croner = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls-tls", "hostname"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+qrcodegen = "1.8"
+htmd = "0.7"
+pdf-extract = "0.12"
+calamine = "0.39"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"

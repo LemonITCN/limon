@@ -1,0 +1,32 @@
+[package]
+name = "limon-tools"
+description = "worker 上的电脑控制工具：命令、文件、截屏、鼠标键盘、剪贴板、进程"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["gui"]
+gui = ["dep:xcap", "dep:enigo", "dep:arboard"]
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+limon-proto.workspace = true
+limon-crypto.workspace = true
+sysinfo = "0.37"
+ignore = "0.4"
+globset = "0.4"
+regex = "1"
+trash = "5"
+open = "5"
+hostname = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+xcap = { version = "0.7", optional = true }
+enigo = { version = "0.5", optional = true }
+arboard = { version = "3", optional = true, default-features = false }

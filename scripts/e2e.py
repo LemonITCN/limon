@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""端到端测试：本机起服务器、worker 与假大模型服务，走完初始化（含 TOTP）、供应商、注册、登录、对话、
+worker 工具调用、只读档拒绝、纯聊天、画图、用量统计。
+
+用法：scripts/e2e.py <二进制目录>
+"""
+import base64, hashlib, hmac, json, os, shutil, ssl, struct, subprocess, sys, tempfile, time, urllib.request, http.cookiejar
+
+BIN = sys.argv[1]
+HERE = os.path.dirname(os.path.abspath(__file__))
+PORT, LLM_PORT = 18543, 18999
+BASE = f"https://127.0.0.1:{PORT}"
+ctx = ssl.create_default_context()
+ctx.check_hostname = False
+ctx.verify_mode = ssl.CERT_NONE  # 本机自签证书
+jar = http.cookiejar.CookieJar()
+opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), urllib.request.HTTPCookieProcessor(jar))
+
+
+class ApiError(Exception):
+    pass
+
+
+def req(method, path, body=None, token=None, csrf=None):
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request(BASE + path, data=data, method=method)
+    r.add_header("content-type", "application/json")
+    if token:
+        r.add_header("authorization", "Bearer " + token)
+    if csrf:
+        r.add_header("x-limon-csrf", csrf)
+    try:
+        with opener.open(r, timeout=60) as resp:
+            t = resp.read()
+            return json.loads(t) if t else {}
+    except urllib.error.HTTPError as e:
+        raise ApiError(f"{method} {path} -> {e.code} {e.read().decode()}")
+
+
+def totp(secret_b32):
+    key = base64.b32decode(secret_b32 + "=" * (-len(secret_b32) % 8))
+    t = int(time.time()) // 30
+    h = hmac.new(key, struct.pack(">Q", t), hashlib.sha1).digest()
+    o = h[-1] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+
+def wait_idle(sid, tok, secs=120):
+    for _ in range(secs * 2):
+        ss = req("GET", f"/api/sessions/{sid}", token=tok)
+        if ss["status"] in ("idle", "error"):
+            return ss
+        time.sleep(0.5)
+    raise SystemExit("会话一直没有结束")
+
+
+tmp = tempfile.mkdtemp(prefix="limon-e2e-")
+procs = []
+try:
+    procs.append(subprocess.Popen([sys.executable, f"{HERE}/fake_llm.py", str(LLM_PORT)]))
+    procs.append(subprocess.Popen([f"{BIN}/limon-server", "--data-dir", f"{tmp}/srv", "--port", str(PORT), "--public-host", "127.0.0.1", "run"], stdout=open(f"{tmp}/srv.log", "w"), stderr=subprocess.STDOUT))
+    for _ in range(100):
+        try:
+            req("GET", "/api/info")
+            break
+        except Exception:
+            time.sleep(0.2)
+
+    setup = open(f"{tmp}/srv/keys/setup.token").read().strip()
+    try:
+        req("POST", "/api/setup/admin", {"setup_token": "wrong", "username": "admin", "password": "admin-password-1"})
+        raise SystemExit("错误的初始化令牌应当被拒绝")
+    except ApiError:
+        pass
+    r = req("POST", "/api/setup/admin", {"setup_token": setup, "username": "admin", "password": "admin-password-1"})
+    secret = r["secret"]
+    r = req("POST", "/api/setup/totp", {"ticket": r["ticket"], "code": totp(secret)})
+    csrf = r["csrf"]
+    assert len(r["recovery_codes"]) == 10
+    print("✓ 初始化管理员并绑定两步验证")
+    try:
+        req("POST", "/api/setup/admin", {"setup_token": setup, "username": "x2", "password": "admin-password-1"})
+        raise SystemExit("初始化应当只能做一次")
+    except ApiError:
+        pass
+    try:
+        req("POST", "/api/admin/users", {"username": "bob", "password": "bob-password-1"}, csrf="bad")
+        raise SystemExit("CSRF 不对应当被拒绝")
+    except ApiError:
+        pass
+    print("✓ 初始化接口关闭、CSRF 校验生效")
+
+    p = req("POST", "/api/admin/providers", {"name": "本机假模型", "kind": "volcengine", "api_key": "sk-test-not-real-0000", "base_url": f"http://127.0.0.1:{LLM_PORT}"}, csrf=csrf)
+    pid = p["id"]
+    assert not p.get("refresh_error"), p
+    provs = req("GET", "/api/admin/providers", csrf=csrf)
+    kinds = {m["model_id"]: m["kind"] for m in provs[0]["models"]}
+    assert kinds == {"fake-chat": "chat", "fake-seedream": "image"}, kinds
+    for mid in kinds:
+        req("PUT", f"/api/admin/providers/{pid}/models/{mid}", {"model_id": mid, "enabled": True}, csrf=csrf)
+    req("PUT", "/api/admin/settings", {"default_image_model": {"provider_id": pid, "model_id": "fake-seedream"}}, csrf=csrf)
+    print("✓ 添加供应商、拉模型列表（识别出画图模型）、设默认画图模型")
+
+    u = req("POST", "/api/admin/users", {"username": "alice", "password": "alice-password-1", "display_name": "Alice", "models": {"all": True, "list": []}}, csrf=csrf)
+    en = req("POST", "/api/admin/enrollments", {"name": "测试机", "users": [u["id"]]}, csrf=csrf)
+    env = dict(os.environ, LIMON_WORKER_DATA=f"{tmp}/worker")
+    out = subprocess.run([f"{BIN}/limon-worker", "join", en["code"]], env=env, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    out2 = subprocess.run([f"{BIN}/limon-worker", "join", en["code"]], env=env, capture_output=True, text=True)
+    assert out2.returncode != 0, "注册码应当只能用一次"
+    print("✓ worker 用注册码加入（注册码只能用一次）")
+    procs.append(subprocess.Popen([f"{BIN}/limon-worker", "run"], env=env, stdout=open(f"{tmp}/worker.log", "w"), stderr=subprocess.STDOUT))
+
+    try:
+        req("POST", "/api/auth/login", {"username": "alice", "password": "wrong-password"})
+        raise SystemExit("错误密码应当登录失败")
+    except ApiError:
+        pass
+    lr = req("POST", "/api/auth/login", {"username": "alice", "password": "alice-password-1", "device_name": "e2e", "platform": "test"})
+    tok = lr["token"]
+    assert lr["must_change_password"]
+    try:
+        req("GET", "/api/workers", token=tok)
+        raise SystemExit("没改初始密码前不能用")
+    except ApiError:
+        pass
+    req("POST", "/api/me/password", {"old_password": "alice-password-1", "new_password": "alice-password-2"}, token=tok)
+    print("✓ 用户登录、强制修改初始密码")
+
+    ws = []
+    for _ in range(100):
+        ws = req("GET", "/api/workers", token=tok)
+        if ws and ws[0]["online"]:
+            break
+        time.sleep(0.2)
+    assert ws and ws[0]["online"], ws
+    wid = ws[0]["id"]
+    print(f"✓ worker 在线：{ws[0]['name']}（{ws[0]['os']} {ws[0]['arch']}）")
+
+    s = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}, "workers": [wid]}, token=tok)
+    req("POST", f"/api/sessions/{s['id']}/messages", {"text": "在 worker 上执行 echo"}, token=tok)
+    ss = wait_idle(s["id"], tok)
+    msgs = req("GET", f"/api/sessions/{s['id']}/messages", token=tok)
+    for m in msgs:
+        print(f"   [{m['role']}] {m['text'][:100]!r} {[c['name'] for c in m.get('tool_calls', [])] or ''}")
+    assert ss["status"] == "idle", ss
+    tool = [m for m in msgs if m["role"] == "tool"]
+    assert tool and "limon-e2e-42" in tool[0]["text"] and tool[0]["worker_id"] == wid, tool
+    assert any("limon-e2e-42" in m["text"] for m in msgs if m["role"] == "assistant")
+    assert ss["title"] == "测试会话", ss["title"]
+    print("✓ 模型在 worker 上执行命令、拿到结果并回复，自动起标题")
+
+    target = f"{tmp}/should-not-exist.txt"
+    req("PATCH", f"/api/sessions/{s['id']}", {"permission": "readonly"}, token=tok)
+    req("POST", f"/api/sessions/{s['id']}/messages", {"text": f"写文件 {target}"}, token=tok)
+    wait_idle(s["id"], tok)
+    assert not os.path.exists(target), "只读档位下文件被写了"
+    msgs = req("GET", f"/api/sessions/{s['id']}/messages", token=tok)
+    assert "只读" in [m for m in msgs if m["role"] == "tool"][-1]["text"]
+    print("✓ 只读档位下写文件被拒绝")
+
+    target2 = f"{tmp}/written.txt"
+    req("PATCH", f"/api/sessions/{s['id']}", {"permission": "full"}, token=tok)
+    req("POST", f"/api/sessions/{s['id']}/messages", {"text": f"写文件 {target2}"}, token=tok)
+    wait_idle(s["id"], tok)
+    assert open(target2).read() == "hi"
+    print("✓ 完全信任档位下写文件成功")
+
+    s2 = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}}, token=tok)
+    req("POST", f"/api/sessions/{s2['id']}/messages", {"text": "1+1 等于几"}, token=tok)
+    wait_idle(s2["id"], tok)
+    msgs = req("GET", f"/api/sessions/{s2['id']}/messages", token=tok)
+    assert any(m["text"] == "2" for m in msgs if m["role"] == "assistant"), msgs
+    print("✓ 不引用 worker 的纯聊天")
+
+    req("POST", f"/api/sessions/{s2['id']}/messages", {"text": "画一只柠檬"}, token=tok)
+    wait_idle(s2["id"], tok)
+    msgs = req("GET", f"/api/sessions/{s2['id']}/messages", token=tok)
+    imgs = [a for m in msgs if m["role"] == "tool" for a in m["attachments"]]
+    assert imgs and imgs[0]["mime"] == "image/png", msgs
+    s3 = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-seedream"}}, token=tok)
+    req("POST", f"/api/sessions/{s3['id']}/messages", {"text": "一只柠檬"}, token=tok)
+    wait_idle(s3["id"], tok)
+    msgs = req("GET", f"/api/sessions/{s3['id']}/messages", token=tok)
+    assert any(m["attachments"] for m in msgs if m["role"] == "assistant"), msgs
+    print("✓ 画图：聊天中调用画图工具、直接选画图模型")
+
+    usage = req("GET", "/api/admin/usage?group=user", csrf=csrf)
+    assert usage and usage[0]["prompt"] > 0, usage
+    audit = req("GET", "/api/admin/audit", csrf=csrf)
+    assert any(a["action"] == "worker_enroll" for a in audit)
+    print("✓ 用量统计与审计日志")
+
+    req("PUT", "/api/admin/settings", {"retention": {"mode": "count", "count": 1, "days": 365, "size_gb": 5}}, csrf=csrf)
+    print("✓ 设置存储时长（每人最多 1 个会话）")
+    print("全部通过")
+finally:
+    for p in procs:
+        p.terminate()
+    for p in procs:
+        try:
+            p.wait(5)
+        except Exception:
+            p.kill()
+    if os.environ.get("KEEP"):
+        print("数据留在", tmp)
+    else:
+        shutil.rmtree(tmp, ignore_errors=True)

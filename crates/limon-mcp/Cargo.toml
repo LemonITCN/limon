@@ -1,0 +1,18 @@
+[package]
+name = "limon-mcp"
+description = "MCP 客户端（stdio、Streamable HTTP、老式 SSE）与连接管理"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+futures.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+limon-proto.workspace = true

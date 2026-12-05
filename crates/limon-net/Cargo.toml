@@ -1,0 +1,21 @@
+[package]
+name = "limon-net"
+description = "Limon 网络：服务器地址、固定指纹的 TLS、HTTP 与 WebSocket 客户端"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+hex.workspace = true
+sha2.workspace = true
+rustls.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+webpki-roots.workspace = true
+url.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+limon-proto.workspace = true

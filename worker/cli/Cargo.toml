@@ -1,0 +1,40 @@
+[package]
+name = "limon-worker"
+description = "Limon Worker：受服务器指挥控制本机、调用本机 MCP 的工作节点"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "limon-worker"
+path = "src/main.rs"
+
+[features]
+default = ["gui"]
+gui = ["limon-tools/gui"]
+
+[dependencies]
+limon-proto.workspace = true
+limon-crypto.workspace = true
+limon-net.workspace = true
+limon-mcp.workspace = true
+limon-update.workspace = true
+limon-tools = { workspace = true, default-features = false }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+futures.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+tokio-tungstenite.workspace = true
+clap.workspace = true
+axum = { version = "0.8.9" }
+hostname = "0.4"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
