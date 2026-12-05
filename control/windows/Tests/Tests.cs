@@ -1,0 +1,333 @@
+using System.Diagnostics;
+using System.Text;
+using Limon;
+using Org.BouncyCastle.Crypto.Generators;
+using Org.BouncyCastle.Crypto.Parameters;
+using Org.BouncyCastle.Crypto.Signers;
+using Org.BouncyCastle.Security;
+
+namespace Limon.Tests;
+
+public class JsonTests
+{
+    [Fact]
+    public void ParsesServerSession()
+    {
+        var s = (JObj)Json.Parse("""{"id":"a","title":"测试\u4f1a话","model":{"provider_id":"p","model_id":"m"},"workers":["w1","w2"],"pinned":true,"updated_at":1764900000123,"pending_confirm":null}""")!;
+        Assert.Equal("测试会话", s.Str("title"));
+        Assert.Equal(new List<string> { "w1", "w2" }, s.Strs("workers"));
+        Assert.True(s.Bool("pinned"));
+        Assert.Equal(1764900000123L, s.Long("updated_at"));
+        Assert.Null(s.Obj("pending_confirm"));
+        Assert.Equal("m", s.ObjOrEmpty("model").Str("model_id"));
+        Assert.Equal("", s.Str("missing"));
+    }
+
+    [Fact]
+    public void RoundTripEscapes()
+    {
+        var o = Json.O("text", "引号\"反斜杠\\换行\n制表\t\u2028", "n", 12, "b", false, "arr", Json.A(1, "x", null));
+        var back = (JObj)Json.Parse(o.ToString())!;
+        Assert.True(Json.DeepEquals(o, back));
+        Assert.Contains("\\u2028", o.ToString());
+    }
+
+    [Fact]
+    public void BadJsonThrows() => Assert.ThrowsAny<FormatException>(() => Json.Parse("{\"a\":"));
+}
+
+public class FmtTests
+{
+    private static readonly DateTime Now = new(2026, 12, 5, 15, 30, 0, DateTimeKind.Local);
+
+    private static long Ms(DateTime d) => Fmt.ToMs(d);
+
+    [Fact]
+    public void TimeFormats()
+    {
+        Assert.Equal("09:05", Fmt.Time(Ms(new DateTime(2026, 12, 5, 9, 5, 0)), Now));
+        Assert.Equal("昨天 23:59", Fmt.Time(Ms(new DateTime(2026, 12, 4, 23, 59, 0)), Now));
+        Assert.Equal("3月1日", Fmt.Time(Ms(new DateTime(2026, 3, 1, 8, 0, 0)), Now));
+        Assert.Equal("2025年12月31日", Fmt.Time(Ms(new DateTime(2025, 12, 31, 8, 0, 0)), Now));
+        Assert.Equal("", Fmt.Time(0, Now));
+    }
+
+    [Fact]
+    public void Groups()
+    {
+        Assert.Equal("今天", Fmt.Group(Ms(new DateTime(2026, 12, 5, 0, 1, 0)), Now));
+        Assert.Equal("昨天", Fmt.Group(Ms(new DateTime(2026, 12, 4, 12, 0, 0)), Now));
+        Assert.Equal("7 天内", Fmt.Group(Ms(new DateTime(2026, 11, 29, 12, 0, 0)), Now));
+        Assert.Equal("更早", Fmt.Group(Ms(new DateTime(2026, 11, 28, 12, 0, 0)), Now));
+    }
+
+    [Fact]
+    public void LastSeen()
+    {
+        Assert.Equal("刚刚", Fmt.LastSeen(Ms(Now.AddSeconds(-20)), Now));
+        Assert.Equal("12 分钟前", Fmt.LastSeen(Ms(Now.AddMinutes(-12)), Now));
+        Assert.Equal("3 小时前", Fmt.LastSeen(Ms(Now.AddHours(-3)), Now));
+        Assert.Equal("从未在线", Fmt.LastSeen(0, Now));
+    }
+
+    [Fact]
+    public void Sizes()
+    {
+        Assert.Equal("512 B", Fmt.Size(512));
+        Assert.Equal("1.5 KB", Fmt.Size(1536));
+        Assert.Equal("10 MB", Fmt.Size(10 << 20));
+    }
+
+    [Fact]
+    public void ScheduleTexts()
+    {
+        Assert.Equal("每天 09:00", Fmt.Schedule(Json.O("kind", "cron", "expr", "0 9 * * *")));
+        Assert.Equal("每周一、三 08:30", Fmt.Schedule(Json.O("kind", "cron", "expr", "30 8 * * 1,3")));
+        Assert.Equal("每小时第 5 分", Fmt.Schedule(Json.O("kind", "cron", "expr", "5 * * * *")));
+        Assert.Equal("每 30 分钟", Fmt.Schedule(Json.O("kind", "interval", "minutes", 30)));
+        Assert.Equal("每 2 小时", Fmt.Schedule(Json.O("kind", "interval", "minutes", 120)));
+        Assert.Equal("12月6日 08:00 一次", Fmt.Schedule(Json.O("kind", "once", "at", Ms(new DateTime(2026, 12, 6, 8, 0, 0))), Now));
+        Assert.Equal("Cron 0 9 1 * *", Fmt.Schedule(Json.O("kind", "cron", "expr", "0 9 1 * *")));
+    }
+}
+
+public class ScheduleTests
+{
+    [Fact]
+    public void FormRoundTrip()
+    {
+        var f = new ScheduleForm { Mode = ScheduleForm.Weekly, Hour = 7, Minute = 45, Days = new SortedSet<int> { 5, 1 } };
+        var j = f.ToJson();
+        Assert.Equal("cron", j.Str("kind"));
+        Assert.Equal("45 7 * * 1,5", j.Str("expr"));
+        var back = ScheduleForm.FromJson(j);
+        Assert.Equal(ScheduleForm.Weekly, back.Mode);
+        Assert.Equal(new[] { 1, 5 }, back.Days.ToArray());
+        Assert.Equal(ScheduleForm.Interval, ScheduleForm.FromJson(Json.O("kind", "interval", "minutes", 15)).Mode);
+        Assert.Equal(0, ScheduleForm.FromCron("7 7 * * 7").Days.Single());
+    }
+
+    [Fact]
+    public void Validation()
+    {
+        var now = new DateTime(2026, 12, 5, 12, 0, 0);
+        Assert.NotNull(new ScheduleForm { Mode = ScheduleForm.Interval, IntervalMinutes = 3 }.Validate(now));
+        Assert.NotNull(new ScheduleForm { Mode = ScheduleForm.Weekly, Days = new SortedSet<int>() }.Validate(now));
+        Assert.NotNull(new ScheduleForm { Mode = ScheduleForm.CronMode, Expr = "61 * * * *" }.Validate(now));
+        Assert.NotNull(new ScheduleForm { Mode = ScheduleForm.Once, OnceAt = now.AddMinutes(-1) }.Validate(now));
+        Assert.Null(new ScheduleForm { Mode = ScheduleForm.CronMode, Expr = "*/15 9-18 * * 1-5" }.Validate(now));
+    }
+
+    [Fact]
+    public void CronNext()
+    {
+        var from = new DateTime(2026, 12, 5, 9, 7, 30); // 周六
+        var next = Cron.Parse("*/15 9-18 * * 1-5").Next(from, 3);
+        Assert.Equal(new DateTime(2026, 12, 7, 9, 0, 0), next[0]); // 下周一
+        Assert.Equal(new DateTime(2026, 12, 7, 9, 15, 0), next[1]);
+        var daily = Cron.Parse("0 9 * * *").Next(new DateTime(2026, 12, 5, 9, 0, 0), 2);
+        Assert.Equal(new DateTime(2026, 12, 6, 9, 0, 0), daily[0]);
+        Assert.Equal(new DateTime(2027, 2, 28, 0, 0, 0), Cron.Parse("0 0 28 2 *").Next(new DateTime(2026, 12, 5), 1)[0]);
+        Assert.Throws<FormatException>(() => Cron.Parse("* * *"));
+    }
+}
+
+public class UpdateTests
+{
+    [Fact]
+    public void Versions()
+    {
+        Assert.True(UpdateCheck.Newer("0.1.12", "0.1.9"));
+        Assert.False(UpdateCheck.Newer("0.1.9", "0.1.9"));
+        Assert.True(UpdateCheck.Newer("v0.2.0", "0.1.99"));
+        Assert.Equal("limon-control-0.1.5-windows-x86_64.zip", UpdateCheck.AssetName("0.1.5"));
+    }
+
+    private static (string pub, Ed25519PrivateKeyParameters priv) Key()
+    {
+        var g = new Ed25519KeyPairGenerator();
+        g.Init(new Ed25519KeyGenerationParameters(new SecureRandom()));
+        var kp = g.GenerateKeyPair();
+        return (Convert.ToBase64String(((Ed25519PublicKeyParameters)kp.Public).GetEncoded()), (Ed25519PrivateKeyParameters)kp.Private);
+    }
+
+    private static string Sign(Ed25519PrivateKeyParameters k, byte[] data)
+    {
+        var s = new Ed25519Signer();
+        s.Init(true, k);
+        s.BlockUpdate(data, 0, data.Length);
+        return Convert.ToBase64String(s.GenerateSignature());
+    }
+
+    /// <summary>测试用的验签：BouncyCastle Ed25519（应用里由内核 verifyRelease 做）</summary>
+    private static UpdateCheck.SumsVerifier Verifier(string pub) => (sums, sig) =>
+    {
+        var v = new Ed25519Signer();
+        v.Init(false, new Ed25519PublicKeyParameters(Convert.FromBase64String(pub), 0));
+        var data = Encoding.UTF8.GetBytes(sums);
+        v.BlockUpdate(data, 0, data.Length);
+        byte[] s;
+        try { s = Convert.FromBase64String(sig); } catch { return null; }
+        return s.Length == 64 && v.VerifySignature(s) ? UpdateCheck.ParseSums(sums) : null;
+    };
+
+    [Fact]
+    public void VerifiesPackage()
+    {
+        var (pub, priv) = Key();
+        var zip = Encoding.UTF8.GetBytes("pretend zip");
+        var name = UpdateCheck.AssetName("0.1.7");
+        var sums = Encoding.UTF8.GetBytes($"{UpdateCheck.Sha256Hex(zip)}  {name}\n{new string('a', 64)}  other.tar.gz\n");
+        var sig = Sign(priv, sums);
+        var ok = Verifier(pub);
+        Assert.Null(UpdateCheck.VerifyPackage(ok, sums, sig, name, "0.1.7", zip));
+        Assert.Equal("发布签名不对，拒绝升级", UpdateCheck.VerifyPackage(Verifier(Key().pub), sums, sig, name, "0.1.7", zip));
+        var tampered = (byte[])sums.Clone();
+        tampered[0] ^= 1;
+        Assert.NotNull(UpdateCheck.VerifyPackage(ok, tampered, sig, name, "0.1.7", zip));
+        Assert.NotNull(UpdateCheck.VerifyPackage(ok, sums, sig, name, "0.1.7", Encoding.UTF8.GetBytes("other")));
+        Assert.NotNull(UpdateCheck.VerifyPackage(ok, sums, sig, "limon-control-0.1.6-windows-x86_64.zip", "0.1.7", zip));
+        Assert.Equal(2, UpdateCheck.ParseSums(Encoding.UTF8.GetString(sums)).Count);
+    }
+}
+
+public class QrTests
+{
+    [Fact]
+    public void PicksVersionAndDrawsFinders()
+    {
+        Assert.Equal(1, QrCode.Encode("hi").Version);
+        var q = QrCode.Encode("otpauth://totp/Limon:alice?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Limon");
+        Assert.Equal(q.Version * 4 + 17, q.Size);
+        // 左上角定位图形：7×7 外框、内部 3×3 实心
+        for (var i = 0; i < 7; i++)
+        {
+            Assert.True(q[i, 0]);
+            Assert.True(q[0, i]);
+            Assert.True(q[6, i]);
+        }
+        Assert.False(q[1, 1]);
+        Assert.True(q[3, 3]);
+        Assert.Equal(26, QrCode.DataCodewords(1) + 10);
+        Assert.Throws<ArgumentException>(() => QrCode.Encode(new string('x', 500)));
+    }
+
+    /// <summary>本机有 zbarimg 时：生成图片再解码，内容必须一致</summary>
+    [Fact]
+    public void DecodesWithZbar()
+    {
+        var zbar = new[] { "/opt/homebrew/bin/zbarimg", "/usr/local/bin/zbarimg", "/usr/bin/zbarimg" }.FirstOrDefault(File.Exists);
+        if (zbar == null) return;
+        foreach (var text in new[] { "hi", "otpauth://totp/Limon:alice?secret=JBSWY3DPEHPK3PXP&issuer=Limon", "中文与 emoji 以外的内容 " + new string('z', 120), new string('q', 300) })
+        {
+            var q = QrCode.Encode(text);
+            const int scale = 6, quiet = 4;
+            var n = (q.Size + quiet * 2) * scale;
+            var path = IOPath.Combine(IOPath.GetTempPath(), "limon-qr-" + Guid.NewGuid().ToString("N") + ".pgm");
+            using (var f = File.Create(path))
+            {
+                var head = Encoding.ASCII.GetBytes($"P5\n{n} {n}\n255\n");
+                f.Write(head, 0, head.Length);
+                for (var y = 0; y < n; y++)
+                for (var x = 0; x < n; x++)
+                {
+                    var mx = x / scale - quiet;
+                    var my = y / scale - quiet;
+                    var dark = mx >= 0 && my >= 0 && mx < q.Size && my < q.Size && q[mx, my];
+                    f.WriteByte(dark ? (byte)0 : (byte)255);
+                }
+            }
+            try
+            {
+                var psi = new ProcessStartInfo(zbar, $"--raw -q \"{path}\"") { RedirectStandardOutput = true, UseShellExecute = false, StandardOutputEncoding = Encoding.UTF8 };
+                using var p = Process.Start(psi)!;
+                var output = p.StandardOutput.ReadToEnd().TrimEnd('\n');
+                p.WaitForExit();
+                Assert.Equal(text, output);
+            }
+            finally { File.Delete(path); }
+        }
+    }
+}
+
+public class WorkerCliTests
+{
+    [Fact]
+    public void ParsesStatus()
+    {
+        var json = """
+        {
+          "version": "0.1.3", "joined": true, "server": "h:8443#sha256-ab", "name": "办公室", "local_max_permission": "confirm",
+          "service": "user", "running": true,
+          "live": {"status": {"connected": false, "last_error": "连不上服务器", "server_max_permission": "readonly", "has_gui": true},
+                   "mcp": [{"id": "m1", "name": "files", "enabled": true, "transport": "stdio", "state": "connected", "error": "", "tools": 4}],
+                   "pending_changes": 2, "data_dir": "C:\\x"},
+          "data_dir": "C:\\Users\\a\\AppData\\Local\\Limon\\worker", "has_gui": true
+        }
+        """;
+        var s = WorkerStatus.Parse(json);
+        Assert.True(s.Joined);
+        Assert.Equal("user", s.Service);
+        Assert.Equal("confirm", s.LocalMaxPermission);
+        Assert.Equal("readonly", s.ServerMaxPermission);
+        Assert.False(s.Connected);
+        Assert.Equal("未连接：连不上服务器", s.Summary);
+        Assert.Equal(2, s.PendingChanges);
+        Assert.Equal(4, s.Mcp[0].Int("tools"));
+        var idle = WorkerStatus.Parse("""{"version":"0.1.3","joined":false,"server":null,"name":null,"service":null,"running":false,"live":null,"data_dir":"d","has_gui":true}""");
+        Assert.Null(idle.Service);
+        Assert.Equal("还没有加入服务器", idle.Summary);
+    }
+
+    [Fact]
+    public void BuildsMcpAddArgs()
+    {
+        var stdio = Json.O("name", "files", "transport", "stdio", "command", "npx", "args", Json.A("-y", "@mcp/fs", "C:\\My Docs"), "env", Json.A(Json.O("key", "A", "value", "1=2")), "cwd", "", "trusted", true);
+        Assert.Equal(new[] { "mcp", "add", "files", "--trusted", "--env", "A=1=2", "--", "npx", "-y", "@mcp/fs", "C:\\My Docs" }, WorkerCli.AddArgs(stdio));
+        var http = Json.O("name", "web", "transport", "http", "url", "https://x/mcp", "headers", Json.A(Json.O("key", "Authorization", "value", "Bearer t")));
+        Assert.Equal(new[] { "mcp", "add", "web", "--url", "https://x/mcp", "--header", "Authorization=Bearer t" }, WorkerCli.AddArgs(http));
+    }
+
+    [Fact]
+    public void BuildsMcpEditArgs()
+    {
+        var http = Json.O("name", "web2", "transport", "http", "url", "https://x/mcp", "trusted", false, "headers", new JArr());
+        Assert.Equal(new[] { "mcp", "edit", "id1", "--rename", "web2", "--trusted", "false", "--url", "https://x/mcp" }, WorkerCli.EditArgs("id1", http));
+        var stdio = Json.O("name", "fs", "transport", "stdio", "command", "npx", "args", Json.A("-y"), "cwd", "C:\\w", "trusted", true);
+        Assert.Equal(new[] { "mcp", "edit", "id2", "--rename", "fs", "--trusted", "true", "--cwd", "C:\\w", "--", "npx", "-y" }, WorkerCli.EditArgs("id2", stdio));
+    }
+
+    [Fact]
+    public void QuotesArguments()
+    {
+        Assert.Equal("abc", Proc.Quote("abc"));
+        Assert.Equal("\"a b\"", Proc.Quote("a b"));
+        Assert.Equal("\"\"", Proc.Quote(""));
+        Assert.Equal("\"a\\\"b\"", Proc.Quote("a\"b"));
+        Assert.Equal("\"C:\\My Docs\\\\\"", Proc.Quote("C:\\My Docs\\"));
+    }
+}
+
+public class ServerTextTests
+{
+    [Fact]
+    public void ParsesInstallOutput()
+    {
+        var output = "已安装并启动系统服务 LimonServer（开机自启，出错自动重启）。\r\n程序：C:\\Program Files\\Limon\\Server\\limon-server.exe\r\n" +
+                     "客户端填写的服务器地址：192.168.1.5:8443#sha256-0123abcd\r\n" +
+                     "尚未创建管理员。请打开 https://192.168.1.5:8443/setup#tok123 完成初始化（浏览器会提示自签证书，确认地址里的指纹后继续）\r\n";
+        var (addr, setup) = ServerText.ParseAddresses(output);
+        Assert.Equal("192.168.1.5:8443#sha256-0123abcd", addr);
+        Assert.Equal("https://192.168.1.5:8443/setup#tok123", setup);
+        Assert.Equal((null, null), ServerText.ParseAddresses("没有安装服务。"));
+        Assert.Equal("https://192.168.1.5:8443/", ServerText.AdminUrl(addr!));
+    }
+
+    [Fact]
+    public void Args()
+    {
+        Assert.Equal(new[] { "run", "--data-dir", "D", "--port", "9443", "--public-host", "a.b" }, ServerText.RunArgs("D", 9443, " a.b "));
+        Assert.Equal(new[] { "install-service", "--port", "8443" }, ServerText.InstallArgs(8443, ""));
+        Assert.Equal("INFO 启动", ServerText.StripAnsi("\u001b[32mINFO\u001b[0m 启动"));
+    }
+}
