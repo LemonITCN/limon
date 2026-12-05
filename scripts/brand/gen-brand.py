@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""生成 Limon 三个应用的图标（按 LemonIT 画法：深色底、柠檬切片一瓣绿、外圈断口）。
+"""生成 Limon 三个应用的图标（深色底，LemonIT 黄绿配色）。
 
     python3 scripts/brand/gen-brand.py
 
-主体：对话气泡（黄色描边，右上断口，左下小尾巴），里面一枚柠檬切片。
+主体：柠檬宝宝（圆滚滚的柠檬果，头顶一根绿色闪电嫩芽，大眼睛、绿腮红、小微笑）。
 Limon Worker 右下角加「鼠标指针」角标，Limon Server 加「服务器」角标。
 需要 rsvg-convert 与 magick。产物在 assets/brand/（提交入库），各端从这里取。
 """
@@ -22,58 +22,74 @@ GREEN = '#5AD94C'
 BADGE = '#2C3238'
 
 
-def pt(cx, cy, r, deg):
-    a = math.radians(deg)
-    return cx + r * math.cos(a), cy + r * math.sin(a)
+# 主体：柠檬宝宝（圆滚滚的柠檬果，头顶一根绿色闪电嫩芽，大眼睛、绿腮红、小微笑）。
+# 只用 path / circle，安卓 VectorDrawable 转换脚本（control/android/scripts/gen_icon.py）按 data-role 处理：
+#   body 主体剪影（单色图标里保留）、hole 在单色图标里挖空、face / shine 只在彩色图标里出现
+CX, CY = 512, 606
+TILT = -18
 
 
-def arc_path(cx, cy, r, a0, a1, steps=120):
-    pts = [pt(cx, cy, r, a0 + (a1 - a0) * i / steps) for i in range(steps + 1)]
-    return 'M' + ' L'.join(f'{x:.2f} {y:.2f}' for x, y in pts)
-
-
-def wedge(cx, cy, r_in, r_out, a0, a1, steps=40):
-    outer = [pt(cx, cy, r_out, a0 + (a1 - a0) * i / steps) for i in range(steps + 1)]
-    inner = [pt(cx, cy, r_in, a1 - (a1 - a0) * i / steps) for i in range(steps + 1)] if r_in > 0 else [(cx, cy)]
-    pts = outer + inner
+def ellipse_path(cx, cy, rx, ry, rot=0.0, steps=120):
+    c, s_ = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+    pts = []
+    for i in range(steps):
+        t = 2 * math.pi * i / steps
+        x, y = rx * math.cos(t), ry * math.sin(t)
+        pts.append((cx + x * c - y * s_, cy + x * s_ + y * c))
     return 'M' + ' L'.join(f'{x:.2f} {y:.2f}' for x, y in pts) + ' Z'
 
 
-def lemon(cx, cy, r):
-    """柠檬切片：外皮环 + 6 瓣（瓣间留缝），右侧一瓣是绿色。"""
+def rot_pt(x, y, deg=TILT):
+    c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    dx, dy = x - CX, y - CY
+    return CX + dx * c - dy * s_, CY + dx * s_ + dy * c
+
+
+def bolt_d(pts):
+    return 'M' + ' L'.join(f'{x} {y}' for x, y in pts) + ' Z'
+
+
+SPROUT = [(560, 146), (470, 276), (526, 276), (500, 366), (598, 240), (542, 240)]
+
+
+def eyes():
+    er = 46
+    return [(440, CY - 30, er), (584, CY - 30, er)]
+
+
+def lemon_baby():
     parts = []
-    # 外皮：一圈黄色实心环，里面一圈深色缝，再放瓣
-    parts.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{YELLOW}"/>')
-    parts.append(f'<circle cx="{cx}" cy="{cy}" r="{r * 0.86:.2f}" fill="{BG}"/>')
-    seam_deg = 7.5
-    for k in range(6):
-        a0 = -90 + k * 60 + seam_deg / 2 + 30
-        a1 = a0 + 60 - seam_deg
-        color = GREEN if k == 0 else YELLOW
-        parts.append(f'<path d="{wedge(cx, cy, r * 0.13, r * 0.76, a0, a1)}" fill="{color}"/>')
+    rx, ry = 318, 262
+    # 嫩芽在身体后面
+    parts.append(f'<path data-role="body" d="{bolt_d(SPROUT)}" fill="{GREEN}" stroke="{GREEN}" stroke-width="34" stroke-linejoin="round"/>')
+    for sx in (-1, 1):
+        nx, ny = rot_pt(CX + sx * 322, CY)
+        parts.append(f'<path data-role="body" d="{ellipse_path(nx, ny, 46, 40, TILT)}" fill="{YELLOW}"/>')
+    parts.append(f'<path data-role="body" d="{ellipse_path(CX, CY, rx, ry, TILT)}" fill="{YELLOW}"/>')
+    # 高光
+    a = rot_pt(300, CY - 150)
+    b = rot_pt(360, CY - 220)
+    c = rot_pt(450, CY - 238)
+    parts.append(f'<path data-role="shine" d="M{a[0]:.1f} {a[1]:.1f} Q{b[0]:.1f} {b[1]:.1f} {c[0]:.1f} {c[1]:.1f}" fill="none" stroke="#FFF29A" stroke-width="26" stroke-linecap="round"/>')
+    # 五官
+    for ex, ey, er in eyes():
+        parts.append(f'<path data-role="hole" d="{ellipse_path(ex, ey, er * 0.82, er)}" fill="{BG}"/>')
+        parts.append(f'<circle data-role="face" cx="{ex + er * 0.28:.1f}" cy="{ey - er * 0.38:.1f}" r="{er * 0.3:.1f}" fill="#FFFFFF"/>')
+        parts.append(f'<circle data-role="face" cx="{ex - er * 0.25:.1f}" cy="{ey + er * 0.35:.1f}" r="{er * 0.12:.1f}" fill="#FFFFFF"/>')
+    (ex1, ey, er), (ex2, _, _) = eyes()
+    for bx in (ex1 - er * 1.25, ex2 + er * 1.25):
+        parts.append(f'<path data-role="face" d="{ellipse_path(bx, ey + er * 1.25, er * 0.62, er * 0.38)}" fill="{GREEN}"/>')
+    mx, my, mw = (ex1 + ex2) / 2, ey + 80, 34
+    parts.append(f'<path data-role="face" d="M{mx - mw:.1f} {my:.1f} Q{mx:.1f} {my + mw * 0.9:.1f} {mx + mw:.1f} {my:.1f}" fill="none" stroke="{BG}" stroke-width="{mw * 0.42:.1f}" stroke-linecap="round"/>')
     return '\n'.join(parts)
 
 
-def bubble():
-    """对话气泡：圆环（右上断口）+ 左下尾巴，一笔描出。"""
-    cx, cy, r = 512, 470, 318
-    sw = 58
-    # 从断口一侧顺时针绕到尾巴起点
-    gap_from, gap_to = -62, -30
-    a_tail_start = 118
-    a_tail_end = 150
-    p1 = arc_path(cx, cy, r, gap_to, a_tail_start)
-    tx0, ty0 = pt(cx, cy, r, a_tail_start)
-    tip = (262, 862)
-    tx1, ty1 = pt(cx, cy, r, a_tail_end)
-    p2 = arc_path(cx, cy, r, a_tail_end, 360 + gap_from)
-    d = f'{p1} L{tip[0]} {tip[1]} L{tx1:.2f} {ty1:.2f} ' + p2.replace('M', 'L', 1)
-    return f'<path d="{d}" fill="none" stroke="{YELLOW}" stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round"/>', (cx, cy)
-
-
 def badge(kind):
-    cx, cy, r = 792, 792, 172
-    s = [f'<circle cx="{cx}" cy="{cy}" r="{r + 26}" fill="{BG}"/>', f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{BADGE}"/>']
+    # 角标放在右下角，避开宝宝的腮红；内容按 172 半径画，整体缩到 150
+    cx, cy, r = 820, 820, 172
+    k = 150 / r
+    s = [f'<g transform="translate({cx} {cy}) scale({k:.4f}) translate({-cx} {-cy})">',
+         f'<circle cx="{cx}" cy="{cy}" r="{r + 26}" fill="{BG}"/>', f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="{BADGE}"/>']
     if kind == 'worker':
         # 鼠标指针
         pts = [(0, 0), (0, 150), (38, 114), (64, 172), (92, 160), (66, 104), (116, 104)]
@@ -87,12 +103,12 @@ def badge(kind):
             s.append(f'<rect x="{cx - 92}" y="{y}" width="184" height="50" rx="14" fill="{YELLOW}"/>')
             s.append(f'<circle cx="{cx + 58}" cy="{y + 25}" r="9" fill="{BADGE}"/>')
             s.append(f'<rect x="{cx - 70}" y="{y + 19}" width="62" height="12" rx="6" fill="{BADGE}"/>')
+    s.append('</g>')
     return '\n'.join(s)
 
 
 def icon_svg(kind, with_bg=True):
-    b, (cx, cy) = bubble()
-    body = [b, lemon(cx, cy, 214)]
+    body = [lemon_baby()]
     if kind != 'control':
         body.append(badge(kind))
     bg = f'<rect width="1024" height="1024" rx="230" fill="{BG}"/>' if with_bg else ''
@@ -136,10 +152,13 @@ def main():
     open(os.path.join(tmp, 'ios.svg'), 'w').write(ios)
     run('rsvg-convert', '-w', '1024', '-h', '1024', '-b', BG, os.path.join(tmp, 'ios.svg'), '-o', os.path.join(tmp, 'ios.png'))
     run('magick', os.path.join(tmp, 'ios.png'), '-background', BG, '-alpha', 'remove', '-alpha', 'off', os.path.join(OUT, 'limon-ios-1024.png'))
-    # 菜单栏模板图标（黑色，系统自动反色）
-    b, (cx, cy) = bubble()
-    tpl = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><g transform="translate(512 512) scale(1.12) translate(-512 -512)">'
-           + b.replace(YELLOW, '#000000') + f'<circle cx="{cx}" cy="{cy}" r="150" fill="#000000"/></g></svg>')
+    # 菜单栏模板图标（黑色剪影，眼睛挖空；系统自动反色）
+    holes = ''.join(f'<path d="{ellipse_path(ex, ey, er * 0.82, er)}" fill="#000"/>' for ex, ey, er in eyes())
+    tpl = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><mask id="m"><rect width="1024" height="1024" fill="#fff"/>{holes}</mask></defs>'
+           f'<g transform="translate(512 512) scale(1.12) translate(-512 -512)" mask="url(#m)">'
+           f'<path d="{bolt_d(SPROUT)}" fill="#000" stroke="#000" stroke-width="34" stroke-linejoin="round"/>'
+           + ''.join(f'<path d="{ellipse_path(*rot_pt(CX + sx * 322, CY), 46, 40, TILT)}" fill="#000"/>' for sx in (-1, 1))
+           + f'<path d="{ellipse_path(CX, CY, 318, 262, TILT)}" fill="#000"/></g></svg>')
     open(os.path.join(OUT, 'tray-template.svg'), 'w').write(tpl + '\n')
     for n in [16, 32, 44, 64]:
         run('rsvg-convert', '-w', str(n), '-h', str(n), os.path.join(OUT, 'tray-template.svg'), '-o', os.path.join(OUT, f'tray-template-{n}.png'))
