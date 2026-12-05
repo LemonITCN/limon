@@ -27,3 +27,4 @@ obj/
 oh_modules/
 .hvigor/
 out/
+control/shared/renderer/dist/

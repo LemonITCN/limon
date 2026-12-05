@@ -1,0 +1,11 @@
+[bindings.csharp]
+namespace = "Limon.Core.Native"
+cdylib_name = "limon_client"
+
+[bindings.kotlin]
+package_name = "cn.lemonit.limon.core"
+cdylib_name = "limon_client"
+
+[bindings.swift]
+module_name = "LimonCore"
+ffi_module_name = "limon_clientFFI"
