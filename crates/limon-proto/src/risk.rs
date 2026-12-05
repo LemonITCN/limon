@@ -62,6 +62,19 @@ pub fn forbidden_path(path: &str, home: &str, limon_dirs: &[String]) -> Option<S
     None
 }
 
+/// 判定一条命令（`limon_dirs` 为 worker 自己的数据目录，服务器端传空）。
+pub fn classify_command_in(cmd: &str, limon_dirs: &[String]) -> Risk {
+    let c = cmd.to_lowercase().replace('\\', "/");
+    let stops = ["kill", "pkill", "killall", "taskkill", "stop-process", "launchctl unload", "launchctl bootout", "systemctl stop", "systemctl disable", "schtasks /end", "schtasks /delete", "uninstall-service", "leave"];
+    if c.contains("limon-worker") && stops.iter().any(|k| c.contains(k)) {
+        return Risk::Forbidden("不能关闭或卸载 Limon Worker 自己".into());
+    }
+    if c.contains("worker.json") || limon_dirs.iter().map(|d| norm_path(d)).any(|d| !d.is_empty() && c.contains(&d)) {
+        return Risk::Forbidden("不能操作 Limon 自己的数据目录".into());
+    }
+    classify_command(cmd)
+}
+
 /// 判定一条命令。
 pub fn classify_command(cmd: &str) -> Risk {
     let c = cmd.to_lowercase();
@@ -171,7 +184,7 @@ pub fn classify_tool(tool: &str, args: &Value, home: &str, limon_dirs: &[String]
             Risk::Read
         }
         "list_displays" | "screenshot" | "system_info" | "list_processes" | "clipboard_read" | "wait" => Risk::Read,
-        "run_command" => classify_command(s(args, "command")),
+        "run_command" => classify_command_in(s(args, "command"), limon_dirs),
         "write_file" | "edit_file" => match path_check("path") {
             Some(r) => Risk::Forbidden(r),
             None => Risk::Danger(format!("修改文件 {}", s(args, "path"))),
@@ -233,6 +246,9 @@ mod tests {
         assert!(matches!(classify_command("find . -name x -delete"), Risk::High(_)));
         assert!(matches!(classify_command("echo hi > a.txt"), Risk::Danger(_)));
         assert!(matches!(classify_command("Get-ChildItem C:\\Users"), Risk::Read));
+        assert!(matches!(classify_command_in("pkill -f limon-worker", &[]), Risk::Forbidden(_)));
+        assert!(matches!(classify_command_in("cat ~/.local/share/limon-worker/worker.json", &[]), Risk::Forbidden(_)));
+        assert!(matches!(classify_command_in("ls /var/lib/limon-worker", &["/var/lib/limon-worker".into()]), Risk::Forbidden(_)));
     }
 
     #[test]
