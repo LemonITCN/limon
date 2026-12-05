@@ -19,6 +19,7 @@
 | `setImage(id, dataUrl)` | 附件 ID、`data:` URL | 回应 `needImage` |
 | `setPendingConfirm(c)` | `ConfirmInfo` 或 `null` | 打开会话时已有的待确认项 |
 | `setBusy(b)` | `bool` | 会话是否在运行（显示末尾的「正在思考」） |
+| `setAssistant(a)` | `{name, color?}` | 回复者：每轮回复开头显示头像与名字，运行中头像会跳动。默认智能体传 `{name: "Limon"}`（显示柠檬宝宝，不调用时也是它）；自定义智能体传名字与颜色名（docs/platform.md 1.1，显示首字色块） |
 | `scrollToBottom()` | | |
 | `clear()` | | 新会话的空白态 |
 

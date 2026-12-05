@@ -1,4 +1,5 @@
 // Limon 对话渲染器（docs/renderer.md）。六个客户端共用。
+import mascotSvg from '../../../../assets/brand/limon-mascot.svg?raw'
 import MarkdownIt from 'markdown-it'
 import texmath from 'markdown-it-texmath'
 import katex from 'katex'
@@ -170,6 +171,10 @@ const state = {
   requested: new Set<string>(),
   error: '',
   expanded: new Set<string>(),
+  // 回复者：默认是 Limon（柠檬宝宝头像）；会话用了自定义智能体时由宿主 setAssistant 传名字和颜色
+  assistant: { name: 'Limon', mascot: true, color: '' } as { name: string; mascot: boolean; color: string },
+  /** 最后一条用户消息之后还没有回复内容（流式文字与「思考中」要带上头像） */
+  tailNeedsHead: true,
 }
 
 const $list = document.getElementById('list')!
@@ -337,6 +342,23 @@ function blockHtml(b: Block, isLastSteps: boolean): string {
   }
 }
 
+const AGENT_COLORS: Record<string, string> = {
+  lemon: '#E0C200', green: '#3DB83A', teal: '#14A3A3', blue: '#2A62D6', indigo: '#5B5BD6',
+  purple: '#9B51E0', pink: '#E5488A', red: '#E5484D', orange: '#F08C00', gray: '#6B7280',
+}
+
+function avatarHtml(extra = ''): string {
+  const a = state.assistant
+  if (a.mascot) return `<span class="avatar mascot${extra}">${mascotSvg}</span>`
+  const c = AGENT_COLORS[a.color] || AGENT_COLORS.lemon
+  return `<span class="avatar${extra}" style="background:${c}">${esc(Array.from(a.name || '?')[0] || '?')}</span>`
+}
+
+/** 每一轮回复开头的头像与名字。 */
+function turnHead(thinking = false): string {
+  return `<div class="turn-head${thinking ? ' thinking-head' : ''}">${avatarHtml(thinking ? ' bounce' : '')}<span class="turn-name">${esc(state.assistant.name)}</span>${thinking ? '<span class="thinking"><span></span><span></span><span></span></span>' : ''}</div>`
+}
+
 function btn2(act: string, id: string, ic: string, title: string) {
   return `<button class="icon-btn" data-act="${act}" data-id="${id}" title="${title}" aria-label="${title}">${icon(ic)}</button>`
 }
@@ -352,10 +374,23 @@ function render() {
     $more.innerHTML = state.hasMore ? `<button class="mini" data-act="loadMore">加载更早的消息</button>` : ''
     if (!state.messages.length && !state.run && !state.busy) {
       $list.innerHTML = ''
+      state.tailNeedsHead = true
     } else {
       const blocks = buildBlocks(state.messages)
       const lastSteps = [...blocks].reverse().find(b => b.t === 'steps')
-      $list.innerHTML = blocks.map(b => blockHtml(b, b === lastSteps)).join('')
+      let needHead = true
+      $list.innerHTML = blocks
+        .map(b => {
+          let head = ''
+          if (b.t === 'user') needHead = true
+          else if (needHead && (b.t === 'text' || b.t === 'images' || b.t === 'steps')) {
+            head = turnHead()
+            needHead = false
+          }
+          return head + blockHtml(b, b === lastSteps)
+        })
+        .join('')
+      state.tailNeedsHead = needHead
     }
     renderTail()
     enhance(document.body)
@@ -366,7 +401,9 @@ function render() {
 function renderTail() {
   let h = ''
   const r = state.run
+  const head = state.tailNeedsHead
   if (r && (r.text || r.reasoning)) {
+    if (head) h += turnHead()
     h += `<div class="msg assistant live">${r.reasoning ? `<details class="reasoning"${r.text ? '' : ' open'}><summary>${icon('sparkle')}思考过程</summary><div class="md">${renderMd(r.reasoning)}</div></details>` : ''}<div class="md">${renderMd(r.text)}<span class="cursor"></span></div></div>`
   }
   for (const c of state.confirms) {
@@ -379,7 +416,7 @@ function renderTail() {
     h += `<div class="confirm${c.resolved ? ' resolved' : ''}">${body}${foot}</div>`
   }
   if (state.busy && !(r && r.text) && !state.confirms.some(c => !c.resolved)) {
-    h += `<div class="thinking"><span></span><span></span><span></span></div>`
+    h += head && !(r && r.reasoning) ? turnHead(true) : `<div class="thinking"><span></span><span></span><span></span></div>`
   }
   if (state.error) {
     h += `<div class="error-bar">${icon('alert')}<span>${esc(state.error)}</span><button class="mini" data-act="retry">重试</button></div>`
@@ -602,6 +639,12 @@ const api = {
   setBusy(b: boolean) {
     state.busy = !!b
     if (!b) state.run = null
+    render()
+  },
+  /** 回复者：默认智能体传 {name: 'Limon'}（显示柠檬宝宝）；自定义智能体传 {name, color}（显示首字母色块） */
+  setAssistant(a: { name?: string; color?: string; mascot?: boolean }) {
+    const name = (a && a.name) || 'Limon'
+    state.assistant = { name, color: (a && a.color) || '', mascot: a && typeof a.mascot === 'boolean' ? a.mascot : !(a && a.color) }
     render()
   },
   scrollToBottom,

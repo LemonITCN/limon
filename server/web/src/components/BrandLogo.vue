@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import logo from '@/assets/logo.svg'
+import logo from '@/assets/mascot.svg'
 
 withDefaults(defineProps<{ size?: number }>(), { size: 28 })
 </script>

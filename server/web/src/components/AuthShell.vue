@@ -9,7 +9,7 @@ defineProps<{ title: string; fingerprint?: string }>()
   <div class="auth">
     <div class="card">
       <div class="brand">
-        <BrandLogo :size="36" />
+        <BrandLogo :size="56" />
         <div>
           <div class="name">Limon</div>
           <div class="sub">服务器管理后台</div>

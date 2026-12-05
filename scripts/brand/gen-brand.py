@@ -5,6 +5,7 @@
 
 主体：柠檬宝宝（圆滚滚的柠檬果，头顶一根绿色闪电嫩芽，大眼睛、绿腮红、小微笑）。
 Limon Worker 右下角加「鼠标指针」角标，Limon Server 加「服务器」角标。
+另出透明底的吉祥物 limon-mascot.svg / limon-mascot-<尺寸>.png，界面里展示宝宝用。
 需要 rsvg-convert 与 magick。产物在 assets/brand/（提交入库），各端从这里取。
 """
 import math
@@ -147,6 +148,12 @@ def main():
             body, '-geometry', '+100+100', '-composite', '-strip', os.path.join(OUT, f'{name}-macos-1024.png'))
         # 托盘 / 菜单栏用的单色模板图标（只有气泡与切片轮廓）
         print('写入', name)
+    # 吉祥物：透明底的柠檬宝宝（界面里用：头像、空白页、登录页等），裁到内容的正方形
+    mascot = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="102 92 820 820">' + lemon_baby() + '</svg>')
+    mp = os.path.join(OUT, 'limon-mascot.svg')
+    open(mp, 'w').write(mascot + '\n')
+    for n in [32, 48, 64, 96, 128, 192, 256, 512]:
+        run('rsvg-convert', '-w', str(n), '-h', str(n), mp, '-o', os.path.join(OUT, f'limon-mascot-{n}.png'))
     # iOS：全出血、不透明（系统自己切圆角）
     ios = icon_svg('control').replace('rx="230"', 'rx="0"')
     open(os.path.join(tmp, 'ios.svg'), 'w').write(ios)
