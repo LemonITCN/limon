@@ -388,6 +388,13 @@ class ScreenshotTest {
     }
 
     @Test
+    fun agentSessionPlaceholder() {
+        // 属于智能体的会话（s4 是翻译官）：输入框提示跟着回复者
+        val (app, nav) = ready()
+        shot("61_agent_session_placeholder", app, nav) { nav.openSession("s4") }
+    }
+
+    @Test
     @Config(qualifiers = TABLET)
     fun mascotTabletEmptyWorkers() {
         val (app, nav) = ready(Fixtures(empty = true))

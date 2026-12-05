@@ -131,6 +131,9 @@ class ChatController(
      */
     fun assistant(agents: List<AgentDef> = app.agents.value): JsonObject = assistantJson(agentId, agent(agents))
 
+    /** 回复者名字（输入框提示「给 … 发消息」用），与 [assistant] 同一口径 */
+    fun assistantName(agents: List<AgentDef> = app.agents.value): String = assistantJson(agentId, agent(agents)).str("name").ifEmpty { "Limon" }
+
     /** 这个智能体能不能操作电脑（关了就不显示 worker 标签行） */
     val canUseComputer: Boolean get() = agent()?.capabilities?.computer ?: true
     val memoryAllowed: Boolean get() = agent()?.capabilities?.memory ?: true

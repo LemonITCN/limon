@@ -87,6 +87,7 @@ fun Composer(app: AppModel, c: ChatController, onSend: () -> Unit) {
     val context = LocalContext.current
     val workers by app.workers.collectAsState()
     val models by app.models.collectAsState()
+    val agents by app.agents.collectAsState()
     var workerPicker by remember { mutableStateOf(false) }
     var modelPicker by remember { mutableStateOf(false) }
     var mcpSheet by remember { mutableStateOf(false) }
@@ -191,7 +192,7 @@ fun Composer(app: AppModel, c: ChatController, onSend: () -> Unit) {
                 )
             }
             Box(Modifier.weight(1f).heightIn(min = 40.dp).padding(horizontal = 4.dp, vertical = 9.dp)) {
-                if (c.text.isEmpty()) LText("给 Limon 发消息", style = Limon.type.body, color = Limon.colors.text2, maxLines = 1)
+                if (c.text.isEmpty()) LText("给 ${c.assistantName(agents)} 发消息", style = Limon.type.body, color = Limon.colors.text2, maxLines = 1)
                 BasicTextField(
                     value = c.text,
                     onValueChange = { v ->
