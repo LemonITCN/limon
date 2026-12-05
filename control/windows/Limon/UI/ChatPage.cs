@@ -220,6 +220,7 @@ internal sealed class ChatPage : Page
     /// </summary>
     private void ShowEmpty()
     {
+        RefreshPlaceholder();
         var s = S;
         var a = AgentDef;
         var root = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 560, Margin = new Thickness(16) };
@@ -360,7 +361,11 @@ internal sealed class ChatPage : Page
     }
 
     /// <summary>回复者头像与名字（渲染器 setAssistant）：默认智能体是柠檬宝宝「Limon」，自定义智能体是它的名字与颜色。clear 不会重置，切换会话都要重推</summary>
-    private void PushAssistant() => Chat.Call("setAssistant", AgentStyle.Assistant(AgentDef));
+    private void PushAssistant()
+    {
+        Chat.Call("setAssistant", AgentStyle.Assistant(AgentDef));
+        RefreshPlaceholder();
+    }
 
     /// <summary>取 before 之前最近的一页消息（按 seq 正序）</summary>
     private async Task<List<JObj>> FetchPage(string sid, long before)
@@ -634,7 +639,9 @@ internal sealed class ChatPage : Page
         permBtn.BorderThickness = new Thickness(0);
         permBtn.Background = Brushes.Transparent;
 
-        var inputRow = K.Bar(plus, K.WithPlaceholder(input, "给 Limon 发消息"), sendBtn, 6);
+        var inputBox = K.WithPlaceholder(input, PlaceholderText);
+        inputPlaceholder = inputBox.Children.OfType<TextBlock>().FirstOrDefault();
+        var inputRow = K.Bar(plus, inputBox, sendBtn, 6);
         var toolsRow = K.Row(4, modelBtn, mcpBtn, permBtn);
         var box = new Border
         {
@@ -662,8 +669,19 @@ internal sealed class ChatPage : Page
         else if (!ctrlMode && mods == ModifierKeys.Shift) { }
     }
 
+    /// <summary>输入框提示跟着回复者：「给 Limon 发消息」或「给 &lt;智能体名字&gt; 发消息」</summary>
+    private string PlaceholderText => "给 " + (AgentDef?.Str("name") is { Length: > 0 } n ? n : "Limon") + " 发消息";
+
+    private TextBlock? inputPlaceholder;
+
+    private void RefreshPlaceholder()
+    {
+        if (inputPlaceholder != null) inputPlaceholder.Text = PlaceholderText;
+    }
+
     private void RefreshComposer()
     {
+        RefreshPlaceholder();
         if (modelBtn == null) return;
         RefreshWorkers();
         K.RefreshDropdown(modelBtn);

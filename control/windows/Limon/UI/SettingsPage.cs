@@ -117,7 +117,7 @@ internal sealed class SettingsPage : Page
         brand.Margin = new Thickness(14, 12, 14, 12);
         col.Children.Add(K.Margin(K.Section("关于",
             brand,
-            K.SettingRow("服务器", K.Row(4, K.Text(s.Api.Server, 12.5, Th.Text2), K.IconBtn("copy", "复制", () => W.ShowToast(Ui.CopyText(s.Api.Server) ? "已复制" : "复制失败"), 14))),
+            ServerRow(s.Api.Server),
             K.SettingRow("服务器版本", serverVersion),
             K.SettingRow("检查更新", updateRow),
             K.SettingRow("开源许可", K.Link("查看", () => Ui.OpenUrl("https://github.com/LemonITCN/limon/blob/main/LICENSE")))), 0, 22, 0, 0));
@@ -133,6 +133,31 @@ internal sealed class SettingsPage : Page
         }, "danger", "logout");
         logout.HorizontalAlignment = HorizontalAlignment.Left;
         col.Children.Add(K.Margin(logout, 0, 22, 0, 0));
+    }
+
+    /// <summary>「服务器」行：标题固定在左边，地址占剩下的宽度，放不下时末尾用省略号截断（悬停看全），复制按钮在最右</summary>
+    private FrameworkElement ServerRow(string server)
+    {
+        var addr = K.Text(server, 12.5, Th.Text2);
+        addr.TextTrimming = TextTrimming.CharacterEllipsis;
+        addr.TextWrapping = TextWrapping.NoWrap;
+        addr.HorizontalAlignment = HorizontalAlignment.Right;
+        addr.VerticalAlignment = VerticalAlignment.Center;
+        addr.Margin = new Thickness(12, 0, 4, 0);
+        addr.ToolTip = server;
+        var g = new Grid { Margin = new Thickness(14, 10, 14, 10), MinHeight = 36 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var label = K.Text("服务器");
+        label.VerticalAlignment = VerticalAlignment.Center;
+        g.Children.Add(label);
+        Grid.SetColumn(addr, 1);
+        g.Children.Add(addr);
+        var copy = K.IconBtn("copy", "复制", () => W.ShowToast(Ui.CopyText(server) ? "已复制" : "复制失败"), 14);
+        Grid.SetColumn(copy, 2);
+        g.Children.Add(copy);
+        return g;
     }
 
     private void EditProfile(string field, string label)
