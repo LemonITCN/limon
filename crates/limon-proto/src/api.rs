@@ -314,6 +314,13 @@ impl SessionStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
+    /// 属于哪个智能体（None = 默认智能体）
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    #[serde(default = "yes")]
+    pub use_memory: bool,
+    #[serde(default = "yes")]
+    pub contribute_memory: bool,
     pub title: String,
     pub model: ModelRef,
     pub permission: Permission,
@@ -341,6 +348,12 @@ pub struct Session {
 pub struct NewSession {
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub use_memory: Option<bool>,
+    #[serde(default)]
+    pub contribute_memory: Option<bool>,
     pub model: ModelRef,
     #[serde(default)]
     pub permission: Option<Permission>,
@@ -364,6 +377,10 @@ pub struct PatchSession {
     pub workers: Option<Vec<String>>,
     #[serde(default)]
     pub disabled_mcp: Option<Vec<String>>,
+    #[serde(default)]
+    pub use_memory: Option<bool>,
+    #[serde(default)]
+    pub contribute_memory: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -457,6 +474,15 @@ pub struct Message {
     pub created_at: i64,
     #[serde(default)]
     pub queued: bool,
+    /// 用户消息引用的 worker 上的文件 / 文件夹
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<FileRef>,
+    /// 用户要求把附件原样存到这台 worker
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deliver_worker: Option<String>,
+    /// 附件存到 worker 的结果
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivered: Vec<Delivered>,
     /// compaction 消息：总结覆盖到哪条 seq（之后的历史原样保留）
     #[serde(default, skip_serializing_if = "is_zero")]
     pub compacted_until: i64,
@@ -471,6 +497,12 @@ pub struct SendMessage {
     pub text: String,
     #[serde(default)]
     pub attachments: Vec<String>,
+    /// 引用 worker 上的文件 / 文件夹
+    #[serde(default)]
+    pub refs: Vec<FileRef>,
+    /// 把附件原样存到这台 worker（「下载/Limon」目录）
+    #[serde(default)]
+    pub deliver_worker: Option<String>,
     #[serde(default)]
     pub model: Option<ModelRef>,
 }
@@ -655,3 +687,206 @@ pub struct UpdateLatest {
 
 /// 便于在 JSON 里放任意值。
 pub type Json = Value;
+
+
+// ---------------- 智能体、Skills、记忆（docs/platform.md） ----------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Capabilities {
+    /// 操作电脑（worker 工具与 worker 上的 MCP）
+    pub computer: bool,
+    /// 联网抓网页
+    pub web: bool,
+    /// 画图
+    pub draw: bool,
+    /// 读写记忆
+    pub memory: bool,
+}
+
+impl Default for Capabilities {
+    fn default() -> Self {
+        Capabilities { computer: true, web: true, draw: true, memory: true }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AgentInput {
+    pub name: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub prompt: String,
+    #[serde(default)]
+    pub model: Option<ModelRef>,
+    #[serde(default)]
+    pub permission: Option<Permission>,
+    #[serde(default)]
+    pub capabilities: Capabilities,
+    /// None = 我能用的服务器 MCP 都可以
+    #[serde(default)]
+    pub mcp: Option<Vec<String>>,
+    /// None = 我启用的 Skills 都可以
+    #[serde(default)]
+    pub skills: Option<Vec<String>>,
+    /// 只有个人智能体能设
+    #[serde(default)]
+    pub workers: Vec<String>,
+    #[serde(default)]
+    pub greeting: String,
+    #[serde(default)]
+    pub examples: Vec<String>,
+    /// 系统智能体：所有用户可用
+    #[serde(default = "yes")]
+    pub all_users: bool,
+    /// 系统智能体：指定用户
+    #[serde(default)]
+    pub users: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentDef {
+    pub id: String,
+    /// global / user
+    pub scope: String,
+    #[serde(flatten)]
+    pub input: AgentInput,
+    pub created_at: i64,
+    pub updated_at: i64,
+    /// 当前用户能不能改
+    #[serde(default)]
+    pub editable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SkillInput {
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default = "yes")]
+    pub all_users: bool,
+    #[serde(default)]
+    pub users: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SkillFileInfo {
+    pub path: String,
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Skill {
+    pub id: String,
+    pub scope: String,
+    #[serde(flatten)]
+    pub input: SkillInput,
+    pub files: Vec<SkillFileInfo>,
+    /// 当前用户是否启用（系统 Skill 可以被用户停用）
+    pub enabled: bool,
+    pub editable: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MemoryInput {
+    /// user / feedback / project / reference
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Memory {
+    pub id: String,
+    #[serde(flatten)]
+    pub input: MemoryInput,
+    /// user / model / background / manual
+    pub source: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    #[serde(default)]
+    pub last_used_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemorySettings {
+    /// 对话中自动记忆（模型主动写）
+    pub auto: bool,
+    /// 后台整理
+    pub background: bool,
+}
+
+impl Default for MemorySettings {
+    fn default() -> Self {
+        MemorySettings { auto: true, background: true }
+    }
+}
+
+/// 引用的 worker 上的文件或文件夹。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct FileRef {
+    pub worker_id: String,
+    pub path: String,
+    #[serde(default)]
+    pub is_dir: bool,
+}
+
+/// 附件存到 worker 的结果。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Delivered {
+    pub attachment_id: String,
+    pub worker_id: String,
+    #[serde(default)]
+    pub path: String,
+    pub ok: bool,
+    #[serde(default)]
+    pub error: String,
+}
+
+/// 浏览 worker 文件系统的一项（docs/api.md 3）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FsEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    #[serde(default)]
+    pub size: i64,
+    #[serde(default)]
+    pub modified: i64,
+    /// 驱动器 / 挂载点（列根时）
+    #[serde(default)]
+    pub is_drive: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FsListing {
+    /// 空表示列出的是驱动器
+    pub path: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+    pub entries: Vec<FsEntry>,
+    #[serde(default)]
+    pub truncated: bool,
+    /// 这台电脑的主目录
+    #[serde(default)]
+    pub home: String,
+}

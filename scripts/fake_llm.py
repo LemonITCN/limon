@@ -73,9 +73,19 @@ class H(BaseHTTPRequestHandler):
         tools = req.get("tools", [])
         last = msgs[-1] if msgs else {}
         if not tools:
+            sysmsg = msgs[0].get("content", "") if msgs else ""
+            if "维护用户的长期记忆" in sysmsg:
+                body = msgs[-1].get("content", "")
+                ops = [{"op": "add", "type": "user", "title": "住在杭州", "content": "用户说自己住在杭州"}] if "我住在杭州" in body else []
+                return sse(self, text_chunks(json.dumps({"ops": ops}, ensure_ascii=False)))
             return sse(self, text_chunks("测试会话"))
+        system = msgs[0].get("content", "") if msgs and msgs[0].get("role") == "system" else ""
         if last.get("role") == "tool":
             out = str(last.get("content", ""))
+            if "# Skill：" in out:
+                return sse(self, text_chunks("SKILL-LOADED " + out.splitlines()[2] if len(out.splitlines()) > 2 else "SKILL-LOADED"))
+            if out.startswith("已保存"):
+                return sse(self, text_chunks("好的，记住了"))
             line = next((l for l in out.splitlines() if "limon-e2e" in l), out.splitlines()[0] if out else "")
             return sse(self, text_chunks(f"结果：{line}"))
         content = last.get("content")
@@ -83,6 +93,20 @@ class H(BaseHTTPRequestHandler):
             content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
         content = content or ""
         names = {t["function"]["name"]: t for t in tools}
+        if "【用户调用了 Skill" in content:
+            return sse(self, text_chunks("SKILL-INVOKED"))
+        if "[引用 " in content:
+            return sse(self, text_chunks("REF-OK"))
+        if "已原样存到" in content:
+            return sse(self, text_chunks("DELIVER-OK"))
+        if "你的角色" in content:
+            return sse(self, text_chunks("ROLE:" + ("翻译官" if "你是翻译官" in system else "默认")))
+        if "记忆里有什么" in content:
+            return sse(self, text_chunks("MEM:" + ("有" if "喜欢简短回答" in system else "无")))
+        if "记住" in content and "memory_save" in names:
+            return sse(self, tool_chunks("memory_save", {"type": "feedback", "title": "喜欢简短回答", "content": "用户要求回答尽量简短"}))
+        if "用技能" in content and "use_skill" in names:
+            return sse(self, tool_chunks("use_skill", {"name": "demo"}))
         worker = None
         if "run_command" in names:
             worker = names["run_command"]["function"]["parameters"]["properties"]["worker"]["enum"][0]

@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS users (
   launch_method TEXT NOT NULL DEFAULT 'totp',
   lock_after_s INTEGER NOT NULL DEFAULT 300,
   models_all INTEGER NOT NULL DEFAULT 1,
+  -- 个人指令（docs/platform.md 3）与记忆设置
+  instructions TEXT NOT NULL DEFAULT '',
+  memory_auto INTEGER NOT NULL DEFAULT 1,
+  memory_background INTEGER NOT NULL DEFAULT 1,
   notify_prefs TEXT NOT NULL DEFAULT '',
   failed_logins INTEGER NOT NULL DEFAULT 0,
   locked_until INTEGER NOT NULL DEFAULT 0,
@@ -177,6 +181,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   permission TEXT NOT NULL DEFAULT 'full',
   workers TEXT NOT NULL DEFAULT '[]',
   disabled_mcp TEXT NOT NULL DEFAULT '[]',
+  agent_id TEXT,
+  use_memory INTEGER NOT NULL DEFAULT 1,
+  contribute_memory INTEGER NOT NULL DEFAULT 1,
+  -- 后台整理处理到哪条消息
+  memory_seq INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'idle',
   source TEXT NOT NULL DEFAULT 'chat',
   task_id TEXT,
@@ -245,6 +254,71 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, created_at);
+
+-- 智能体定义（docs/platform.md 1）：scope = global / user
+CREATE TABLE IF NOT EXISTS agent_defs (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  owner_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  all_users INTEGER NOT NULL DEFAULT 1,
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_def_users (
+  agent_id TEXT NOT NULL REFERENCES agent_defs(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (agent_id, user_id)
+);
+
+-- Skills（docs/platform.md 2）
+CREATE TABLE IF NOT EXISTS skills (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  owner_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  all_users INTEGER NOT NULL DEFAULT 1,
+  name TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS skill_users (
+  skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (skill_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS skill_files (
+  skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  data BLOB NOT NULL,
+  PRIMARY KEY (skill_id, path)
+);
+-- 用户停用的系统 Skill
+CREATE TABLE IF NOT EXISTS skill_disabled (
+  skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (skill_id, user_id)
+);
+
+-- 记忆（docs/platform.md 4）
+CREATE TABLE IF NOT EXISTS memories (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  agent_id TEXT,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  session_id TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS memories_user ON memories(user_id, updated_at);
 
 CREATE TABLE IF NOT EXISTS usage (
   id INTEGER PRIMARY KEY,

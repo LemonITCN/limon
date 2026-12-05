@@ -170,25 +170,7 @@ async fn authorized(st: &St, h: &HeaderMap) -> bool {
     if let Some(t) = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) {
         return crate::auth::resolve_token(st, t.trim(), "").await.is_ok();
     }
-    if let Some(w) = h.get("x-limon-worker").and_then(|v| v.to_str().ok()) {
-        let parts: Vec<&str> = w.split('.').collect();
-        if parts.len() != 3 {
-            return false;
-        }
-        let Ok(ts) = parts[1].parse::<i64>() else { return false };
-        if (crate::state::now_ms() - ts).abs() > 300_000 {
-            return false;
-        }
-        let wid = parts[0].to_string();
-        let pk: Option<Vec<u8>> = st.db.call(move |c| {
-            use crate::db::OptionalExtension;
-            c.query_row("SELECT sign_pub FROM workers WHERE id = ?1", crate::db::params![wid], |r| r.get(0)).optional()
-        }).await.ok().flatten();
-        let Some(pk) = pk else { return false };
-        let Ok(sig) = limon_crypto::unb64(parts[2]) else { return false };
-        return limon_crypto::verify(&pk, &limon_proto::worker::http_auth_message(parts[0], ts), &sig).is_ok();
-    }
-    false
+    crate::workers::verify_worker_header(st, h).await.is_some()
 }
 
 async fn latest(State(st): State<St>, headers: HeaderMap, Query(q): Query<LatestQ>) -> ApiResult<Json<UpdateLatest>> {

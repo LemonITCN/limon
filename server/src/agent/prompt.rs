@@ -11,6 +11,19 @@ pub struct PromptCtx<'a> {
     pub worker_mcp: Vec<(String, String, String)>,
     pub can_draw: bool,
     pub vision: bool,
+    /// 智能体允许操作电脑
+    pub computer: bool,
+    pub global_instructions: &'a str,
+    pub personal_instructions: &'a str,
+    /// （智能体名字, 提示词）
+    pub agent: Option<(&'a str, &'a str)>,
+    /// （记忆索引, 没放进索引的条数）；None = 本会话不用记忆
+    pub memory_index: Option<(String, usize)>,
+    pub memory_write: bool,
+    /// 用户开了「对话中自动记忆」
+    pub memory_auto: bool,
+    /// （名字, 描述）
+    pub skills: Vec<(String, String)>,
 }
 
 fn os_name(os: &str) -> &str {
@@ -23,11 +36,64 @@ fn os_name(os: &str) -> &str {
 }
 
 pub fn build(c: &PromptCtx) -> String {
+    let mut p = base(c);
+    if !c.global_instructions.trim().is_empty() {
+        p.push_str(&format!("\n## 管理员的全局指令\n{}\n", c.global_instructions.trim()));
+    }
+    if !c.personal_instructions.trim().is_empty() {
+        p.push_str(&format!("\n## 用户的个人指令\n用户写给你的长期要求，每次都要遵守：\n{}\n", c.personal_instructions.trim()));
+    }
+    if let Some((name, prompt)) = c.agent {
+        p.push_str(&format!("\n## 你现在的角色：{name}\n{}\n", prompt.trim()));
+    }
+    if let Some((idx, more)) = &c.memory_index {
+        p.push_str("\n## 关于这位用户的记忆\n以下是记忆索引（每条一行，正文用 memory_read 读取）。相关时先读正文再用；记忆可能过时，与用户现在说的冲突时以用户为准并更新记忆。\n");
+        if idx.is_empty() {
+            p.push_str("（还没有记忆）\n");
+        } else {
+            p.push_str(idx);
+        }
+        if *more > 0 {
+            p.push_str(&format!("（另有 {more} 条较早的记忆没有列出，需要时用 memory_search 查找）\n"));
+        }
+        if c.memory_write {
+            p.push_str(
+                "\n记忆规则：\n\
+- 用户明确说「记住…」「以后…」时一定用 memory_save 记下。\n",
+            );
+            if c.memory_auto {
+                p.push_str(
+                    "- 主动记：用户纠正你的做法或确认某种做法好、透露长期有效的身份 / 角色 / 偏好、做出以后还会用到的决定、告诉你某类资料在哪里。\n",
+                );
+            } else {
+                p.push_str("- 用户关掉了自动记忆：只有用户明确要求时才记。\n");
+            }
+            p.push_str(
+                "- 不要记：这次对话里才有用的、随时能查到的、个人指令里已经有的、你自己的猜测、密码和密钥。\n\
+- 记之前先看索引：已有相关的就用 memory_update 改那条，不要重复新建；发现记忆错了或过时了就更新或删除。\n\
+- 标题写成一行能看懂的摘要；类型：user 关于用户、feedback 做法与纠正、project 进行中的事、reference 资料在哪。\n",
+            );
+        } else {
+            p.push_str("\n（本会话不写入新记忆。）\n");
+        }
+    }
+    if !c.skills.is_empty() {
+        p.push_str("\n## 可用的 Skills\n判断某个 Skill 用得上时，先调用 use_skill 读完整说明再照做。用户消息以「/名字」开头时就是要用那个 Skill。\n");
+        for (n, d) in &c.skills {
+            p.push_str(&format!("- {n}：{}\n", d.replace('\n', " ")));
+        }
+    }
+    p
+}
+
+fn base(c: &PromptCtx) -> String {
     let mut p = String::new();
     p.push_str("你是 Limon，一个私有部署的 AI 管家。你运行在用户自己的服务器上，可以通过用户引用的电脑（worker）执行命令、读写文件、看屏幕、操作鼠标键盘，也可以使用服务器上的工具与 MCP 插件。\n\n");
     p.push_str(&format!("当前时间：{}。用户：{}。\n回答用简体中文（除非用户用别的语言），直接、准确、简洁。\n\n", c.now, c.user_name));
 
-    if c.referenced.is_empty() {
+    if !c.computer {
+        p.push_str("## 电脑\n当前角色不操作电脑，只用对话回答。\n");
+    } else if c.referenced.is_empty() {
         p.push_str("## 电脑\n本会话没有引用任何 worker，现在是纯对话。");
         if !c.others.is_empty() {
             p.push_str("如果完成任务确实需要操作某台电脑，可以调用 use_worker 请求引用（会弹给用户确认）。");
@@ -47,7 +113,7 @@ pub fn build(c: &PromptCtx) -> String {
             ));
         }
     }
-    if !c.others.is_empty() && !c.referenced.is_empty() {
+    if c.computer && !c.others.is_empty() && !c.referenced.is_empty() {
         p.push_str("\n用户还有这些电脑没有在本会话引用，需要时调用 use_worker 请求引用（用户确认后才能用）：");
         p.push_str(&c.others.iter().map(|(l, w)| format!("{l}（{}）", if w.online { "在线" } else { "离线" })).collect::<Vec<_>>().join("、"));
         p.push('\n');
@@ -72,6 +138,15 @@ pub fn build(c: &PromptCtx) -> String {
     );
     if c.can_draw {
         p.push_str("- 用户要图片时可以调用 generate_image 画图。\n");
+    }
+    p.push_str(
+        "- 用户发来的文件会列在消息里（名字、类型、大小、ID）。用户发文件常常是要在电脑上用：保存、打开、打印、转给别的程序。按用户的描述处理：用 upload_to_worker 把原文件（包括图片）存到电脑上再操作；用户已经选择把附件存到某台电脑时，消息里会写出保存路径，直接用。没说清楚要做什么时先问。\n\
+- 消息里「[引用 某电脑 上的文件 / 文件夹：路径]」表示用户指定了那台电脑上的文件，用 read_file、list_dir 等工具在那台电脑上处理。\n",
+    );
+    if c.computer {
+        p.push_str(
+            "- 打印：macOS / Linux 用 `lp <文件>`（`lpstat -p -d` 看打印机），Windows 用 PowerShell `Start-Process -FilePath <文件> -Verb Print`（`Get-Printer` 看打印机）。图片要打印成 PDF 时，macOS 可用 `sips -s format pdf`，Linux 可用 `img2pdf` 或 ImageMagick，Windows 可用「Microsoft Print to PDF」。\n",
+        );
     }
     if !c.vision {
         p.push_str("- 当前模型看不了图片，截图和图片只会显示为占位文字。\n");

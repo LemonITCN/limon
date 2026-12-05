@@ -336,3 +336,102 @@ pub async fn delete_path(ctx: &Ctx, args: &Value) -> ToolResult {
         }
     }
 }
+
+/// 驱动器 / 挂载点（浏览器的根）。
+fn drives(ctx: &Ctx) -> Vec<limon_proto::api::FsEntry> {
+    use limon_proto::api::FsEntry;
+    let mut v = Vec::new();
+    let mut add = |name: String, path: String| {
+        if !v.iter().any(|e: &FsEntry| e.path == path) {
+            v.push(FsEntry { name, path, is_dir: true, is_drive: true, ..Default::default() });
+        }
+    };
+    if !ctx.home.is_empty() {
+        add("主目录".into(), ctx.home.clone());
+    }
+    #[cfg(windows)]
+    {
+        for l in b'A'..=b'Z' {
+            let p = format!("{}:\\", l as char);
+            if std::path::Path::new(&p).exists() {
+                add(format!("{}:", l as char), p);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        add("/".into(), "/".into());
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        for d in disks.list() {
+            let m = d.mount_point().display().to_string();
+            let skip = m.starts_with("/System/Volumes") || m.starts_with("/proc") || m.starts_with("/sys") || m.starts_with("/run") || m.starts_with("/dev") || m.starts_with("/snap") || m.starts_with("/boot") || m == "/";
+            if !skip {
+                let name = d.name().to_string_lossy().to_string();
+                add(if name.is_empty() { m.clone() } else { format!("{name}（{m}）") }, m);
+            }
+        }
+    }
+    v
+}
+
+/// 给客户端的文件浏览器用：path 为空时列驱动器，否则列目录（文件夹在前）。返回 JSON 文本。
+pub async fn fs_list(ctx: &Ctx, args: &Value) -> ToolResult {
+    use limon_proto::api::{FsEntry, FsListing};
+    let path = arg_str(args, "path").trim().to_string();
+    if path.is_empty() {
+        let l = FsListing { path: String::new(), parent: None, entries: drives(ctx), truncated: false, home: ctx.home.clone() };
+        return ok(serde_json::to_string(&l).unwrap_or_default());
+    }
+    let p = expand(ctx, &path);
+    if p.starts_with(&ctx.data_dir) {
+        return fail("不能浏览 Limon 自己的数据目录");
+    }
+    let mut rd = match tokio::fs::read_dir(&p).await {
+        Ok(r) => r,
+        Err(e) => return fail(format!("打不开 {}：{e}", p.display())),
+    };
+    let mut entries = Vec::new();
+    let mut truncated = false;
+    while let Ok(Some(e)) = rd.next_entry().await {
+        if entries.len() >= 5000 {
+            truncated = true;
+            break;
+        }
+        let full = e.path();
+        if full.starts_with(&ctx.data_dir) {
+            continue;
+        }
+        let meta = e.metadata().await.ok();
+        let modified = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as i64).unwrap_or(0);
+        entries.push(FsEntry {
+            name: e.file_name().to_string_lossy().to_string(),
+            path: full.display().to_string(),
+            is_dir: meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+            size: meta.as_ref().map(|m| m.len() as i64).unwrap_or(0),
+            modified,
+            is_drive: false,
+        });
+    }
+    entries.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    let parent = p.parent().map(|x| x.display().to_string()).filter(|x| !x.is_empty() && *x != p.display().to_string());
+    let l = FsListing { path: p.display().to_string(), parent, entries, truncated, home: ctx.home.clone() };
+    ok(serde_json::to_string(&l).unwrap_or_default())
+}
+
+/// 不写路径时文件存到哪：「下载/Limon/<名字>」，重名加序号。
+pub fn default_download_path(ctx: &Ctx, name: &str) -> PathBuf {
+    let safe: String = name.chars().map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '_' } else { c }).collect();
+    let safe = if safe.trim().is_empty() { "file".to_string() } else { safe };
+    let dir = PathBuf::from(&ctx.home).join("Downloads").join("Limon");
+    let mut p = dir.join(&safe);
+    let (stem, ext) = match safe.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (safe.clone(), String::new()),
+    };
+    let mut i = 2;
+    while p.exists() {
+        p = dir.join(format!("{stem} ({i}){ext}"));
+        i += 1;
+    }
+    p
+}

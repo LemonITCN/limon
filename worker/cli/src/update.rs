@@ -56,7 +56,7 @@ fn restart() {
     std::process::exit(75);
 }
 
-fn auth_header(sh: &Shared) -> Result<(String, String)> {
+pub fn auth_header(sh: &Shared) -> Result<(String, String)> {
     let c = sh.config().ok_or_else(|| anyhow!("还没有加入服务器"))?;
     let key = limon_crypto::SignKey::from_b64(&c.sign_key)?;
     let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as i64;

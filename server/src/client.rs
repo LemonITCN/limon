@@ -20,6 +20,7 @@ pub fn routes() -> Router<St> {
         .route("/models", get(models))
         .route("/workers", get(workers))
         .route("/workers/{id}", get(worker))
+        .route("/workers/{id}/fs", get(worker_fs))
         .route("/workers/{id}/mcp", get(worker_mcp).post(add_worker_mcp))
         .route("/workers/{id}/mcp/{mid}", put(put_worker_mcp).delete(del_worker_mcp))
         .route("/mcp", get(my_mcp).post(add_my_mcp))
@@ -30,7 +31,7 @@ pub fn routes() -> Router<St> {
         .route("/sessions/{id}/messages", get(list_messages).post(send_message))
         .route("/sessions/{id}/cancel", post(cancel))
         .route("/sessions/{id}/confirm", post(confirm))
-        .route("/attachments", post(upload).layer(DefaultBodyLimit::max(11 << 20)))
+        .route("/attachments", post(upload).layer(DefaultBodyLimit::max(1100 << 20)))
         .route("/attachments/{id}", get(download))
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
@@ -59,6 +60,22 @@ async fn my_worker(st: &St, a: &Auth, id: &str) -> ApiResult<WorkerInfo> {
 
 async fn worker(State(st): State<St>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<WorkerInfo>> {
     Ok(Json(my_worker(&st, &a, &id).await?))
+}
+
+#[derive(Deserialize)]
+struct FsQ {
+    #[serde(default)]
+    path: String,
+}
+
+/// 浏览 worker 上的文件：path 为空时列驱动器（docs/api.md 3）。
+async fn worker_fs(State(st): State<St>, a: Auth, Path(id): Path<String>, Query(q): Query<FsQ>) -> ApiResult<Json<FsListing>> {
+    my_worker(&st, &a, &id).await?;
+    ensure(st.worker_online(&id), "这台电脑不在线")?;
+    let req = limon_proto::worker::ToolCallReq { call_id: String::new(), tool: "fs_list".into(), args: json!({"path": q.path}), mcp_id: None, mcp_tool: None, permission: Permission::Readonly };
+    let r = crate::workers::call_tool(&st, &id, req, std::time::Duration::from_secs(30), &limon_llm::tokio_util_cancel::Token::default()).await;
+    ensure(r.ok, &r.text)?;
+    Ok(Json(serde_json::from_str(&r.text).map_err(ApiErr::internal)?))
 }
 
 async fn worker_mcp(State(st): State<St>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Vec<McpServer>>> {
@@ -183,6 +200,30 @@ async fn check_workers(st: &St, a: &Auth, ws: &mut Vec<String>) -> ApiResult<()>
 }
 
 async fn create_session(State(st): State<St>, a: Auth, Json(mut req): Json<NewSession>) -> ApiResult<Json<Session>> {
+    // 智能体的实例：套用它的默认 worker、档位、能力（docs/platform.md 1）
+    let agent = match &req.agent_id {
+        Some(id) => Some(crate::agentdefs::get_for_user(&st, &a.user.id, id).await?.ok_or_else(|| ApiErr::not_found("智能体"))?),
+        None => None,
+    };
+    if let Some(ag) = &agent {
+        if req.workers.is_empty() && ag.input.capabilities.computer {
+            for w in &ag.input.workers {
+                if crate::workers::user_has_worker(&st, &a.user.id, w).await? {
+                    req.workers.push(w.clone());
+                }
+            }
+        }
+        if req.permission.is_none() {
+            req.permission = ag.input.permission;
+        }
+        if !ag.input.capabilities.computer {
+            req.workers.clear();
+        }
+        if !ag.input.capabilities.memory {
+            req.use_memory = Some(false);
+            req.contribute_memory = Some(false);
+        }
+    }
     ensure(crate::providers::user_can_use(&st, &a.user.id, &req.model).await?, "不能用这个模型")?;
     check_workers(&st, &a, &mut req.workers).await?;
     let id = new_id();
@@ -190,11 +231,12 @@ async fn create_session(State(st): State<St>, a: Auth, Json(mut req): Json<NewSe
     let title = req.title.map(|t| crate::auth::clip(&t, 60)).unwrap_or_default();
     let perm = req.permission.unwrap_or_default();
     let (id2, uid, p, m, ws, dm) = (id.clone(), a.user.id.clone(), req.model.provider_id.clone(), req.model.model_id.clone(), serde_json::to_string(&req.workers).unwrap_or_default(), serde_json::to_string(&req.disabled_mcp).unwrap_or_default());
+    let (agent_id, um, cm) = (agent.as_ref().map(|x| x.id.clone()), req.use_memory.unwrap_or(true) as i64, req.contribute_memory.unwrap_or(true) as i64);
     st.db
         .call(move |c| {
             c.execute(
-                "INSERT INTO sessions(id, user_id, title, provider_id, model_id, permission, workers, disabled_mcp, created_at, updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
-                params![id2, uid, title, p, m, perm.as_str(), ws, dm, now],
+                "INSERT INTO sessions(id, user_id, title, provider_id, model_id, permission, workers, disabled_mcp, agent_id, use_memory, contribute_memory, created_at, updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
+                params![id2, uid, title, p, m, perm.as_str(), ws, dm, agent_id, um, cm, now],
             )
         })
         .await?;
@@ -215,6 +257,7 @@ async fn patch_session(State(st): State<St>, a: Auth, Path(id): Path<String>, Js
     if let Some(ws) = req.workers.as_mut() {
         check_workers(&st, &a, ws).await?;
     }
+    let (um, cm) = (req.use_memory, req.contribute_memory);
     let (sid, title, perm, pinned, ws, dm) = (
         s.id.clone(),
         req.title.map(|t| crate::auth::clip(&t, 60)),
@@ -239,6 +282,12 @@ async fn patch_session(State(st): State<St>, a: Auth, Path(id): Path<String>, Js
             }
             if let Some(d) = dm {
                 c.execute("UPDATE sessions SET disabled_mcp = ?1 WHERE id = ?2", params![d, sid])?;
+            }
+            if let Some(u) = um {
+                c.execute("UPDATE sessions SET use_memory = ?1 WHERE id = ?2", params![u as i64, sid])?;
+            }
+            if let Some(v) = cm {
+                c.execute("UPDATE sessions SET contribute_memory = ?1 WHERE id = ?2", params![v as i64, sid])?;
             }
             Ok(())
         })
@@ -314,7 +363,22 @@ async fn send_message(State(st): State<St>, a: Auth, Path(id): Path<String>, Jso
             Ok(v)
         })
         .await?;
-    Ok(Json(crate::sessions::post_user_message(&st, &s, req.text, atts, req.model).await?))
+    // 引用 worker 上的文件：那台电脑必须分给了我，并自动加入会话引用
+    let mut refs = req.refs.clone();
+    refs.truncate(50);
+    for r in &refs {
+        ensure(crate::workers::user_has_worker(&st, &a.user.id, &r.worker_id).await?, "引用了没有权限的电脑上的文件")?;
+        ensure(!r.path.trim().is_empty() && r.path.len() <= 4096, "文件路径不对")?;
+    }
+    if let Some(w) = &req.deliver_worker {
+        ensure(crate::workers::user_has_worker(&st, &a.user.id, w).await?, "没有这台电脑的权限")?;
+        ensure(!atts.is_empty(), "没有要转发的附件")?;
+    }
+    for w in refs.iter().map(|r| r.worker_id.clone()).chain(req.deliver_worker.clone()) {
+        crate::sessions::add_worker(&st, &s.id, &w).await?;
+    }
+    let extra = crate::sessions::Extra { refs, deliver_worker: req.deliver_worker.clone() };
+    Ok(Json(crate::sessions::post_user_message_ex(&st, &s, req.text, atts, req.model, extra).await?))
 }
 
 async fn cancel(State(st): State<St>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
@@ -367,7 +431,8 @@ async fn upload(State(st): State<St>, a: Auth, mut mp: Multipart) -> ApiResult<J
         let ct = f.content_type().unwrap_or("").to_string();
         let data = f.bytes().await.map_err(|e| ApiErr::invalid(format!("上传失败：{e}")))?;
         ensure(!data.is_empty(), "文件是空的")?;
-        ensure(data.len() <= 10 << 20, "单个文件最大 10 MB")?;
+        let max_mb = st.settings.read().max_upload_mb.clamp(1, 1024);
+        ensure(data.len() as i64 <= max_mb << 20, &format!("单个文件最大 {max_mb} MB"))?;
         let mime = sniff_mime(&name, &data, &ct);
         return Ok(Json(crate::sessions::save_attachment(&st, &a.user.id, None, &name, &mime, &data).await?));
     }

@@ -104,6 +104,7 @@ pub async fn run(ctx: &Ctx, tool: &str, args: &Value) -> ToolResult {
         "search_files" => fs::search_files(ctx, args).await,
         "move_path" => fs::move_path(ctx, args).await,
         "delete_path" => fs::delete_path(ctx, args).await,
+        "fs_list" => fs::fs_list(ctx, args).await,
         "open" => {
             let t = arg_str(args, "target").to_string();
             match tokio::task::spawn_blocking(move || open::that_detached(&t)).await {

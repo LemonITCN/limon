@@ -46,6 +46,29 @@ pub struct Settings {
     pub retention: Retention,
     /// 聊天里 generate_image 工具用的画图模型
     pub default_image_model: Option<ModelRef>,
+    /// 全局指令（所有用户每轮都加载，docs/platform.md 3）
+    pub global_instructions: String,
+    pub memory: MemoryConfig,
+    /// 单个附件上限（MB）
+    pub max_upload_mb: i64,
+}
+
+/// 记忆的全局设置（docs/platform.md 4.3）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct MemoryConfig {
+    pub enabled: bool,
+    pub background: bool,
+    /// 会话闲置多少分钟后整理
+    pub idle_minutes: i64,
+    /// 整理用的模型（空 = 会话当时的模型）
+    pub model: Option<ModelRef>,
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        MemoryConfig { enabled: true, background: true, idle_minutes: 30, model: None }
+    }
 }
 
 /// 数据存储时长（docs/spec.md 12），按每个用户计算。
@@ -62,7 +85,7 @@ pub struct Retention {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { public_host: String::new(), smtp: Smtp::default(), update_github_repo: "LemonITCN/limon".into(), update_check_hours: 1, audit_retention_days: 180, retention: Retention { mode: "forever".into(), days: 365, count: 1000, size_gb: 5.0 }, default_image_model: None }
+        Settings { public_host: String::new(), smtp: Smtp::default(), update_github_repo: "LemonITCN/limon".into(), update_check_hours: 1, audit_retention_days: 180, retention: Retention { mode: "forever".into(), days: 365, count: 1000, size_gb: 5.0 }, default_image_model: None, global_instructions: String::new(), memory: MemoryConfig::default(), max_upload_mb: 100 }
     }
 }
 

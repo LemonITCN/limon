@@ -1,4 +1,4 @@
-//! 给模型的工具注册表与执行（docs/spec.md 5.4）。
+//! 给模型的工具注册表与执行（docs/spec.md 5.4、docs/platform.md）。
 
 use crate::state::St;
 use limon_proto::api::*;
@@ -61,57 +61,105 @@ pub struct BuildInput<'a> {
     pub worker_mcp: &'a [crate::mcp::McpRecord],
     pub disabled: &'a [String],
     pub can_draw: bool,
+    pub caps: &'a Capabilities,
+    pub skills: &'a [crate::skills::Row],
+    pub memory_read: bool,
+    pub memory_write: bool,
 }
 
 pub fn build(st: &St, b: &BuildInput) -> Registry {
     let mut defs = Vec::new();
     let mut map = HashMap::new();
     let workers: HashMap<String, WorkerInfo> = b.all_workers.iter().map(|(l, w)| (l.clone(), w.clone())).collect();
-    let labels: HashMap<String, String> = b.all_workers.iter().map(|(l, w)| (w.id.clone(), l.clone())).collect();
+    let labels: HashMap<String, String> = b.all_workers.iter().map(|(w_l, w)| (w.id.clone(), w_l.clone())).collect();
+    fn add(defs: &mut Vec<Value>, map: &mut HashMap<String, ToolKind>, name: &'static str, desc: &str, params: Value) {
+        defs.push(func(name, desc, params));
+        map.insert(name.to_string(), ToolKind::Server(name));
+    }
 
-    defs.push(func("web_fetch", "在服务器上抓取一个公开网页，返回正文（Markdown）。", json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"]})));
-    map.insert("web_fetch".into(), ToolKind::Server("web_fetch"));
-    if b.can_draw {
-        defs.push(func(
+    if b.caps.web {
+        add(&mut defs, &mut map, "web_fetch", "在服务器上抓取一个公开网页，返回正文（Markdown）。", json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}));
+    }
+    if b.can_draw && b.caps.draw {
+        add(
+            &mut defs,
+            &mut map,
             "generate_image",
             "根据描述画图，图片会显示给用户。可以附参考图（用户上传过的图片 ID）。",
             json!({"type":"object","properties":{"prompt":{"type":"string","description":"画面描述，越具体越好"},"size":{"type":"string","description":"如 1024x1024、1920x1080，默认 1024x1024"},"reference_ids":{"type":"array","items":{"type":"string"}}},"required":["prompt"]}),
-        ));
-        map.insert("generate_image".into(), ToolKind::Server("generate_image"));
+        );
     }
-    if !b.all_workers.is_empty() {
-        defs.push(func("list_workers", "列出用户可用的全部电脑（worker）及在线状态、是否已在本会话引用。", json!({"type":"object","properties":{}})));
-        map.insert("list_workers".into(), ToolKind::Server("list_workers"));
-        let names: Vec<String> = b.all_workers.iter().map(|(l, _)| l.clone()).collect();
-        defs.push(func(
+    // 记忆
+    if b.memory_read {
+        add(&mut defs, &mut map, "memory_read", "读取记忆的完整内容（索引里只有一行标题）。", json!({"type":"object","properties":{"ids":{"type":"array","items":{"type":"string"}}},"required":["ids"]}));
+        add(&mut defs, &mut map, "memory_search", "按关键词搜索用户的记忆（索引放不下的旧记忆也能搜到）。", json!({"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}));
+    }
+    if b.memory_write {
+        add(
+            &mut defs,
+            &mut map,
+            "memory_save",
+            "保存一条长期记忆。先看索引，有相关的就用 memory_update 改那条，不要重复新建。",
+            json!({"type":"object","properties":{"type":{"type":"string","enum":["user","feedback","project","reference"]},"title":{"type":"string","description":"一行摘要"},"content":{"type":"string","description":"详细内容"},"agent_only":{"type":"boolean","description":"只属于当前智能体（默认所有智能体共享）"}},"required":["type","title","content"]}),
+        );
+        add(
+            &mut defs,
+            &mut map,
+            "memory_update",
+            "修改一条记忆（内容过时、需要补充时）。",
+            json!({"type":"object","properties":{"id":{"type":"string"},"type":{"type":"string","enum":["user","feedback","project","reference"]},"title":{"type":"string"},"content":{"type":"string"}},"required":["id"]}),
+        );
+        add(&mut defs, &mut map, "memory_delete", "删除一条错误或已经没用的记忆。", json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}));
+    }
+    // Skills
+    if !b.skills.is_empty() {
+        let names: Vec<String> = b.skills.iter().map(|s| s.name.clone()).collect();
+        add(&mut defs, &mut map, "use_skill", "加载一个 Skill 的完整说明与附件清单。判断某个 Skill 用得上时先调用它，再照说明做。", json!({"type":"object","properties":{"name":{"type":"string","enum":names}},"required":["name"]}));
+        add(&mut defs, &mut map, "skill_read", "读取 Skill 附件里的文本文件（参考资料、模板、脚本源码）。", json!({"type":"object","properties":{"name":{"type":"string","enum":names},"path":{"type":"string"}},"required":["name","path"]}));
+    }
+    // 电脑
+    if b.caps.computer && !b.all_workers.is_empty() {
+        let all_labels: Vec<String> = b.all_workers.iter().map(|(l, _)| l.clone()).collect();
+        add(&mut defs, &mut map, "list_workers", "列出用户可用的全部电脑（worker）及在线状态、是否已在本会话引用。", json!({"type":"object","properties":{}}));
+        add(
+            &mut defs,
+            &mut map,
             "use_worker",
             "请求在本会话引用一台还没引用的电脑（会弹给用户确认）。",
-            json!({"type":"object","properties":{"worker":{"type":"string","enum":names},"reason":{"type":"string","description":"为什么需要这台电脑"}},"required":["worker","reason"]}),
-        ));
-        map.insert("use_worker".into(), ToolKind::Server("use_worker"));
-    }
-    // worker 内置工具：只有引用了 worker 时才给
-    let ref_labels: Vec<String> = b.referenced.iter().filter_map(|id| labels.get(id).cloned()).collect();
-    if !ref_labels.is_empty() {
-        let all_labels: Vec<String> = b.all_workers.iter().map(|(l, _)| l.clone()).collect();
-        for (name, desc, mut params) in builtin_tools() {
-            if let Some(props) = params.get_mut("properties").and_then(|p| p.as_object_mut()) {
-                props.insert("worker".into(), json!({"type": "string", "enum": all_labels, "description": "在哪台电脑上执行"}));
+            json!({"type":"object","properties":{"worker":{"type":"string","enum":all_labels},"reason":{"type":"string","description":"为什么需要这台电脑"}},"required":["worker","reason"]}),
+        );
+        let ref_any = b.referenced.iter().any(|id| labels.contains_key(id));
+        if ref_any {
+            for (name, desc, mut params) in builtin_tools() {
+                if let Some(props) = params.get_mut("properties").and_then(|p| p.as_object_mut()) {
+                    props.insert("worker".into(), json!({"type": "string", "enum": all_labels, "description": "在哪台电脑上执行"}));
+                }
+                if let Some(req) = params.get_mut("required").and_then(|r| r.as_array_mut()) {
+                    req.insert(0, json!("worker"));
+                } else {
+                    params["required"] = json!(["worker"]);
+                }
+                defs.push(func(name, desc, params));
+                map.insert(name.to_string(), ToolKind::Worker(name));
             }
-            if let Some(req) = params.get_mut("required").and_then(|r| r.as_array_mut()) {
-                req.insert(0, json!("worker"));
-            } else {
-                params["required"] = json!(["worker"]);
+            add(
+                &mut defs,
+                &mut map,
+                "upload_to_worker",
+                "把用户发来的附件（或生成的图片）存到某台电脑上，之后可以在那台电脑上打开、打印、处理。不写 path 时存到那台电脑的「下载/Limon」目录。",
+                json!({"type":"object","properties":{"worker":{"type":"string","enum":all_labels},"attachment_id":{"type":"string"},"path":{"type":"string","description":"保存到的完整路径（可省略）"}},"required":["worker","attachment_id"]}),
+            );
+            if !b.skills.is_empty() {
+                let names: Vec<String> = b.skills.iter().map(|s| s.name.clone()).collect();
+                add(
+                    &mut defs,
+                    &mut map,
+                    "skill_install",
+                    "把一个 Skill 的全部附件（脚本等）拷到某台电脑的 ~/.limon/skills/<名字>/，返回目录路径，之后用 run_command 执行里面的脚本。",
+                    json!({"type":"object","properties":{"name":{"type":"string","enum":names},"worker":{"type":"string","enum":all_labels}},"required":["name","worker"]}),
+                );
             }
-            defs.push(func(name, desc, params));
-            map.insert(name.to_string(), ToolKind::Worker(name));
         }
-        defs.push(func(
-            "upload_to_worker",
-            "把用户上传的附件（或生成的图片）保存到某台电脑的指定路径。",
-            json!({"type":"object","properties":{"worker":{"type":"string","enum":all_labels},"attachment_id":{"type":"string"},"path":{"type":"string","description":"保存到的完整路径"}},"required":["worker","attachment_id","path"]}),
-        ));
-        map.insert("upload_to_worker".into(), ToolKind::Server("upload_to_worker"));
     }
     // 服务器 MCP
     for (i, r) in b.server_mcp.iter().enumerate() {
@@ -125,19 +173,21 @@ pub fn build(st: &St, b: &BuildInput) -> Registry {
             map.insert(n, ToolKind::ServerMcp { mcp_id: r.id.clone(), tool: t.name.clone(), trusted: r.config.trusted, label: r.config.name.clone() });
         }
     }
-    // worker 的 MCP（只看引用的、在线的）
-    for (i, r) in b.worker_mcp.iter().enumerate() {
-        let wid = r.worker_id.clone().unwrap_or_default();
-        if !r.config.enabled || b.disabled.contains(&r.id) || !b.referenced.contains(&wid) || !st.worker_online(&wid) {
-            continue;
-        }
-        let Some(status) = crate::mcp::worker_status(st, &wid, &r.id) else { continue };
-        let wl = labels.get(&wid).cloned().unwrap_or_default();
-        for t in status.tools {
-            let n = tool_name("wmcp__", i + 1, &t.name);
-            let schema = t.input_schema.clone().unwrap_or_else(|| json!({"type":"object","properties":{}}));
-            defs.push(func(&n, &format!("[{wl} 上的插件 {}] {}", r.config.name, t.description), schema));
-            map.insert(n, ToolKind::WorkerMcp { worker_id: wid.clone(), mcp_id: r.id.clone(), tool: t.name.clone(), trusted: r.config.trusted, label: format!("{wl} · {}", r.config.name) });
+    // worker 的 MCP（只看引用的、在线的，且能力允许操作电脑）
+    if b.caps.computer {
+        for (i, r) in b.worker_mcp.iter().enumerate() {
+            let wid = r.worker_id.clone().unwrap_or_default();
+            if !r.config.enabled || b.disabled.contains(&r.id) || !b.referenced.contains(&wid) || !st.worker_online(&wid) {
+                continue;
+            }
+            let Some(status) = crate::mcp::worker_status(st, &wid, &r.id) else { continue };
+            let wl = labels.get(&wid).cloned().unwrap_or_default();
+            for t in status.tools {
+                let n = tool_name("wmcp__", i + 1, &t.name);
+                let schema = t.input_schema.clone().unwrap_or_else(|| json!({"type":"object","properties":{}}));
+                defs.push(func(&n, &format!("[{wl} 上的插件 {}] {}", r.config.name, t.description), schema));
+                map.insert(n, ToolKind::WorkerMcp { worker_id: wid.clone(), mcp_id: r.id.clone(), tool: t.name.clone(), trusted: r.config.trusted, label: format!("{wl} · {}", r.config.name) });
+            }
         }
     }
     Registry { defs, map, workers, labels }
@@ -170,6 +220,14 @@ pub fn tool_title(name: &str) -> &'static str {
         "list_workers" => "列出电脑",
         "use_worker" => "引用电脑",
         "upload_to_worker" => "发送文件到电脑",
+        "memory_read" => "读取记忆",
+        "memory_search" => "搜索记忆",
+        "memory_save" => "记住",
+        "memory_update" => "更新记忆",
+        "memory_delete" => "删除记忆",
+        "use_skill" => "使用 Skill",
+        "skill_read" => "读取 Skill 附件",
+        "skill_install" => "安装 Skill 到电脑",
         _ => "调用插件",
     }
 }
@@ -188,9 +246,14 @@ pub fn summarize(name: &str, args: &Value) -> String {
         "web_fetch" => g("url"),
         "generate_image" => g("prompt"),
         "use_worker" => format!("{}：{}", g("worker"), g("reason")),
-        "upload_to_worker" => g("path"),
+        "upload_to_worker" => if g("path").is_empty() { g("attachment_id") } else { g("path") },
         "kill_process" => args.get("pid").map(|v| v.to_string()).unwrap_or_default(),
         "wait" => format!("{} 秒", args.get("seconds").map(|v| v.to_string()).unwrap_or_default()),
+        "memory_save" | "memory_update" => g("title"),
+        "memory_search" => g("query"),
+        "memory_delete" => g("id"),
+        "use_skill" | "skill_install" => g("name"),
+        "skill_read" => format!("{} / {}", g("name"), g("path")),
         _ => {
             let t = args.to_string();
             if t == "{}" {
@@ -211,6 +274,8 @@ pub struct Outcome {
     /// (文件名, MIME, 数据)
     pub images: Vec<(String, String, Vec<u8>)>,
     pub worker_id: Option<String>,
+    /// 要在对话里显示的小字提示（「已记住：…」）
+    pub notice: Option<String>,
 }
 
 impl Outcome {
@@ -229,6 +294,9 @@ pub struct ExecCtx<'a> {
     pub user_id: &'a str,
     pub permission: Permission,
     pub cancel: &'a limon_llm::tokio_util_cancel::Token,
+    pub agent_id: Option<&'a str>,
+    pub skills: &'a [crate::skills::Row],
+    pub memory_source: &'a str,
 }
 
 /// 确认一次（危险操作或引用新 worker）。
@@ -314,7 +382,7 @@ pub async fn execute(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
                     ok: !o.is_error,
                     text: o.text,
                     images: o.images.into_iter().filter_map(|(m, d)| limon_crypto::unb64(&d).ok().map(|b| ("image.png".to_string(), m, b))).collect(),
-                    worker_id: None,
+                    ..Default::default()
                 },
                 Err(e) => Outcome::err(format!("插件调用失败：{e:#}")),
             }
@@ -352,7 +420,36 @@ async fn worker_result(ctx: &ExecCtx<'_>, worker_id: &str, req: ToolCallReq, tim
     if !r.meta.is_null() && r.meta.as_object().map(|o| !o.is_empty()).unwrap_or(false) {
         text.push_str(&format!("\n{}", r.meta));
     }
-    Outcome { ok: r.ok, text, images, worker_id: Some(worker_id.to_string()) }
+    Outcome { ok: r.ok, text, images, worker_id: Some(worker_id.to_string()), notice: None }
+}
+
+/// 让 worker 从服务器下载一个文件到指定路径（大文件也不经 WebSocket）。
+pub async fn send_file_to_worker(ctx: &ExecCtx<'_>, w: &WorkerInfo, src: crate::workers::DlSource, name: &str, sha256: &str, size: i64, path: &str) -> Outcome {
+    let perm = ctx.permission.min(w.max_permission);
+    if !path.is_empty() {
+        let r = risk::classify_tool("write_file", &json!({"path": path}), "", &[]);
+        match risk::decide(&r, perm) {
+            Err(why) => return Outcome::err(why),
+            Ok(false) => {
+                if let Err(e) = confirm(ctx, "danger", "发送文件到电脑", Some(w.id.clone()), path.to_string(), r.reason().to_string()).await {
+                    return Outcome::err(e);
+                }
+            }
+            Ok(true) => {}
+        }
+    } else if perm == Permission::Readonly {
+        return Outcome::err("当前是只读档位，不能往电脑上写文件");
+    }
+    let token = crate::workers::new_download(&w.id, src);
+    let req = ToolCallReq {
+        call_id: String::new(),
+        tool: "download_file".into(),
+        args: json!({"url": format!("/api/worker/download/{token}"), "path": path, "name": name, "sha256": sha256, "size": size}),
+        mcp_id: None,
+        mcp_tool: None,
+        permission: perm.max(Permission::Confirm),
+    };
+    worker_result(ctx, &w.id, req, 900).await
 }
 
 async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec<String>, t: &str, args: &Value) -> Outcome {
@@ -388,13 +485,15 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
             };
             let mut refs = Vec::new();
             for id in args.get("reference_ids").and_then(|v| v.as_array()).cloned().unwrap_or_default().iter().filter_map(|v| v.as_str()).take(4) {
-                if let Some((mime, data)) = owned_attachment(ctx, id).await {
-                    refs.push((mime, data));
+                if let Some((mime, _, _, _)) = owned_attachment(ctx, id).await {
+                    if let Some(d) = crate::sessions::read_attachment(ctx.st, id).await {
+                        refs.push((mime, d));
+                    }
                 }
             }
             let size = if g("size").is_empty() { "1024x1024".to_string() } else { g("size") };
             match crate::providers::generate_image(ctx.st, &target, &g("prompt"), &size, &refs).await {
-                Ok(imgs) => Outcome { ok: true, text: format!("已生成 {} 张图片，已显示给用户。", imgs.len()), images: imgs.into_iter().enumerate().map(|(i, (m, d))| (format!("image-{}.png", i + 1), m, d)).collect(), worker_id: None },
+                Ok(imgs) => Outcome { ok: true, text: format!("已生成 {} 张图片，已显示给用户。", imgs.len()), images: imgs.into_iter().enumerate().map(|(i, (m, d))| (format!("image-{}.png", i + 1), m, d)).collect(), ..Default::default() },
                 Err(e) => Outcome::err(format!("{e:#}")),
             }
         }
@@ -403,40 +502,127 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
                 Ok(w) => w,
                 Err(e) => return Outcome::err(e),
             };
-            let Some((_, data)) = owned_attachment(ctx, &g("attachment_id")).await else { return Outcome::err("找不到这个附件") };
-            let perm = ctx.permission.min(w.max_permission);
-            let path = g("path");
-            let r = risk::classify_tool("write_file", &json!({"path": path}), "", &[]);
-            match risk::decide(&r, perm) {
-                Err(why) => return Outcome::err(why),
-                Ok(false) => {
-                    if let Err(e) = confirm(ctx, "danger", "发送文件到电脑", Some(w.id.clone()), path.clone(), r.reason().to_string()).await {
-                        return Outcome::err(e);
+            let Some((_, name, size, sha)) = owned_attachment(ctx, &g("attachment_id")).await else { return Outcome::err("找不到这个附件") };
+            send_file_to_worker(ctx, &w, crate::workers::DlSource::Attachment(g("attachment_id")), &name, &sha, size, &g("path")).await
+        }
+        // ---------- 记忆 ----------
+        "memory_read" => {
+            let ids: Vec<String> = args.get("ids").and_then(|v| v.as_array()).cloned().unwrap_or_default().iter().filter_map(|v| v.as_str().map(|s| s.to_string())).take(20).collect();
+            let mut out = String::new();
+            let mut hit = Vec::new();
+            for id in &ids {
+                if let Ok(Some(m)) = crate::memory::get(ctx.st, ctx.user_id, id).await {
+                    if m.input.agent_id.is_none() || m.input.agent_id.as_deref() == ctx.agent_id {
+                        out.push_str(&format!("## {}（{}，id: {}）\n{}\n\n", m.input.title, m.input.kind, m.id, m.input.content));
+                        hit.push(m.id);
                     }
                 }
-                Ok(true) => {}
             }
-            let req = ToolCallReq { call_id: String::new(), tool: "write_file".into(), args: json!({"path": path, "content_b64": limon_crypto::b64(&data)}), mcp_id: None, mcp_tool: None, permission: perm };
-            worker_result(ctx, &w.id, req, 300).await
+            crate::memory::touch(ctx.st, &hit).await;
+            Outcome::ok(if out.is_empty() { "没有找到这些记忆".into() } else { out })
+        }
+        "memory_search" => match crate::memory::search(ctx.st, ctx.user_id, ctx.agent_id, &g("query")).await {
+            Ok(list) => {
+                let mut out = String::new();
+                for m in &list {
+                    out.push_str(&format!("- [{}] {}（id: {}）：{}\n", m.input.kind, m.input.title, m.id, m.input.content.chars().take(200).collect::<String>()));
+                }
+                Outcome::ok(if out.is_empty() { "没有相关记忆".into() } else { out })
+            }
+            Err(e) => Outcome::err(e.message),
+        },
+        "memory_save" => {
+            let agent_only = args.get("agent_only").and_then(|v| v.as_bool()).unwrap_or(false);
+            let i = MemoryInput { kind: g("type"), title: g("title"), content: g("content"), agent_id: if agent_only { ctx.agent_id.map(|s| s.to_string()) } else { None }, pinned: false };
+            match crate::memory::insert(ctx.st, ctx.user_id, i, ctx.memory_source, Some(ctx.session_id)).await {
+                Ok(m) => Outcome { ok: true, text: format!("已保存（id: {}）", m.id), notice: Some(format!("已记住：{}", m.input.title)), ..Default::default() },
+                Err(e) => Outcome::err(e.message),
+            }
+        }
+        "memory_update" => {
+            let opt = |k: &str| args.get(k).and_then(|v| v.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty());
+            match crate::memory::patch(ctx.st, ctx.user_id, &g("id"), opt("type"), opt("title"), opt("content"), None, None).await {
+                Ok(m) => Outcome { ok: true, text: "已更新".into(), notice: Some(format!("已更新记忆：{}", m.input.title)), ..Default::default() },
+                Err(e) => Outcome::err(e.message),
+            }
+        }
+        "memory_delete" => match crate::memory::delete(ctx.st, ctx.user_id, &g("id")).await {
+            Ok(Some(m)) => Outcome { ok: true, text: "已删除".into(), notice: Some(format!("已删除记忆：{}", m.input.title)), ..Default::default() },
+            Ok(None) => Outcome::err("没有这条记忆"),
+            Err(e) => Outcome::err(e.message),
+        },
+        // ---------- Skills ----------
+        "use_skill" => {
+            let Some(s) = ctx.skills.iter().find(|s| s.name == g("name")) else { return Outcome::err("没有这个 Skill") };
+            let mut out = format!("# Skill：{}\n{}\n\n{}\n", s.name, s.description, s.body);
+            if !s.files.is_empty() {
+                out.push_str("\n附件：\n");
+                for f in &s.files {
+                    out.push_str(&format!("- {}（{} 字节）\n", f.path, f.size));
+                }
+                out.push_str("文本附件用 skill_read 读取；要运行脚本先用 skill_install 拷到电脑上。\n");
+            }
+            Outcome::ok(out)
+        }
+        "skill_read" => {
+            let Some(s) = ctx.skills.iter().find(|s| s.name == g("name")) else { return Outcome::err("没有这个 Skill") };
+            match crate::skills::read_file(ctx.st, &s.id, g("path").trim_start_matches('/')).await {
+                Ok(Some(d)) => {
+                    if d.iter().take(8000).any(|b| *b == 0) {
+                        Outcome::err("这是二进制文件，不能当文本读；需要的话用 skill_install 拷到电脑上")
+                    } else {
+                        let mut t = String::from_utf8_lossy(&d).into_owned();
+                        if t.len() > 200 * 1024 {
+                            let mut cut = 200 * 1024;
+                            while !t.is_char_boundary(cut) {
+                                cut -= 1;
+                            }
+                            t.truncate(cut);
+                            t.push_str("\n…（已截断）");
+                        }
+                        Outcome::ok(t)
+                    }
+                }
+                Ok(None) => Outcome::err("没有这个附件"),
+                Err(e) => Outcome::err(e.message),
+            }
+        }
+        "skill_install" => {
+            let Some(s) = ctx.skills.iter().find(|s| s.name == g("name")).cloned() else { return Outcome::err("没有这个 Skill") };
+            let w = match resolve_worker(ctx, reg, &g("worker"), referenced).await {
+                Ok(w) => w,
+                Err(e) => return Outcome::err(e),
+            };
+            let base = if w.os == "windows" { format!("~\\.limon\\skills\\{}", s.name) } else { format!("~/.limon/skills/{}", s.name) };
+            let mut done = Vec::new();
+            for f in &s.files {
+                let Ok(Some(d)) = crate::skills::read_file(ctx.st, &s.id, &f.path).await else { continue };
+                let sha = limon_crypto::sha256_hex(&d);
+                let target = if w.os == "windows" { format!("{base}\\{}", f.path.replace('/', "\\")) } else { format!("{base}/{}", f.path) };
+                let r = send_file_to_worker(ctx, &w, crate::workers::DlSource::SkillFile(s.id.clone(), f.path.clone()), &f.path, &sha, d.len() as i64, &target).await;
+                if !r.ok {
+                    return Outcome { worker_id: Some(w.id), ..Outcome::err(format!("拷贝 {} 失败：{}", f.path, r.text)) };
+                }
+                done.push(f.path.clone());
+            }
+            Outcome { ok: true, text: format!("已把 {} 个文件拷到 {base}：{}", done.len(), done.join("、")), worker_id: Some(w.id), ..Default::default() }
         }
         _ => Outcome::err("未知工具"),
     }
 }
 
-async fn owned_attachment(ctx: &ExecCtx<'_>, id: &str) -> Option<(String, Vec<u8>)> {
+/// 用户自己的附件：（MIME、名字、大小、SHA-256）。
+async fn owned_attachment(ctx: &ExecCtx<'_>, id: &str) -> Option<(String, String, i64, String)> {
     let (aid, uid) = (id.to_string(), ctx.user_id.to_string());
-    let mime: Option<String> = ctx
-        .st
+    ctx.st
         .db
         .call(move |c| {
             use crate::db::OptionalExtension;
-            c.query_row("SELECT mime FROM attachments WHERE id = ?1 AND user_id = ?2", crate::db::params![aid, uid], |r| r.get(0)).optional()
+            c.query_row("SELECT mime, name, size, sha256 FROM attachments WHERE id = ?1 AND user_id = ?2", crate::db::params![aid, uid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()
         })
         .await
         .ok()
-        .flatten();
-    let mime = mime?;
-    Some((mime, crate::sessions::read_attachment(ctx.st, id).await?))
+        .flatten()
 }
 
 async fn web_fetch(_st: &St, url: &str) -> Result<String, String> {

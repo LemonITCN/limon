@@ -45,7 +45,7 @@ fn local_now() -> String {
 }
 
 /// 把历史转成 OpenAI 格式。
-async fn to_openai(st: &St, history: &[Message], vision: bool) -> Vec<Value> {
+async fn to_openai(st: &St, history: &[Message], vision: bool, skills: &[crate::skills::Row], labels: &std::collections::HashMap<String, String>) -> Vec<Value> {
     // 最近的几张图片才发给模型
     let mut recent: HashSet<String> = HashSet::new();
     for m in history.iter().rev() {
@@ -78,6 +78,29 @@ async fn to_openai(st: &St, history: &[Message], vision: bool) -> Vec<Value> {
             MsgRole::User => {
                 flush(&mut out, &mut pending_images, &mut open_calls);
                 let mut text = m.text.clone();
+                // 「/技能名」开头：把这个 Skill 的正文附在消息里（相当于强制调用）
+                if let Some(rest) = text.strip_prefix('/') {
+                    let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+                    if let Some(k) = skills.iter().find(|k| k.name == name) {
+                        text.push_str(&format!("\n\n【用户调用了 Skill {}，照下面的说明做】\n{}\n", k.name, k.body));
+                        if !k.files.is_empty() {
+                            text.push_str(&format!("（附件：{}，用 skill_read / skill_install 使用）\n", k.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>().join("、")));
+                        }
+                    }
+                }
+                for r in &m.refs {
+                    let w = labels.get(&r.worker_id).cloned().unwrap_or_else(|| r.worker_id.clone());
+                    text.push_str(&format!("\n[引用 {w} 上的{}：{}]", if r.is_dir { "文件夹" } else { "文件" }, r.path));
+                }
+                for d in &m.delivered {
+                    let w = labels.get(&d.worker_id).cloned().unwrap_or_else(|| d.worker_id.clone());
+                    let name = m.attachments.iter().find(|a| a.id == d.attachment_id).map(|a| a.name.clone()).unwrap_or_default();
+                    if d.ok {
+                        text.push_str(&format!("\n[附件 {name} 已原样存到 {w}：{}]", d.path));
+                    } else {
+                        text.push_str(&format!("\n[附件 {name} 存到 {w} 失败：{}]", d.error));
+                    }
+                }
                 let mut imgs = Vec::new();
                 for a in &m.attachments {
                     if a.mime.starts_with("image/") {
@@ -232,26 +255,78 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
     }
     let vision = target.info.vision;
 
+    // 智能体、能力、记忆开关、Skills、指令（docs/platform.md）
+    let agent = match &s.agent_id {
+        Some(a) => crate::agentdefs::get_for_user(st, &user.id, a).await.map_err(|e| anyhow!(e.message))?,
+        None => None,
+    };
+    let caps = agent.as_ref().map(|a| a.input.capabilities.clone()).unwrap_or_default();
+    let agent_id = agent.as_ref().map(|a| a.id.clone());
+    let mem_cfg = st.settings.read().memory.clone();
+    let mem_user = crate::memory::user_settings(st, &user.id).await;
+    let memory_read = mem_cfg.enabled && caps.memory && s.use_memory;
+    let memory_write = memory_read && s.contribute_memory;
+    let skills = crate::skills::usable(st, &user.id, agent.as_ref().and_then(|a| a.input.skills.as_deref())).await.map_err(|e| anyhow!(e.message))?;
+    let global_instr = st.settings.read().global_instructions.clone();
+    let personal_instr = crate::memory::instructions(st, &user.id).await;
+
     // worker 与 MCP
     let all_workers = crate::workers::user_workers(st, &user.id).await.map_err(|e| anyhow!(e.message))?;
     let labeled = tools::worker_labels(&all_workers);
     let mut referenced: Vec<String> = s.workers.iter().filter(|w| all_workers.iter().any(|a| &a.id == *w)).cloned().collect();
-    let server_mcp = crate::mcp::user_server_records(st, &user.id).await.map_err(|e| anyhow!(e.message))?;
+    let mut server_mcp = crate::mcp::user_server_records(st, &user.id).await.map_err(|e| anyhow!(e.message))?;
+    if let Some(only) = agent.as_ref().and_then(|a| a.input.mcp.clone()) {
+        server_mcp.retain(|r| only.contains(&r.id));
+    }
     let mut worker_mcp = Vec::new();
     for w in &all_workers {
         worker_mcp.extend(crate::mcp::worker_records(st, &w.id).await.map_err(|e| anyhow!(e.message))?);
     }
     let can_draw = st.settings.read().default_image_model.is_some();
-    let ctx = tools::ExecCtx { st, session_id, run_id, user_id: &user.id, permission: s.permission, cancel: &cancel };
+    let ctx = tools::ExecCtx {
+        st,
+        session_id,
+        run_id,
+        user_id: &user.id,
+        permission: s.permission,
+        cancel: &cancel,
+        agent_id: agent_id.as_deref(),
+        skills: &skills,
+        memory_source: "model",
+    };
     let user_name = user.public().display_name;
     let mut want_title = s.title.is_empty();
+    let id_labels: std::collections::HashMap<String, String> = labeled.iter().map(|(l, w)| (w.id.clone(), l.clone())).collect();
+
+    // 用户要求把附件原样存到某台电脑：先转发
+    deliver_attachments(&ctx, &labeled, session_id).await;
 
     for _step in 0..MAX_STEPS {
         if cancel.is_cancelled() {
             return Ok(());
         }
-        // 每步重建工具与提示词（引用的 worker、MCP 状态可能变了）
-        let mut reg = tools::build(st, &tools::BuildInput { all_workers: &labeled, referenced: &referenced, server_mcp: &server_mcp, worker_mcp: &worker_mcp, disabled: &s.disabled_mcp, can_draw });
+        // 每步重建工具与提示词（引用的 worker、MCP 状态、记忆可能变了）
+        let mut reg = tools::build(
+            st,
+            &tools::BuildInput {
+                all_workers: &labeled,
+                referenced: &referenced,
+                server_mcp: &server_mcp,
+                worker_mcp: &worker_mcp,
+                disabled: &s.disabled_mcp,
+                can_draw,
+                caps: &caps,
+                skills: &skills,
+                memory_read,
+                memory_write,
+            },
+        );
+        let memory_index = if memory_read {
+            let list = crate::memory::visible(st, &user.id, agent_id.as_deref()).await.map_err(|e| anyhow!(e.message))?;
+            Some(crate::memory::index_text(&list))
+        } else {
+            None
+        };
         let pctx = prompt::PromptCtx {
             user_name: &user_name,
             now: local_now(),
@@ -260,16 +335,24 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
             server_mcp: server_mcp.iter().filter(|r| r.config.enabled && !s.disabled_mcp.contains(&r.id)).map(|r| (r.config.name.clone(), String::new())).collect(),
             worker_mcp: worker_mcp
                 .iter()
-                .filter(|r| r.config.enabled && !s.disabled_mcp.contains(&r.id) && r.worker_id.as_ref().map(|w| referenced.contains(w)).unwrap_or(false))
+                .filter(|r| caps.computer && r.config.enabled && !s.disabled_mcp.contains(&r.id) && r.worker_id.as_ref().map(|w| referenced.contains(w)).unwrap_or(false))
                 .map(|r| (reg.labels.get(r.worker_id.as_deref().unwrap_or("")).cloned().unwrap_or_default(), r.config.name.clone(), String::new()))
                 .collect(),
-            can_draw,
+            can_draw: can_draw && caps.draw,
             vision,
+            computer: caps.computer,
+            global_instructions: &global_instr,
+            personal_instructions: &personal_instr,
+            agent: agent.as_ref().map(|a| (a.input.name.as_str(), a.input.prompt.as_str())),
+            memory_index,
+            memory_write,
+            memory_auto: mem_user.auto,
+            skills: skills.iter().map(|k| (k.name.clone(), k.description.clone())).collect(),
         };
         let system = prompt::build(&pctx);
         let history = crate::sessions::history(st, session_id).await.map_err(|e| anyhow!(e.message))?;
         let mut messages = vec![json!({"role": "system", "content": system})];
-        messages.extend(to_openai(st, &history, vision).await);
+        messages.extend(to_openai(st, &history, vision, &skills, &id_labels).await);
 
         // 上下文超过 75% 时压缩
         let est = limon_llm::estimate_tokens(&Value::Array(messages.clone())) + limon_llm::estimate_tokens(&Value::Array(reg.defs.clone()));
@@ -332,6 +415,9 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
             st.to_subscribers(session_id, ServerWs::Event { session_id: session_id.to_string(), event: SessionEvent::ToolResult { run_id: run_id.to_string(), call_id: c.id.clone(), ok: out.ok, summary } });
             let m = Message { role: MsgRole::Tool, text, tool_call_id: c.id.clone(), tool_name: c.name.clone(), worker_id: out.worker_id.or(c.worker_id.clone()), ok: out.ok, attachments, ..Default::default() };
             crate::sessions::insert_message(st, session_id, m).await.map_err(|e| anyhow!(e.message))?;
+            if let Some(n) = out.notice {
+                crate::sessions::notice(st, session_id, &n).await;
+            }
         }
         if want_title {
             want_title = false;
@@ -381,7 +467,7 @@ async fn compact(st: &St, t: &crate::providers::CallTarget, session_id: &str, us
     let older = &history[..cut];
     let until = older.last().map(|m| m.seq).unwrap_or(0);
     let mut msgs = vec![json!({"role": "system", "content": "你负责把一段对话压缩成总结，供之后继续对话使用。保留：用户的目标与要求、已经做过的操作及结果（文件路径、命令、关键数据）、未完成的事、重要结论。用中文，条理清楚，不超过 1500 字。"})];
-    msgs.extend(to_openai(st, older, false).await);
+    msgs.extend(to_openai(st, older, false, &[], &Default::default()).await);
     msgs.push(json!({"role": "user", "content": "请总结以上对话。"}));
     let req = request(t, session_id, msgs, vec![], false, Some(4000));
     let r = limon_llm::chat_stream(&st.http, &req, cancel, |_| {}).await?;
@@ -425,4 +511,34 @@ mod tests {
         let p = super::redact(&format!("a\n{k}\nAAAA\n{e}\nb"));
         assert!(p.contains("[私钥已遮蔽]") && !p.contains("AAAA"), "{p}");
     }
+}
+
+/// 用户要求把附件原样存到某台电脑（消息的 deliver_worker）：在这一轮开始前转发，结果写回消息。
+async fn deliver_attachments(ctx: &tools::ExecCtx<'_>, labeled: &[(String, WorkerInfo)], session_id: &str) {
+    let Ok(history) = crate::sessions::history(ctx.st, session_id).await else { return };
+    let Some(mut m) = history.into_iter().rev().find(|m| m.role == MsgRole::User) else { return };
+    let Some(wid) = m.deliver_worker.clone() else { return };
+    if !m.delivered.is_empty() || m.attachments.is_empty() {
+        return;
+    }
+    let Some((label, w)) = labeled.iter().find(|(_, w)| w.id == wid).cloned() else { return };
+    let mut ok = 0;
+    for a in m.attachments.clone() {
+        let sha: String = {
+            let aid = a.id.clone();
+            ctx.st.db.call(move |c| c.query_row("SELECT sha256 FROM attachments WHERE id = ?1", crate::db::params![aid], |r| r.get(0))).await.unwrap_or_default()
+        };
+        let r = if ctx.st.worker_online(&w.id) {
+            tools::send_file_to_worker(ctx, &w, crate::workers::DlSource::Attachment(a.id.clone()), &a.name, &sha, a.size, "").await
+        } else {
+            tools::Outcome::err(format!("{label} 不在线"))
+        };
+        let path = serde_json::from_str::<Value>(r.text.rsplit('\n').next().unwrap_or("")).ok().and_then(|v| v.get("path").and_then(|p| p.as_str()).map(|s| s.to_string())).unwrap_or_default();
+        if r.ok {
+            ok += 1;
+        }
+        m.delivered.push(Delivered { attachment_id: a.id.clone(), worker_id: w.id.clone(), path, ok: r.ok, error: if r.ok { String::new() } else { r.text } });
+    }
+    let _ = crate::sessions::update_message(ctx.st, &m).await;
+    crate::sessions::notice(ctx.st, session_id, &format!("已把 {ok} 个附件存到 {label}")).await;
 }

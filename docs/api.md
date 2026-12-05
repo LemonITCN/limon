@@ -171,3 +171,42 @@ Cookie 会话 + `X-Limon-CSRF`。
 - 审计与统计：`GET /api/admin/sessions?user_id=`，`GET /api/admin/sessions/{id}/messages`，`GET /api/admin/tasks`，`GET /api/admin/usage?group=user|model|day&from=&to=`，`GET /api/admin/audit?before=&limit=`。
 - 设置：`GET/PUT /api/admin/settings {public_host, smtp: {host, port, security: "starttls"|"tls"|"none", username, password, from}}`，`POST /api/admin/settings/smtp-test {to}`。
 - 服务器：`GET /api/admin/server`（版本、证书指纹、客户端地址、数据目录、最新版本），`POST /api/admin/server/update`，`POST /api/admin/me/recovery-codes`（重新生成）。
+
+## 11. 智能体、Skills、指令、记忆（docs/platform.md）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/agents` | 我能用的智能体（分给我的系统智能体 + 我的）`[AgentDef]`，`editable` 表示能不能改 |
+| POST | `/api/agents` | 新建个人智能体 `AgentInput` → `AgentDef` |
+| GET / PUT / DELETE | `/api/agents/{id}` | 只能改删自己的 |
+| GET | `/api/skills` | 我能看到的 Skills `[Skill]`（系统的 + 我的），`enabled` 是我是否启用 |
+| POST | `/api/skills` | 新建个人 Skill `SkillInput` |
+| GET / PUT / DELETE | `/api/skills/{id}` | 只能改删自己的 |
+| PUT | `/api/skills/{id}/enabled` | `{enabled}`：启用 / 停用（系统 Skill 也能对自己停用） |
+| GET / PUT / DELETE | `/api/skills/{id}/files/{路径}` | 附件：PUT 的请求体就是文件内容（单个 ≤ 5 MB，合计 ≤ 20 MB） |
+| POST | `/api/skills/import` | 请求体为 zip（Claude Code 格式：含 `SKILL.md`，frontmatter 有 `name`、`description`）→ `{id}` |
+| GET | `/api/skills/{id}/export` | 导出为同样格式的 zip |
+| GET | `/api/memories?q=&type=&agent_id=` | 我的全部记忆（`agent_id=shared` 只看共享的） |
+| POST | `/api/memories` | 手工添加 `MemoryInput` |
+| PUT | `/api/memories/{id}` | `{type?, title?, content?, pinned?, agent_id?}`（`agent_id: ""` 改为共享） |
+| DELETE | `/api/memories/{id}` | |
+| POST | `/api/memories/clear` | 清空全部 |
+| GET / PUT | `/api/me/memory-settings` | `{auto, background}`；GET 还返回 `server_enabled`、`server_background` |
+| GET / PUT | `/api/me/instructions` | `{instructions}` 个人指令（≤ 20 KB） |
+
+- `AgentInput`：`{name, icon, color, description, prompt, model?, permission?, capabilities: {computer, web, draw, memory}, mcp: [id]|null, skills: [id]|null, workers: [id], greeting, examples: [..], all_users, users}`。
+- `SkillInput`：`{name, title, description, body, all_users, users}`；`Skill` 另有 `{id, scope, files: [{path, size}], enabled, editable}`。
+- `MemoryInput`：`{type: user|feedback|project|reference, title, content, agent_id?, pinned}`；`Memory` 另有 `{id, source: user|model|background|manual, session_id, created_at, updated_at, last_used_at}`。
+- 新建会话 `POST /api/sessions` 可带 `agent_id`（创建这个智能体的实例，套用它的默认 worker、档位与能力）、`use_memory`、`contribute_memory`；`PATCH` 可改后两个。
+- 管理后台：`/api/admin/agents`、`/api/admin/skills`（含 `/import`、`/{id}/files/{路径}`）同上，多了 `all_users` 与 `users`；设置里多了 `global_instructions`、`memory: {enabled, background, idle_minutes, model}`、`max_upload_mb`。
+
+## 12. 引用 worker 上的文件、附件转发
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/workers/{id}/fs?path=` | 浏览那台电脑：`path` 为空列出驱动器（Windows 盘符、macOS / Linux 的 `/` 与挂载点、主目录），否则列目录 → `FsListing {path, parent, entries: [{name, path, is_dir, size, modified, is_drive}], truncated, home}` |
+
+- 发消息 `POST /api/sessions/{sid}/messages` 可带：
+  - `refs: [{worker_id, path, is_dir}]`：引用那台电脑上的文件 / 文件夹（那台电脑自动加入会话引用，模型用工具去读）；
+  - `deliver_worker: "<worker_id>"`：把这条消息的全部附件（包括图片，原文件）先存到那台电脑的「下载/Limon」目录，结果写在消息的 `delivered: [{attachment_id, worker_id, path, ok, error}]`。
+- 附件任何类型都能上传，单个上限默认 100 MB（管理员可调）。大文件由 worker 凭一次性下载令牌从 `/api/worker/download/{token}` 自己下载（带 worker 签名请求头，15 分钟有效，下完核对 SHA-256）。

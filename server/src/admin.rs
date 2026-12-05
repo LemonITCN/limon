@@ -905,8 +905,8 @@ async fn sessions(State(st): State<St>, _a: Admin, Query(q): Query<SessQ>) -> Ap
                 .query_map(params![uid, before, limit], |r| {
                     let s = crate::sessions::session_from_row(r)?;
                     let mut v = serde_json::to_value(&s).unwrap_or(json!({}));
-                    v["username"] = json!(r.get::<_, Option<String>>(15)?);
-                    v["message_count"] = json!(r.get::<_, i64>(16)?);
+                    v["username"] = json!(r.get::<_, Option<String>>(18)?);
+                    v["message_count"] = json!(r.get::<_, i64>(19)?);
                     Ok(v)
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -989,6 +989,9 @@ fn settings_out(s: &crate::state::Settings) -> Value {
         "update_check_hours": s.update_check_hours,
         "update_github_repo": s.update_github_repo,
         "audit_retention_days": s.audit_retention_days,
+        "global_instructions": s.global_instructions,
+        "memory": s.memory,
+        "max_upload_mb": s.max_upload_mb,
     })
 }
 
@@ -1022,6 +1025,9 @@ struct SettingsIn {
     default_image_model: Option<Option<ModelRef>>,
     update_check_hours: Option<u32>,
     audit_retention_days: Option<u32>,
+    global_instructions: Option<String>,
+    memory: Option<crate::state::MemoryConfig>,
+    max_upload_mb: Option<i64>,
 }
 
 /// 区分「没传」（None）与「传了 null」（Some(None)）。
@@ -1071,6 +1077,22 @@ async fn put_settings(State(st): State<St>, a: Admin, Json(i): Json<SettingsIn>)
     }
     if let Some(d) = i.audit_retention_days {
         s.audit_retention_days = d.min(3650);
+    }
+    if let Some(g) = i.global_instructions {
+        ensure(g.len() <= 20 * 1024, "全局指令最长 20 KB")?;
+        s.global_instructions = g.trim().to_string();
+    }
+    if let Some(mut m) = i.memory {
+        m.idle_minutes = m.idle_minutes.clamp(5, 24 * 60);
+        if let Some(mr) = &m.model {
+            let info = crate::providers::model_info(&st, mr).await.ok_or_else(|| ApiErr::invalid("记忆整理模型不存在"))?;
+            ensure(info.kind == "chat", "记忆整理要用对话模型")?;
+        }
+        s.memory = m;
+    }
+    if let Some(mb) = i.max_upload_mb {
+        ensure((1..=1024).contains(&mb), "附件上限要在 1 到 1024 MB 之间")?;
+        s.max_upload_mb = mb;
     }
     crate::state::save_settings(&st, s).await?;
     crate::audit::log(&st, &a.user.username, "settings_update", "", "", String::new()).await;

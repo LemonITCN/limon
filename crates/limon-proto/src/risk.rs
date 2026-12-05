@@ -183,6 +183,14 @@ pub fn classify_tool(tool: &str, args: &Value, home: &str, limon_dirs: &[String]
             }
             Risk::Read
         }
+        "fs_list" => Risk::Read,
+        "download_file" => {
+            let p = s(args, "path");
+            match forbidden_path(p, home, limon_dirs) {
+                Some(r) if !p.is_empty() => Risk::Forbidden(r),
+                _ => Risk::Danger(format!("保存文件 {}", if p.is_empty() { s(args, "name") } else { p })),
+            }
+        }
         "list_displays" | "screenshot" | "system_info" | "list_processes" | "clipboard_read" | "wait" => Risk::Read,
         "run_command" => classify_command_in(s(args, "command"), limon_dirs),
         "write_file" | "edit_file" => match path_check("path") {

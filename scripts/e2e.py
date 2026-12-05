@@ -4,7 +4,7 @@ worker 工具调用、只读档拒绝、纯聊天、画图、用量统计。
 
 用法：scripts/e2e.py <二进制目录>
 """
-import base64, hashlib, hmac, json, os, shutil, ssl, struct, subprocess, sys, tempfile, time, urllib.request, http.cookiejar
+import base64, hashlib, hmac, json, os, shutil, ssl, struct, subprocess, sys, tempfile, time, urllib.parse, urllib.request, http.cookiejar
 
 BIN = sys.argv[1]
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -58,7 +58,7 @@ tmp = tempfile.mkdtemp(prefix="limon-e2e-")
 procs = []
 try:
     procs.append(subprocess.Popen([sys.executable, f"{HERE}/fake_llm.py", str(LLM_PORT)]))
-    procs.append(subprocess.Popen([f"{BIN}/limon-server", "--data-dir", f"{tmp}/srv", "--port", str(PORT), "--public-host", "127.0.0.1", "run"], stdout=open(f"{tmp}/srv.log", "w"), stderr=subprocess.STDOUT))
+    procs.append(subprocess.Popen([f"{BIN}/limon-server", "--data-dir", f"{tmp}/srv", "--port", str(PORT), "--public-host", "127.0.0.1", "run"], stdout=open(f"{tmp}/srv.log", "w"), stderr=subprocess.STDOUT, env=dict(os.environ, LIMON_TEST_MEMORY_IDLE_SECS="3")))
     for _ in range(100):
         try:
             req("GET", "/api/info")
@@ -103,7 +103,8 @@ try:
 
     u = req("POST", "/api/admin/users", {"username": "alice", "password": "alice-password-1", "display_name": "Alice", "models": {"all": True, "list": []}}, csrf=csrf)
     en = req("POST", "/api/admin/enrollments", {"name": "测试机", "users": [u["id"]]}, csrf=csrf)
-    env = dict(os.environ, LIMON_WORKER_DATA=f"{tmp}/worker")
+    os.makedirs(f"{tmp}/home", exist_ok=True)
+    env = dict(os.environ, LIMON_WORKER_DATA=f"{tmp}/worker", HOME=f"{tmp}/home", USERPROFILE=f"{tmp}/home")
     out = subprocess.run([f"{BIN}/limon-worker", "join", en["code"]], env=env, capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     out2 = subprocess.run([f"{BIN}/limon-worker", "join", en["code"]], env=env, capture_output=True, text=True)
@@ -184,6 +185,86 @@ try:
     msgs = req("GET", f"/api/sessions/{s3['id']}/messages", token=tok)
     assert any(m["attachments"] for m in msgs if m["role"] == "assistant"), msgs
     print("✓ 画图：聊天中调用画图工具、直接选画图模型")
+
+    # ---------- 智能体、Skills、记忆、文件引用、附件转发（docs/platform.md） ----------
+    ag = req("POST", "/api/agents", {"name": "翻译官", "prompt": "你是翻译官，只做中英互译。", "capabilities": {"computer": False, "web": False, "draw": False, "memory": True}}, token=tok)
+    s4 = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}, "agent_id": ag["id"], "workers": [wid]}, token=tok)
+    assert s4["agent_id"] == ag["id"] and s4["workers"] == [], s4
+    req("POST", f"/api/sessions/{s4['id']}/messages", {"text": "你的角色是什么"}, token=tok)
+    wait_idle(s4["id"], tok)
+    assert any(m["text"] == "ROLE:翻译官" for m in req("GET", f"/api/sessions/{s4['id']}/messages", token=tok))
+    print("✓ 个人智能体：提示词生效，关闭操作电脑后不引用 worker")
+
+    sk = req("POST", "/api/skills", {"name": "demo", "description": "演示用的技能", "body": "第一步：问候。"}, token=tok)
+    s5 = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}}, token=tok)
+    req("POST", f"/api/sessions/{s5['id']}/messages", {"text": "/demo 开始"}, token=tok)
+    wait_idle(s5["id"], tok)
+    req("POST", f"/api/sessions/{s5['id']}/messages", {"text": "用技能处理"}, token=tok)
+    wait_idle(s5["id"], tok)
+    texts = [m["text"] for m in req("GET", f"/api/sessions/{s5['id']}/messages", token=tok) if m["role"] == "assistant"]
+    assert "SKILL-INVOKED" in texts and any(t.startswith("SKILL-LOADED") for t in texts), texts
+    req("PUT", f"/api/skills/{sk['id']}/enabled", {"enabled": False}, token=tok)
+    assert not req("GET", "/api/skills", token=tok)[0]["enabled"]
+    print("✓ Skills：/名字 调用、模型 use_skill 按需加载、停用")
+
+    req("POST", f"/api/sessions/{s5['id']}/messages", {"text": "记住：我喜欢简短回答"}, token=tok)
+    wait_idle(s5["id"], tok)
+    mems = req("GET", "/api/memories", token=tok)
+    assert mems and mems[0]["title"] == "喜欢简短回答" and mems[0]["source"] == "model", mems
+    notices = [m["text"] for m in req("GET", f"/api/sessions/{s5['id']}/messages", token=tok) if m["role"] == "notice"]
+    assert "已记住：喜欢简短回答" in notices, notices
+    s6 = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}}, token=tok)
+    req("POST", f"/api/sessions/{s6['id']}/messages", {"text": "记忆里有什么"}, token=tok)
+    wait_idle(s6["id"], tok)
+    assert any(m["text"] == "MEM:有" for m in req("GET", f"/api/sessions/{s6['id']}/messages", token=tok))
+    s7 = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}, "use_memory": False, "contribute_memory": False}, token=tok)
+    req("POST", f"/api/sessions/{s7['id']}/messages", {"text": "记忆里有什么"}, token=tok)
+    wait_idle(s7["id"], tok)
+    assert any(m["text"] == "MEM:无" for m in req("GET", f"/api/sessions/{s7['id']}/messages", token=tok))
+    m2 = req("PUT", f"/api/memories/{mems[0]['id']}", {"pinned": True}, token=tok)
+    assert m2["pinned"]
+    req("DELETE", f"/api/memories/{mems[0]['id']}", token=tok)
+    assert req("GET", "/api/memories", token=tok) == []
+    print("✓ 记忆：模型记住、新会话读到索引、无痕会话读不到、置顶与删除")
+
+    fs = req("GET", f"/api/workers/{wid}/fs", token=tok)
+    assert fs["path"] == "" and any(e["is_drive"] for e in fs["entries"]), fs
+    os.makedirs(f"{tmp}/home/docs", exist_ok=True)
+    open(f"{tmp}/home/docs/a.txt", "w").write("hello")
+    fs2 = req("GET", f"/api/workers/{wid}/fs?path={urllib.parse.quote(tmp + '/home/docs')}", token=tok)
+    assert [e["name"] for e in fs2["entries"]] == ["a.txt"], fs2
+    req("POST", f"/api/sessions/{s6['id']}/messages", {"text": "看看这个文件", "refs": [{"worker_id": wid, "path": f"{tmp}/home/docs/a.txt"}]}, token=tok)
+    wait_idle(s6["id"], tok)
+    assert any(m["text"] == "REF-OK" for m in req("GET", f"/api/sessions/{s6['id']}/messages", token=tok))
+    print("✓ 浏览 worker 的驱动器与目录、引用 worker 上的文件")
+
+    boundary = "----limon"
+    png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000" "1f15c4890000000d49444154789c6360f8cf00000301010018dd8db40000000049454e44ae426082")
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"pic.png\"\r\nContent-Type: image/png\r\n\r\n").encode() + png + f"\r\n--{boundary}--\r\n".encode()
+    r = urllib.request.Request(BASE + "/api/attachments", data=body, method="POST")
+    r.add_header("content-type", f"multipart/form-data; boundary={boundary}")
+    r.add_header("authorization", "Bearer " + tok)
+    att = json.loads(opener.open(r, timeout=60).read())
+    req("POST", f"/api/sessions/{s6['id']}/messages", {"text": "把图片打印出来", "attachments": [att["id"]], "deliver_worker": wid}, token=tok)
+    wait_idle(s6["id"], tok)
+    msgs = req("GET", f"/api/sessions/{s6['id']}/messages", token=tok)
+    user_msg = [m for m in msgs if m["role"] == "user"][-1]
+    d = user_msg["delivered"][0]
+    assert d["ok"] and d["path"].endswith("pic.png") and open(d["path"], "rb").read() == png, user_msg
+    assert any(m["text"] == "DELIVER-OK" for m in msgs)
+    print(f"✓ 附件（图片）原样转发到 worker：{d['path']}")
+
+    s8 = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}}, token=tok)
+    req("POST", f"/api/sessions/{s8['id']}/messages", {"text": "顺便说一下，我住在杭州"}, token=tok)
+    wait_idle(s8["id"], tok)
+    found = None
+    for _ in range(40):
+        found = [m for m in req("GET", "/api/memories", token=tok) if m["title"] == "住在杭州"]
+        if found:
+            break
+        time.sleep(0.5)
+    assert found and found[0]["source"] == "background", found
+    print("✓ 后台整理：会话闲置后自动抽取记忆")
 
     usage = req("GET", "/api/admin/usage?group=user", csrf=csrf)
     assert usage and usage[0]["prompt"] > 0, usage

@@ -6,6 +6,7 @@
 
 mod admin;
 mod agent;
+mod agentdefs;
 mod audit;
 mod auth;
 mod client;
@@ -16,6 +17,7 @@ mod error;
 mod keys;
 mod logfile;
 mod mcp;
+mod memory;
 mod menu;
 mod notify;
 mod providers;
@@ -23,6 +25,7 @@ mod rate;
 mod retention;
 mod service;
 mod sessions;
+mod skills;
 mod state;
 mod tasks;
 mod tls;
@@ -544,6 +547,7 @@ async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: imp
     tokio::spawn(tasks::run(st.clone()));
     tokio::spawn(retention::run(st.clone()));
     tokio::spawn(update::run(st.clone()));
+    tokio::spawn(memory::run_background(st.clone()));
 
     let csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
     let api = Router::new()
@@ -553,6 +557,9 @@ async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: imp
         .merge(admin::routes())
         .merge(workers::routes())
         .merge(update::routes())
+        .merge(agentdefs::routes())
+        .merge(skills::routes())
+        .merge(memory::routes())
         .route("/ws", get(ws::handler));
     let app = Router::new()
         .nest("/api", api)

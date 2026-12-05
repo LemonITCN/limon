@@ -304,6 +304,7 @@ async fn execute(sh: &Shared, req: ToolCallReq) -> ToolResult {
             risk::Risk::Forbidden(why) => ToolResult { ok: false, text: format!("这台电脑拒绝执行：{why}"), ..Default::default() },
             risk::Risk::Read => limon_tools::run(&sh.tools, &req.tool, &req.args).await,
             _ if perm == Permission::Readonly => ToolResult { ok: false, text: "这台电脑设成了只读，不能执行会修改东西的操作".into(), ..Default::default() },
+            _ if req.tool == "download_file" => download(sh, &req.args).await,
             _ => limon_tools::run(&sh.tools, &req.tool, &req.args).await,
         }
     };
@@ -312,4 +313,38 @@ async fn execute(sh: &Shared, req: ToolCallReq) -> ToolResult {
         r.meta = json!({});
     }
     r
+}
+
+/// 从服务器下载一个文件（附件、Skill 附件）存到本机。不写路径时存到「下载/Limon」。
+async fn download(sh: &Shared, args: &serde_json::Value) -> ToolResult {
+    let g = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let r: anyhow::Result<(std::path::PathBuf, u64)> = async {
+        let cfg = sh.config().ok_or_else(|| anyhow!("还没有加入服务器"))?;
+        let addr = ServerAddr::parse(&cfg.server)?;
+        let http = addr.http_client(Some(Duration::from_secs(3600)))?;
+        let target = if g("path").trim().is_empty() {
+            limon_tools::fs::default_download_path(&sh.tools, &g("name"))
+        } else {
+            let p = g("path");
+            let p = p.trim();
+            if p == "~" || p.starts_with("~/") || p.starts_with("~\\") {
+                std::path::PathBuf::from(&sh.tools.home).join(p.trim_start_matches('~').trim_start_matches(['/', '\\']))
+            } else {
+                std::path::PathBuf::from(p)
+            }
+        };
+        if let Some(d) = target.parent() {
+            tokio::fs::create_dir_all(d).await?;
+        }
+        let hdr = crate::update::auth_header(sh)?;
+        let url = format!("{}{}", addr.base_url(), g("url"));
+        limon_update::download(&http, &url, &target, &g("sha256"), &[hdr], |_, _| {}).await?;
+        let size = tokio::fs::metadata(&target).await.map(|m| m.len()).unwrap_or(0);
+        Ok((target, size))
+    }
+    .await;
+    match r {
+        Ok((p, size)) => ToolResult { ok: true, text: format!("已保存到 {}（{} 字节）", p.display(), size), meta: json!({"path": p.display().to_string()}), ..Default::default() },
+        Err(e) => ToolResult { ok: false, text: format!("保存失败：{e:#}"), ..Default::default() },
+    }
 }

@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
-pub const SESSION_COLS: &str = "id, title, provider_id, model_id, permission, workers, disabled_mcp, status, source, task_id, pinned, created_at, updated_at, preview, user_id";
+pub const SESSION_COLS: &str = "id, title, provider_id, model_id, permission, workers, disabled_mcp, status, source, task_id, pinned, created_at, updated_at, preview, user_id, agent_id, use_memory, contribute_memory";
 
 pub fn session_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<Session> {
     Ok(Session {
@@ -28,6 +28,9 @@ pub fn session_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<Session> {
         last_message_preview: r.get(13)?,
         pending_confirm: None,
         user_id: r.get(14)?,
+        agent_id: r.get(15)?,
+        use_memory: r.get::<_, i64>(16)? != 0,
+        contribute_memory: r.get::<_, i64>(17)? != 0,
     })
 }
 
@@ -69,6 +72,14 @@ pub async fn set_status(st: &St, id: &str, status: SessionStatus) {
     let now = now_ms();
     let _ = st.db.call(move |c| c.execute("UPDATE sessions SET status = ?1, updated_at = ?2 WHERE id = ?3", params![status.as_str(), now, id2])).await;
     push_session(st, id).await;
+}
+
+/// 改写一条已落库的消息（附件转发结果等），并推给订阅者。
+pub async fn update_message(st: &St, m: &Message) -> ApiResult<()> {
+    let (id, body) = (m.id.clone(), serde_json::to_string(m).map_err(ApiErr::internal)?);
+    st.db.call(move |c| c.execute("UPDATE messages SET body = ?1 WHERE id = ?2", params![body, id])).await?;
+    st.to_subscribers(&m.session_id, ServerWs::Event { session_id: m.session_id.clone(), event: SessionEvent::Message { message: m.clone() } });
+    Ok(())
 }
 
 /// 给会话加引用的 worker（模型请求、用户同意后）。
@@ -228,9 +239,16 @@ async fn start_run_inner(st: &St, session_id: &str, task_run_id: Option<String>)
     Ok(run_id)
 }
 
+/// 用户消息的附加内容。
+#[derive(Default)]
+pub struct Extra {
+    pub refs: Vec<FileRef>,
+    pub deliver_worker: Option<String>,
+}
+
 /// 用户发消息：空闲就落库并开跑；正在跑就排队。
-pub async fn post_user_message(st: &St, s: &Session, text: String, attachments: Vec<AttachmentInfo>, model: Option<ModelRef>) -> ApiResult<Message> {
-    let mut m = Message { id: new_id(), role: MsgRole::User, text, attachments, model: Some(model.clone().unwrap_or_else(|| s.model.clone())), created_at: now_ms(), ..Default::default() };
+pub async fn post_user_message_ex(st: &St, s: &Session, text: String, attachments: Vec<AttachmentInfo>, model: Option<ModelRef>, extra: Extra) -> ApiResult<Message> {
+    let mut m = Message { id: new_id(), role: MsgRole::User, text, attachments, model: Some(model.clone().unwrap_or_else(|| s.model.clone())), created_at: now_ms(), refs: extra.refs, deliver_worker: extra.deliver_worker, ..Default::default() };
     {
         let mut runs = st.runs.lock();
         if let Some(r) = runs.get_mut(&s.id) {

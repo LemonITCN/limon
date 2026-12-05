@@ -16,7 +16,74 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
 pub fn routes() -> Router<St> {
-    Router::new().route("/worker/enroll", post(enroll)).route("/worker/ws", get(ws_handler))
+    Router::new().route("/worker/enroll", post(enroll)).route("/worker/ws", get(ws_handler)).route("/worker/download/{token}", get(download))
+}
+
+/// 让 worker 来取的文件。
+#[derive(Clone, Debug)]
+pub enum DlSource {
+    Attachment(String),
+    SkillFile(String, String),
+}
+
+fn downloads() -> &'static parking_lot::Mutex<std::collections::HashMap<String, (String, DlSource, std::time::Instant)>> {
+    static M: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, (String, DlSource, std::time::Instant)>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// 一次性、15 分钟有效、只给这台 worker 用的下载令牌。
+pub fn new_download(worker_id: &str, src: DlSource) -> String {
+    let t = limon_crypto::random_token(24);
+    let mut m = downloads().lock();
+    m.retain(|_, v| v.2.elapsed() < std::time::Duration::from_secs(900));
+    m.insert(t.clone(), (worker_id.to_string(), src, std::time::Instant::now()));
+    t
+}
+
+/// 校验 worker 的签名请求头 `X-Limon-Worker: <worker_id>.<毫秒时间>.<签名>`，返回 worker_id。
+pub async fn verify_worker_header(st: &St, h: &axum::http::HeaderMap) -> Option<String> {
+    let v = h.get("x-limon-worker")?.to_str().ok()?;
+    let parts: Vec<&str> = v.split('.').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let ts: i64 = parts[1].parse().ok()?;
+    if (now_ms() - ts).abs() > 300_000 {
+        return None;
+    }
+    let wid = parts[0].to_string();
+    let w2 = wid.clone();
+    let pk: Vec<u8> = st.db.call(move |c| c.query_row("SELECT sign_pub FROM workers WHERE id = ?1", params![w2], |r| r.get(0)).optional()).await.ok()??;
+    let sig = limon_crypto::unb64(parts[2]).ok()?;
+    limon_crypto::verify(&pk, &http_auth_message(&wid, ts), &sig).ok()?;
+    Some(wid)
+}
+
+async fn download(State(st): State<St>, headers: axum::http::HeaderMap, axum::extract::Path(token): axum::extract::Path<String>) -> ApiResult<axum::response::Response> {
+    let wid = verify_worker_header(&st, &headers).await.ok_or_else(ApiErr::unauthorized)?;
+    let entry = downloads().lock().get(&token).cloned();
+    let (owner, src, at) = entry.ok_or_else(|| ApiErr::not_found("文件"))?;
+    if owner != wid || at.elapsed() > std::time::Duration::from_secs(900) {
+        return Err(ApiErr::not_found("文件"));
+    }
+    let data = match &src {
+        DlSource::Attachment(id) => crate::sessions::read_attachment(&st, id).await,
+        DlSource::SkillFile(id, path) => crate::skills::read_file(&st, id, path).await?,
+    }
+    .ok_or_else(|| ApiErr::not_found("文件"))?;
+    // 支持断点续传（Range），下完由 worker 核对 SHA-256
+    let total = data.len();
+    if let Some(start) = headers.get(axum::http::header::RANGE).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("bytes=")).and_then(|r| r.split('-').next()).and_then(|s| s.parse::<usize>().ok()) {
+        if start < total {
+            return axum::response::Response::builder()
+                .status(axum::http::StatusCode::PARTIAL_CONTENT)
+                .header(axum::http::header::CONTENT_TYPE, "application/octet-stream")
+                .header(axum::http::header::CONTENT_RANGE, format!("bytes {start}-{}/{total}", total - 1))
+                .body(axum::body::Body::from(data[start..].to_vec()))
+                .map_err(ApiErr::internal);
+        }
+    }
+    axum::response::Response::builder().header(axum::http::header::CONTENT_TYPE, "application/octet-stream").body(axum::body::Body::from(data)).map_err(ApiErr::internal)
 }
 
 /// 注册码：`limon-join:<base64url(JSON {s: 服务器地址, t: 令牌})>`
