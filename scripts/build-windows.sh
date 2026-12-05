@@ -161,12 +161,14 @@ if [ -n "${LIMON_WINDOWS_CERT_PFX:-}" ] && [ -n "${LIMON_WINDOWS_CERT_PASSWORD:-
   printf '%s' "$LIMON_WINDOWS_CERT_PFX" | base64 -d > "$PFX"
   # 只签还没有有效签名的文件（WebView2、BouncyCastle 等第三方库保留原厂签名）
   while IFS= read -r -d '' f; do
-    if "$SIGNTOOL" verify /pa /q "$(winpath "$f")" >/dev/null 2>&1; then
+    # Git Bash 会把 /fd、/pa 这类参数当成路径改写，调用 signtool 时关掉路径转换
+    if MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$SIGNTOOL" verify /pa /q "$(winpath "$f")" >/dev/null 2>&1; then
       echo "已有签名，跳过：${f#$OUT/}"
       continue
     fi
     echo "签名：${f#$OUT/}"
-    "$SIGNTOOL" sign /f "$(winpath "$PFX")" /p "$LIMON_WINDOWS_CERT_PASSWORD" /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /q "$(winpath "$f")"
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$SIGNTOOL" sign /f "$(winpath "$PFX")" /p "$LIMON_WINDOWS_CERT_PASSWORD" /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /q "$(winpath "$f")" \
+      || MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "$SIGNTOOL" sign /f "$(winpath "$PFX")" /p "$LIMON_WINDOWS_CERT_PASSWORD" /fd SHA256 /q "$(winpath "$f")"
   done < <(find "$OUT" -type f \( -name '*.exe' -o -name '*.dll' \) -print0)
   rm -f "$PFX"
 else
