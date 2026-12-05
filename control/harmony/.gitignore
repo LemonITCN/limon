@@ -1,0 +1,16 @@
+/node_modules
+**/oh_modules
+/local.properties
+/.idea
+**/build
+/.hvigor
+.cxx
+**/.test
+/.appanalyzer
+oh-package-lock.json5
+/native/target
+/entry/libs
+/entry/src/main/resources/rawfile/renderer.html
+/signing.local.json
+/out
+**/.preview

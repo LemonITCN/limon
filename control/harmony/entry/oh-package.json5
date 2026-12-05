@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Limon: conversations, workers, tasks, notifications, settings.",
+  "main": "",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "liblimon.so": "file:./src/main/cpp/types/liblimon"
+  }
+}

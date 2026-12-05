@@ -100,6 +100,9 @@ pub struct Me {
     pub locked: bool,
     #[serde(default)]
     pub must_change_password: bool,
+    /// 当前令牌的 ID（生物识别解锁要签它）
+    #[serde(default)]
+    pub token_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

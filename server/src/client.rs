@@ -273,13 +273,17 @@ async fn session_mcp(State(st): State<St>, a: Auth, Path(id): Path<String>) -> A
 #[derive(Deserialize)]
 struct MsgQ {
     after_seq: Option<i64>,
+    before_seq: Option<i64>,
     limit: Option<i64>,
 }
 
 async fn list_messages(State(st): State<St>, a: Auth, Path(id): Path<String>, Query(q): Query<MsgQ>) -> ApiResult<Json<Vec<Message>>> {
     crate::sessions::owned_session(&st, &a.user.id, false, &id).await?;
-    let after = q.after_seq.unwrap_or(0);
     let limit = q.limit.unwrap_or(200).clamp(1, 1000);
+    if let Some(before) = q.before_seq {
+        return Ok(Json(st.db.call(move |c| crate::sessions::messages_before_sync(c, &id, before, limit)).await?));
+    }
+    let after = q.after_seq.unwrap_or(0);
     Ok(Json(st.db.call(move |c| crate::sessions::messages_sync(c, &id, after, limit)).await?))
 }
 

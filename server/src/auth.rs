@@ -483,7 +483,7 @@ async fn unlock(State(st): State<St>, a: AuthAny, Json(req): Json<CodeReq>) -> A
 async fn unlock_challenge(State(st): State<St>, a: AuthAny) -> ApiResult<Json<Value>> {
     let nonce = limon_crypto::random_token(32);
     st.unlock_nonces.lock().insert(a.token_id.clone(), (nonce.clone(), Instant::now()));
-    Ok(Json(json!({"nonce": nonce})))
+    Ok(Json(json!({"nonce": nonce, "token_id": a.token_id})))
 }
 
 #[derive(Deserialize)]
@@ -528,6 +528,7 @@ pub async fn me_value(st: &St, user: &UserRow, token_id: &str, locked: bool) -> 
         security: SecurityInfo { totp_enabled: user.totp_enabled(), twofa_mode: user.twofa_mode, launch_method: user.launch_method, lock_after_s: user.lock_after_s, biometric_keys: keys },
         locked,
         must_change_password: user.must_change_password,
+        token_id: token_id.to_string(),
     })
 }
 

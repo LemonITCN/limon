@@ -24,7 +24,7 @@
 | POST | `/api/auth/logout` | 注销当前令牌 |
 | POST | `/api/auth/lock` | 当前令牌进入锁定态（`launch` 模式冷启动时调；其他模式无效果） |
 | POST | `/api/auth/unlock` | `{code}` |
-| POST | `/api/auth/unlock/challenge` | → `{nonce}` |
+| POST | `/api/auth/unlock/challenge` | → `{nonce, token_id}` |
 | POST | `/api/auth/unlock/biometric` | `{key_id, nonce, signature}`（signature 为 DER 编码的 ECDSA，base64） |
 | GET | `/api/me` | → `Me`（锁定时也能调） |
 | PATCH | `/api/me` | `{display_name?, email?}` |
@@ -41,7 +41,7 @@
 
 `LoginResult`：`{token, user: User, must_change_password}` 或 `{need_totp: true, ticket}`。
 
-`Me`：`{user: User, security: {totp_enabled, twofa_mode, launch_method, lock_after_s, biometric_keys: [...]}, locked}`。
+`Me`：`{user: User, security: {totp_enabled, twofa_mode, launch_method, lock_after_s, biometric_keys: [...]}, locked, must_change_password, token_id}`。
 
 ## 3. 模型、worker、MCP
 
@@ -72,7 +72,7 @@
 | PATCH | `/api/sessions/{sid}` | `{title?, model?, permission?, pinned?, workers?, disabled_mcp?}` |
 | DELETE | `/api/sessions/{sid}` | 删除会话与消息、附件 |
 | GET | `/api/sessions/{sid}/mcp` | 这个会话可选的全部 MCP（服务器的 + 引用的每台 worker 的），每项带 `enabled_in_session` |
-| GET | `/api/sessions/{sid}/messages?after_seq=0&limit=200` | `[Message]` 按 seq 正序 |
+| GET | `/api/sessions/{sid}/messages?after_seq=0&limit=200` | `[Message]` 按 seq 正序；`before_seq=<seq>` 取这条之前最近的 limit 条（先用很大的 before_seq 取最新一页，再往前翻） |
 | POST | `/api/sessions/{sid}/messages` | `{text, attachments: [attachment_id], model?}` → `Message`（正在跑时排队，返回的消息 `queued: true`） |
 | POST | `/api/sessions/{sid}/cancel` | 停止当前一轮并清空排队 |
 | POST | `/api/sessions/{sid}/confirm` | `{confirm_id, approve}` |

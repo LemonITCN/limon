@@ -136,6 +136,14 @@ pub async fn notice(st: &St, session_id: &str, text: &str) {
     let _ = insert_message(st, session_id, m).await;
 }
 
+/// 某条之前的最近 limit 条（正序）。用来先取最新一页、再往前翻。
+pub fn messages_before_sync(c: &Connection, session_id: &str, before_seq: i64, limit: i64) -> r2d2_sqlite::rusqlite::Result<Vec<Message>> {
+    let mut q = c.prepare("SELECT body FROM messages WHERE session_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3")?;
+    let mut v: Vec<Message> = q.query_map(params![session_id, before_seq, limit], |r| r.get::<_, String>(0))?.filter_map(|r| r.ok()).filter_map(|b| serde_json::from_str::<Message>(&b).ok()).collect();
+    v.reverse();
+    Ok(v)
+}
+
 pub fn messages_sync(c: &Connection, session_id: &str, after_seq: i64, limit: i64) -> r2d2_sqlite::rusqlite::Result<Vec<Message>> {
     let mut q = c.prepare("SELECT body FROM messages WHERE session_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3")?;
     let v = q.query_map(params![session_id, after_seq, limit], |r| r.get::<_, String>(0))?.filter_map(|r| r.ok()).filter_map(|b| serde_json::from_str::<Message>(&b).ok()).collect();
