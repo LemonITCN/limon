@@ -9,7 +9,11 @@ struct SessionRow: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    if let ag = store.agent(s.agentId) { AgentBadge(icon: ag.input.icon, color: ag.input.color, size: 16) }
+                    if (s.agentId ?? "").isEmpty {
+                        Mascot(size: 16)
+                    } else if let ag = store.agent(s.agentId) {
+                        AgentBadge(icon: ag.input.icon, color: ag.input.color, size: 16)
+                    }
                     if s.pinned { Icon(.pin, size: 12).foregroundColor(LC.text2) }
                     if s.source == "task" { Icon(.clock, size: 12).foregroundColor(LC.text2) }
                     Text(s.title.isEmpty ? "新会话" : s.title)
@@ -166,7 +170,7 @@ struct SessionListView: View {
         .scrollContentBackground(.hidden)
         .lcPage()
         .overlay {
-            if store.sessions.isEmpty && !store.sessionsLoading { EmptyHint(icon: .messageSquare, text: "还没有会话") }
+            if store.sessions.isEmpty && !store.sessionsLoading { EmptyHint(mascot: "还没有会话") }
         }
         .refreshable { await store.loadSessions(reset: true) }
         .navigationTitle("对话")
@@ -228,7 +232,7 @@ struct SidebarView: View {
             }
             .listStyle(.sidebar)
             .overlay {
-                if store.sessions.isEmpty && !store.sessionsLoading { EmptyHint(icon: .messageSquare, text: "还没有会话") }
+                if store.sessions.isEmpty && !store.sessionsLoading { EmptyHint(mascot: "还没有会话", size: 48) }
             }
             #if os(iOS)
             .refreshable { await store.loadSessions(reset: true) }

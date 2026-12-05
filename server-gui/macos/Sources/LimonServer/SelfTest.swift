@@ -1,10 +1,24 @@
 import Foundation
+import AppKit
+import LimonUI
 
 /// 自测（开发用）：LIMON_SERVER_GUI_SELFTEST=1 LIMON_SERVER_GUI_DATA=<临时目录> LIMON_SERVER_GUI_PORT=<端口>
 /// 前台启动服务器 → 读运行信息里的客户端地址与初始化网址 → 停止。
 @MainActor
 enum ServerSelfTest {
     static var enabled: Bool { ProcessInfo.processInfo.environment["LIMON_SERVER_GUI_SELFTEST"] == "1" }
+
+    /// LIMON_GUI_SNAPSHOT=<目录>：把菜单栏面板按浅色 / 深色各画一张 PNG 后退出（核对界面用，不启动服务器）。
+    static var snapshotDir: URL? { ProcessInfo.processInfo.environment["LIMON_GUI_SNAPSHOT"].map { URL(fileURLWithPath: $0) } }
+
+    static func snapshot(_ m: ServerModel, dir: URL) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            await WindowSnapshot.write(ServerPanel(m: m), size: NSSize(width: 400, height: 0), name: "server-panel", dir: dir)
+            say("界面截图已写到 \(dir.path)")
+            exit(0)
+        }
+    }
 
     static func say(_ s: String) {
         print("[server-selftest] " + s)

@@ -15,7 +15,7 @@ struct WorkerListView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .lcPage()
-        .overlay { if store.workers.isEmpty { EmptyHint(icon: .server, text: "管理员还没有给你分配 Worker") } }
+        .overlay { if store.workers.isEmpty { EmptyHint(mascot: "管理员还没有给你分配 Worker") } }
         .refreshable { await store.loadWorkers() }
         .task { await store.loadWorkers() }
         .navigationTitle("Worker")

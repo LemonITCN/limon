@@ -85,12 +85,36 @@ public final class SessionModel: ObservableObject {
         disabledMcp = s.disabledMcp
         busy = s.status == "running" || s.status == "waiting_confirm"
         agentId = s.agentId
+        pushAssistant()
         useMemory = s.useMemory ?? true
         contributeMemory = s.contributeMemory ?? true
     }
 
     /// 当前会话 / 新会话所属的智能体定义。
     public var agent: AgentDef? { agentId.flatMap { id in store.agents.first { $0.id == id } } }
+
+    /// 默认智能体 Limon（没有 agent_id）。
+    public var isDefaultAgent: Bool { (agentId ?? "").isEmpty }
+
+    var lastAssistant = ""
+
+    /// 告诉渲染器回复者是谁：默认智能体显示柠檬宝宝，自定义智能体显示名字首字与颜色（docs/renderer.md setAssistant）。
+    /// 智能体定义还没取到时先不发，等列表到了（会话页监听 store.agents）再发；内容没变不重复发。
+    func pushAssistant() {
+        let payload: [String: Any]
+        if isDefaultAgent {
+            payload = ["name": "Limon"]
+        } else if let a = agent {
+            // 颜色没设也明确不用宝宝（mascot: false），免得自定义智能体被当成默认智能体
+            payload = ["name": a.input.name.isEmpty ? "智能体" : a.input.name, "color": a.input.color, "mascot": false]
+        } else {
+            return
+        }
+        let json = toJSON(payload)
+        guard json != lastAssistant else { return }
+        lastAssistant = json
+        bridge.call("setAssistant", json)
+    }
 
     /// 智能体关闭了「操作电脑」时不显示 worker。
     public var computerAllowed: Bool { agent?.input.capabilities.computer ?? true }
@@ -99,6 +123,7 @@ public final class SessionModel: ObservableObject {
     public func selectAgent(_ a: AgentDef?) {
         guard session == nil else { return }
         agentId = a?.id
+        pushAssistant()
         let p = store.prefs
         if let a {
             model = a.input.model ?? p.lastModel ?? model
@@ -159,6 +184,9 @@ public final class SessionModel: ObservableObject {
 
     func pageReady() {
         pushWorkers()
+        // 网页可能重新加载过（进程被系统回收），回复者要重新告诉它
+        lastAssistant = ""
+        pushAssistant()
         if session == nil {
             bridge.call("clear")
         } else if loaded {

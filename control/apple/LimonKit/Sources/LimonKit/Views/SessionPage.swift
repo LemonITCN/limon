@@ -57,6 +57,8 @@ struct SessionPage: View {
         .onDisappear { m.deactivate() }
         .onChange(of: scheme) { s in m.bridge.setTheme(dark: s == .dark, compact: store.compact) }
         .onChange(of: store.compact) { c in m.bridge.setTheme(dark: scheme == .dark, compact: c) }
+        // 智能体列表晚到时补发回复者的名字与颜色
+        .onReceive(store.$agents) { _ in m.pushAssistant() }
         .sheet(isPresented: $showSettingsSheet) {
             NavigationStack {
                 SessionSettingsPanel(m: m)
@@ -82,7 +84,7 @@ struct SessionPage: View {
         ToolbarItem(placement: .principal) {
             Button { if let s = m.session { renaming = s } } label: {
                 HStack(spacing: 6) {
-                    if let a = m.agent { AgentBadge(icon: a.input.icon, color: a.input.color, size: 20) }
+                    if let a = m.agent { AgentBadge(icon: a.input.icon, color: a.input.color, size: 20) } else if m.isDefaultAgent && !m.isNew { Mascot(size: 20) }
                     Text(m.title).font(.system(size: 16, weight: .semibold)).foregroundColor(LC.text).lineLimit(1)
                 }
             }
@@ -91,7 +93,11 @@ struct SessionPage: View {
         }
         #else
         ToolbarItem(placement: .navigation) {
-            if let a = m.agent { AgentBadge(icon: a.input.icon, color: a.input.color, size: 22).help(a.input.name) }
+            if let a = m.agent {
+                AgentBadge(icon: a.input.icon, color: a.input.color, size: 22).help(a.input.name)
+            } else if m.isDefaultAgent && !m.isNew {
+                Mascot(size: 22).help("Limon")
+            }
         }
         #endif
         ToolbarItemGroup(placement: .primaryAction) {
@@ -125,7 +131,7 @@ struct SessionPage: View {
             VStack(spacing: 16) {
                 AgentPicker(m: m)
                 Spacer(minLength: 12)
-                if let a { AgentBadge(icon: a.input.icon, color: a.input.color, size: 48) } else { Logo(size: 48).opacity(0.9) }
+                if let a { AgentBadge(icon: a.input.icon, color: a.input.color, size: 48) } else { Mascot(size: 96) }
                 Text(greeting).font(.lcTitle).foregroundColor(LC.text).multilineTextAlignment(.center)
                 VStack(spacing: 8) {
                     ForEach(list, id: \.self) { e in
@@ -250,7 +256,7 @@ struct AgentPicker: View {
         let on = m.agentId == a?.id
         return Button { m.selectAgent(a) } label: {
             HStack(spacing: 8) {
-                if let a { AgentBadge(icon: a.input.icon, color: a.input.color, size: 30) } else { Logo(size: 30) }
+                if let a { AgentBadge(icon: a.input.icon, color: a.input.color, size: 30) } else { Mascot(size: 30) }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(a?.input.name ?? "Limon").font(.system(size: 13, weight: .semibold)).foregroundColor(LC.text).lineLimit(1)

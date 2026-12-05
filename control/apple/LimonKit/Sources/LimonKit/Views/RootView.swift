@@ -200,7 +200,7 @@ struct WideLayout: View {
         case .settings?:
             NavigationStack { SettingsView() }
         case nil:
-            EmptyHint(icon: .messageSquare, text: "选择一个会话")
+            EmptyHint(mascot: "选择一个会话")
         }
     }
 }

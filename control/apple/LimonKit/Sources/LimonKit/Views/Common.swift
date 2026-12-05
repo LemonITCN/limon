@@ -75,13 +75,61 @@ extension View {
     }
 }
 
-struct EmptyHint: View {
-    var icon: IconName
-    var text: String
+/// 吉祥物柠檬宝宝（透明底，assets/brand/limon-mascot-256/512.png 的拷贝，scripts/build-apple.sh 构建时同步）。
+/// 小尺寸用 256 像素的图，大尺寸用 512 像素的图；图只读一次。
+struct Mascot: View {
+    var size: CGFloat
+    /// 轻轻上下浮动（等待中），与对话区「思考中」头像的跳动呼应
+    var bouncing = false
+    @State var up = false
+
+    static let small = load("limon-mascot-256")
+    static let large = load("limon-mascot-512")
+
+    static func load(_ name: String) -> PlatformImage? {
+        guard let u = Bundle.module.url(forResource: name, withExtension: "png"), let d = try? Data(contentsOf: u) else { return nil }
+        return ImageUtil.image(d)
+    }
+
     var body: some View {
-        VStack(spacing: 10) {
-            Icon(icon, size: 28, weight: 1.5).foregroundColor(LC.text2.opacity(0.7))
-            Text(text).font(.lcBody).foregroundColor(LC.text2)
+        Group {
+            if let i = (size * 3 <= 256 ? Self.small : Self.large) ?? Self.small {
+                ImageUtil.swiftUI(i).resizable().interpolation(.high).antialiased(true).scaledToFit()
+            } else {
+                Circle().fill(LC.lemon).padding(size * 0.12)
+            }
+        }
+        .frame(width: size, height: size)
+        .offset(y: bouncing && up ? -size * 0.05 : 0)
+        .animation(bouncing ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true) : .default, value: up)
+        .onAppear { if bouncing { up = true } }
+        .accessibilityLabel("Limon")
+    }
+}
+
+/// 空状态：图标或柠檬宝宝 + 一句话。
+struct EmptyHint: View {
+    var icon: IconName?
+    var text: String
+    var size: CGFloat = 64
+    /// 没有内容时的空状态用柠檬宝宝；找不到之类的提示用图标
+    init(icon: IconName, text: String) {
+        self.icon = icon
+        self.text = text
+    }
+    init(mascot text: String, size: CGFloat = 64) {
+        self.icon = nil
+        self.text = text
+        self.size = size
+    }
+    var body: some View {
+        VStack(spacing: 12) {
+            if let icon {
+                Icon(icon, size: 28, weight: 1.5).foregroundColor(LC.text2.opacity(0.7))
+            } else {
+                Mascot(size: size)
+            }
+            Text(text).font(.lcBody).foregroundColor(LC.text2).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(32)

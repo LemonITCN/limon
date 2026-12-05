@@ -248,15 +248,21 @@ struct Composer: View {
 
     // MARK: 输入框
 
+    /// 输入框提示跟着回复者：默认智能体是 Limon，自定义智能体用它的名字。
+    var placeholder: String {
+        let name = m.agent.map { $0.input.name.isEmpty ? "智能体" : $0.input.name } ?? "Limon"
+        return "给 \(name) 发消息"
+    }
+
     @ViewBuilder var input: some View {
         #if os(macOS)
-        MacTextInput(text: $m.text, height: $inputHeight, placeholder: "给 Limon 发消息", sendOnEnter: prefs.sendKey != "cmdEnter",
+        MacTextInput(text: $m.text, height: $inputHeight, placeholder: placeholder, sendOnEnter: prefs.sendKey != "cmdEnter",
                      onSend: { m.send() }, onPasteImage: { m.pasteImage() }, focusToken: focusToken)
             .frame(height: inputHeight)
             .onChange(of: m.text) { atCheck($0) }
             .onAppear { focusToken += 1 }
         #else
-        TextField("给 Limon 发消息", text: $m.text, axis: .vertical)
+        TextField(placeholder, text: $m.text, axis: .vertical)
             .textFieldStyle(.plain)
             .font(.lcBody)
             .lineLimit(1...8)
@@ -626,6 +632,10 @@ struct MacTextInput: NSViewRepresentable {
         if tv.string != text {
             tv.string = text
             context.coordinator.recalc()
+            tv.needsDisplay = true
+        }
+        if tv.placeholder != placeholder {
+            tv.placeholder = placeholder
             tv.needsDisplay = true
         }
         if context.coordinator.focusToken != focusToken {

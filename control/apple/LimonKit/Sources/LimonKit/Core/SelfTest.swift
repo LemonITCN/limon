@@ -63,6 +63,8 @@ public enum SelfTest {
         let prompt = env["LIMON_SELFTEST_PROMPT"] ?? "在 worker 上执行 echo limon-selftest"
         bag = store.$toast.compactMap { $0 }.sink { say("提示：" + $0) }
         say("内核 \(ClientInfo.coreVer)，连接 \(server)")
+        let mascot = env["LIMON_SELFTEST_MASCOT"] == "1"
+        if mascot { await authPages(store, out: out) }
         // 1. 登录（与登录页同一条路径）
         do {
             let addr = try API.normalize(server)
@@ -83,6 +85,10 @@ public enum SelfTest {
             return
         }
         say("事件流已连接")
+        if mascot {
+            ok = await mascotTour(store, out: out)
+            return
+        }
         _ = await wait(10, { !store.workers.isEmpty && !store.models.isEmpty })
         let online = store.workers.filter(\.online).map(\.id)
         say("worker \(store.workers.count) 台（在线 \(online.count)），模型 \(store.models.count) 个，会话 \(store.sessions.count) 个")
@@ -289,6 +295,126 @@ public enum SelfTest {
                 check(false, "消息里没有 delivered")
             }
             if let png = windowSnapshot?() { try? png.write(to: out.appendingPathComponent("deliver.png")) }
+        }
+        return ok
+    }
+
+    // MARK: 柠檬宝宝（LIMON_SELFTEST_MASCOT=1）：各页面浅色 / 深色截图，核对回复者头像
+
+    /// 浅色、深色各截一张窗口图（只改本进程的外观，不写进设置）。
+    static func snapBoth(_ name: String, _ out: URL, wait secs: Double = 1.2) async {
+        for dark in [false, true] {
+            #if os(macOS)
+            MacAppearance.apply(dark ? "dark" : "light")
+            #endif
+            try? await Task.sleep(nanoseconds: UInt64(secs * 1_000_000_000))
+            if let png = windowSnapshot?() {
+                try? png.write(to: out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
+                say("截图：\(name)-\(dark ? "dark" : "light").png")
+            }
+        }
+        #if os(macOS)
+        MacAppearance.apply("light")
+        #endif
+    }
+
+    /// 登录前：登录、启动中、解锁、强制改密码页面。
+    static func authPages(_ store: AppStore, out: URL) async {
+        for (name, ph) in [("login", Phase.login), ("launching", .launching), ("unlock", .locked), ("forced-password", .changePassword)] {
+            store.phase = ph
+            await snapBoth("auth-\(name)", out)
+        }
+        store.phase = .launching
+    }
+
+    /// 回复者头像：对话区里每一轮回复开头是不是宝宝 / 智能体色块，名字对不对。
+    static func heads(_ m: SessionModel) async -> String {
+        await m.bridge.eval("JSON.stringify([...document.querySelectorAll('.turn-head')].map(h=>(h.querySelector('.avatar.mascot')?'宝宝':'色块:'+(h.querySelector('.avatar')||{}).textContent)+'/'+(h.querySelector('.turn-name')||{}).textContent))")
+    }
+
+    static func mascotTour(_ store: AppStore, out: URL) async -> Bool {
+        guard let api = store.api else { return false }
+        var ok = true
+        func check(_ c: Bool, _ what: String) {
+            say((c ? "通过 " : "失败 ") + what)
+            if !c { ok = false }
+        }
+        _ = await wait(10, { !store.models.isEmpty })
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        // 空状态：没有会话、Worker、定时任务、通知；设置里的关于
+        store.route = nil
+        await snapBoth("empty-main", out)
+        for (name, r) in [("workers", Route.workers), ("tasks", .tasks), ("notifications", .notifications), ("settings", .settings)] {
+            store.route = r
+            #if os(macOS)
+            // 设置页把窗口拉高，截到最下面的「关于」
+            let win = NSApp.windows.first(where: { $0.isVisible })
+            let old = win?.frame
+            if r == .settings, let win, let old { win.setFrame(NSRect(x: old.minX, y: old.maxY - 2000, width: old.width, height: 2000), display: true) }
+            #endif
+            await snapBoth("page-\(name)", out)
+            #if os(macOS)
+            if r == .settings, let win, let old { win.setFrame(old, display: true) }
+            #endif
+        }
+        // 新会话：默认智能体
+        await store.loadAgents()
+        var a = AgentInput()
+        a.name = "翻译官"
+        a.icon = "languages"
+        a.color = "blue"
+        a.description = "中英互译"
+        a.prompt = "你是翻译官，只做中英互译。"
+        a.capabilities.computer = false
+        if !store.agents.contains(where: { $0.input.name == "翻译官" }) {
+            do { try await api.send("POST", "/api/agents", a) } catch { say("建智能体失败：\(APIError.from(error).message)") }
+            await store.loadAgents()
+        }
+        guard let ag = store.agents.first(where: { $0.input.name == "翻译官" }) else { check(false, "新建智能体"); return false }
+        guard let m1 = await newModel(store) else { check(false, "打开新会话"); return false }
+        await snapBoth("new-session-default", out)
+        // 新会话：选了自定义智能体
+        m1.selectAgent(ag)
+        await snapBoth("new-session-agent", out)
+        m1.selectAgent(nil)
+        // 默认智能体的会话：回复开头是宝宝 + Limon
+        _ = await turn(store, m1, "1+1 等于几")
+        let h1 = await heads(m1)
+        check(h1.contains("宝宝/Limon") && !h1.contains("色块"), "默认智能体会话的回复头像（\(h1)）")
+        // 自定义智能体的会话：回复开头是色块「翻」+ 翻译官
+        guard let m2 = await newModel(store, agentId: ag.id) else { check(false, "打开智能体新会话"); return false }
+        _ = await turn(store, m2, "你的角色是什么")
+        let h2 = await heads(m2)
+        check(h2.contains("色块:翻/翻译官") && !h2.contains("宝宝"), "智能体会话的回复头像（\(h2)）")
+        await snapBoth("session-agent", out)
+        // 切回默认会话，再切回智能体会话：各自的回复者不串
+        if let k1 = m1.session?.id {
+            store.route = .session(k1)
+            await snapBoth("session-default", out)
+            let again = await heads(store.sessionModel(k1))
+            check(again.contains("宝宝/Limon") && !again.contains("色块"), "切回默认会话后头像（\(again)）")
+        }
+        if let k2 = m2.session?.id {
+            store.route = .session(k2)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            let again = await heads(store.sessionModel(k2))
+            check(again.contains("色块:翻/翻译官"), "切回智能体会话后头像（\(again)）")
+        }
+        // 重新打开（缓存里没有，新建会话模型与网页视图，走打开已有会话的路径）也要告诉渲染器
+        if let k1 = m1.session?.id, let k2 = m2.session?.id {
+            store.route = .session(k1)
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            for (k, v) in store.cache where v === m2 { store.cache[k] = nil }
+            store.cacheOrder.removeAll { store.cache[$0] == nil }
+            store.route = .session(k2)
+            let fresh = store.sessionModel(k2)
+            check(fresh !== m2, "重新打开时是新的会话模型")
+            _ = await wait(15, { fresh.bridge.ready && fresh.loaded })
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            let h = await heads(fresh)
+            check(h.contains("色块:翻/翻译官") && !h.contains("宝宝"), "重新打开智能体会话后头像（\(h)）")
+            // 会话列表：默认会话显示宝宝徽标、智能体会话显示智能体徽标
+            await snapBoth("session-reopened", out)
         }
         return ok
     }

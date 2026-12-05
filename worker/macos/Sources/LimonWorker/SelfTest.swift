@@ -1,11 +1,25 @@
 import Foundation
 import AppKit
+import LimonUI
 
 /// 自测（开发用）：LIMON_WORKER_GUI_SELFTEST=1 LIMON_WORKER_DATA=<临时目录> LIMON_WORKER_JOIN_CODE=<注册码>
 /// 走一遍界面背后的命令：加入 → 状态 → 设权限 → MCP 增改停删 → 退出服务器。不装登录自启服务。
 @MainActor
 enum WorkerSelfTest {
     static var enabled: Bool { ProcessInfo.processInfo.environment["LIMON_WORKER_GUI_SELFTEST"] == "1" }
+
+    /// LIMON_GUI_SNAPSHOT=<目录>：把菜单栏面板与首次启动引导按浅色 / 深色各画一张 PNG 后退出（核对界面用）。
+    static var snapshotDir: URL? { ProcessInfo.processInfo.environment["LIMON_GUI_SNAPSHOT"].map { URL(fileURLWithPath: $0) } }
+
+    static func snapshot(_ m: WorkerModel, dir: URL) {
+        Task { @MainActor in
+            await m.refresh()
+            await WindowSnapshot.write(WorkerPanel(m: m), size: NSSize(width: 380, height: 0), name: "worker-panel", dir: dir)
+            await WindowSnapshot.write(OnboardingView(m: m) {}, size: NSSize(width: 440, height: 480), name: "worker-onboarding", dir: dir)
+            say("界面截图已写到 \(dir.path)")
+            exit(0)
+        }
+    }
 
     static func say(_ s: String) {
         print("[worker-selftest] " + s)

@@ -52,6 +52,12 @@ fi
 RENDERER="$ROOT/control/shared/renderer/dist/renderer.html"
 [ -f "$RENDERER" ] || { echo "缺少 ${RENDERER}（先运行 scripts/build-renderer.sh）" >&2; exit 1; }
 
+# 柠檬宝宝图（scripts/brand/gen-brand.py 生成）同步进 LimonKit 资源，Mac 与 iOS 都从这里取
+for s in 256 512; do
+  cmp -s "assets/brand/limon-mascot-$s.png" "control/apple/LimonKit/Sources/LimonKit/Resources/limon-mascot-$s.png" \
+    || cp "assets/brand/limon-mascot-$s.png" "control/apple/LimonKit/Sources/LimonKit/Resources/"
+done
+
 # ---------------- 2. 内核 LimonCore.xcframework ----------------
 if [ "$SKIP_FFI" = 0 ]; then
   step "构建内核 LimonCore.xcframework"
@@ -157,11 +163,13 @@ CONTROL_APP="$APP"
 
 assemble worker/macos LimonWorker "Limon Worker" assets/brand/limon-worker-macos-1024.png limon-worker
 cp assets/brand/tray-template-16.png assets/brand/tray-template-32.png assets/brand/tray-template-44.png "$APP/Contents/Resources/"
+cp assets/brand/limon-mascot-256.png "$APP/Contents/Resources/"   # 窗口头部的柠檬宝宝
 sign_app "$APP" worker/macos/Packaging/LimonWorker.entitlements limon-worker cn.lemonit.limon.worker
 WORKER_APP="$APP"
 
 assemble server-gui/macos LimonServer "Limon Server" assets/brand/limon-server-macos-1024.png limon-server
 cp assets/brand/tray-template-16.png assets/brand/tray-template-32.png assets/brand/tray-template-44.png "$APP/Contents/Resources/"
+cp assets/brand/limon-mascot-256.png "$APP/Contents/Resources/"   # 窗口头部的柠檬宝宝
 sign_app "$APP" server-gui/macos/Packaging/LimonServer.entitlements limon-server cn.lemonit.limon.server
 SERVER_APP="$APP"
 

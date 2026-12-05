@@ -19,7 +19,7 @@ struct TaskListView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .lcPage()
-        .overlay { if tasks.isEmpty && !loading { EmptyHint(icon: .clock, text: "还没有定时任务") } }
+        .overlay { if tasks.isEmpty && !loading { EmptyHint(mascot: "还没有定时任务") } }
         .navigationTitle("定时任务")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

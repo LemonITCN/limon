@@ -1,20 +1,6 @@
 import SwiftUI
 import LimonCore
 
-struct Logo: View {
-    var size: CGFloat = 64
-    var body: some View {
-        Group {
-            if let u = Bundle.module.url(forResource: "limon-logo", withExtension: "png"), let d = try? Data(contentsOf: u), let i = ImageUtil.image(d) {
-                ImageUtil.swiftUI(i).resizable().interpolation(.high)
-            } else {
-                RoundedRectangle(cornerRadius: size * 0.22).fill(LC.lemon)
-            }
-        }
-        .frame(width: size, height: size)
-    }
-}
-
 /// 认证类页面的居中容器。
 struct AuthContainer<Content: View>: View {
     @ViewBuilder var content: Content
@@ -111,7 +97,7 @@ struct LoginView: View {
 
     var body: some View {
         AuthContainer {
-            Logo(size: 72)
+            Mascot(size: 88)
             Text("登录 Limon").font(.system(size: 22, weight: .semibold)).foregroundColor(LC.text)
             if m.step == .password { passwordStep } else { codeStep }
             if let e = m.error { ErrorBar(text: e) }
@@ -247,7 +233,7 @@ struct ChangePasswordView: View {
     var body: some View {
         VStack(spacing: 12) {
             if forced {
-                Logo(size: 56)
+                Mascot(size: 80)
                 Text("请先修改密码").font(.system(size: 20, weight: .semibold)).foregroundColor(LC.text)
                 Text("管理员要求登录后修改初始密码").font(.lcBody).foregroundColor(LC.text2)
             }
@@ -310,7 +296,7 @@ struct UnlockView: View {
 
     var body: some View {
         AuthContainer {
-            Logo(size: 72)
+            Mascot(size: 88)
             Text(store.me?.user.displayName.isEmpty == false ? store.me!.user.displayName : (store.creds?.username ?? ""))
                 .font(.system(size: 20, weight: .semibold)).foregroundColor(LC.text)
             Text("Limon 已锁定").font(.lcBody).foregroundColor(LC.text2)
@@ -409,7 +395,7 @@ struct LaunchView: View {
     var message: String?
     var body: some View {
         AuthContainer {
-            Logo(size: 72)
+            Mascot(size: 88, bouncing: message == nil)
             if let message {
                 Text("连不上服务器").font(.system(size: 20, weight: .semibold)).foregroundColor(LC.text)
                 ErrorBar(text: message)

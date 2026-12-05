@@ -233,7 +233,16 @@ struct SettingsView: View {
 
     var about: some View {
         Card("关于") {
-            CardRow(icon: .info, title: "Limon", subtitle: "版本 \(ClientInfo.version)（内核 \(ClientInfo.coreVer)）")
+            HStack(spacing: 12) {
+                Mascot(size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Limon").font(.system(size: LC.bodySize, weight: .semibold)).foregroundColor(LC.text)
+                    Text("版本 \(ClientInfo.version)（内核 \(ClientInfo.coreVer)）").font(.lcSmall).foregroundColor(LC.text2).textSelection(.enabled)
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             RowDivider()
             CardRow(icon: .server, title: "服务器", subtitle: (store.creds?.server ?? "") + (store.serverVersion.isEmpty ? "" : " · 版本 \(store.serverVersion)"))
             #if os(macOS)

@@ -36,7 +36,7 @@ let package = Package(
             name: "LimonKit",
             dependencies: ["LimonCore", .product(name: "LimonUI", package: "LimonUI")],
             path: "Sources/LimonKit",
-            resources: [.copy("Resources/limon-logo.png")],
+            resources: [.copy("Resources/limon-mascot-256.png"), .copy("Resources/limon-mascot-512.png")],
             linkerSettings: [
                 .linkedFramework("WebKit"),
                 .linkedFramework("LocalAuthentication"),

@@ -46,6 +46,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 WorkerSelfTest.run(model)
                 return
             }
+            if let dir = WorkerSelfTest.snapshotDir {
+                WorkerSelfTest.snapshot(model, dir: dir)
+                return
+            }
             // 首次启动（或缺授权、没加入服务器）时弹引导窗口
             let first = !UserDefaults.standard.bool(forKey: "onboarded")
             if first || !CGPreflightScreenCaptureAccess() || !AXIsProcessTrusted() {
@@ -113,10 +117,14 @@ struct OnboardingView: View {
     }
 }
 
+/// 窗口头部标志：柠檬宝宝（打包时从 assets/brand 拷进 Resources），缺图时退回应用图标。菜单栏图标另用模板图。
 struct AppLogo: View {
     var size: CGFloat
+    static let mascot: NSImage? = Bundle.main.url(forResource: "limon-mascot-256", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
     var body: some View {
-        Image(nsImage: NSApp.applicationIconImage ?? NSImage()).resizable().frame(width: size, height: size)
+        Image(nsImage: Self.mascot ?? NSApp.applicationIconImage ?? NSImage())
+            .resizable().interpolation(.high).scaledToFit()
+            .frame(width: size, height: size)
     }
 }
 

@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             _ = model
             if ServerSelfTest.enabled { ServerSelfTest.run(model) }
+            if let dir = ServerSelfTest.snapshotDir { ServerSelfTest.snapshot(model, dir: dir) }
         }
     }
 
@@ -88,7 +89,7 @@ struct ServerPanel: View {
     var main: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Image(nsImage: NSApp.applicationIconImage ?? NSImage()).resizable().frame(width: 32, height: 32)
+                AppLogo(size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Limon Server").font(.system(size: 14, weight: .semibold))
                     HStack(spacing: 5) {
@@ -268,5 +269,16 @@ struct MessageBar: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill((error ? LC.danger : LC.green).opacity(0.08)))
+    }
+}
+
+/// 窗口头部标志：柠檬宝宝（打包时从 assets/brand 拷进 Resources），缺图时退回应用图标。菜单栏图标另用模板图。
+struct AppLogo: View {
+    var size: CGFloat
+    static let mascot: NSImage? = Bundle.main.url(forResource: "limon-mascot-256", withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+    var body: some View {
+        Image(nsImage: Self.mascot ?? NSApp.applicationIconImage ?? NSImage())
+            .resizable().interpolation(.high).scaledToFit()
+            .frame(width: size, height: size)
     }
 }

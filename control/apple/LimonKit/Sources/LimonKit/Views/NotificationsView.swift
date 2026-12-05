@@ -20,7 +20,7 @@ struct NotificationsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .lcPage()
-        .overlay { if items.isEmpty && !loading { EmptyHint(icon: .bell, text: "没有通知") } }
+        .overlay { if items.isEmpty && !loading { EmptyHint(mascot: "没有通知") } }
         .navigationTitle("通知")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

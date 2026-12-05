@@ -43,7 +43,7 @@ final class ServerModel: ObservableObject {
             let r = await Shell.run(Self.bin, ["version"])
             version = r.out.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "limon-server ", with: "")
             await refreshService()
-            if !serviceInstalled && autoStart && !ServerSelfTest.enabled { start() }
+            if !serviceInstalled && autoStart && !ServerSelfTest.enabled && ServerSelfTest.snapshotDir == nil { start() }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.tick() }
