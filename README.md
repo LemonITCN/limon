@@ -52,7 +52,7 @@ sudo ./limon-server install-service --public-host <你的域名或公网 IP>
 ./limon-worker install-service
 ```
 
-默认在当前用户登录后运行（能截屏、操作鼠标键盘）；没有桌面的服务器用 `sudo ./limon-worker install-service --system`（无头），或下载 `linux_headless` 版。本机 MCP：`limon-worker mcp add <名字> -- <命令> <参数…>`；本机最高权限：`limon-worker permission readonly|confirm|full`。
+默认在当前用户登录后运行（能截屏、操作鼠标键盘）；没有桌面的服务器用 `sudo ./limon-worker install-service --system`（无头），或下载 `linux_headless` 版（静态链接，任意发行版）。带图形功能的 Linux worker 需要 Ubuntu 24.04、Debian 13、Fedora 40 或更新的系统。本机 MCP：`limon-worker mcp add <名字> -- <命令> <参数…>`；本机最高权限：`limon-worker permission readonly|confirm|full`。
 
 ### 3. 客户端
 

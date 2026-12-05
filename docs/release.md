@@ -11,7 +11,7 @@ GitHub Actions（`.github/workflows/release.yml`）在推送 `v*` 标签或手�
 | `limon-server-<v>-linux-x86_64.tar.gz` / `-linux-aarch64.tar.gz` | 服务器（静态链接 musl） |
 | `limon-server-<v>-macos-universal.tar.gz` | 服务器（Apple 芯片 + Intel） |
 | `limon-server-<v>-windows-x86_64.zip` | 服务器 |
-| `limon-worker-<v>-linux-x86_64.tar.gz` / `-linux-aarch64.tar.gz` | worker 命令行（有图形功能，需要 X11 / Wayland 库） |
+| `limon-worker-<v>-linux-x86_64.tar.gz` / `-linux-aarch64.tar.gz` | worker 命令行（有图形功能，需要 X11 / Wayland 库，glibc 2.39 起：Ubuntu 24.04、Debian 13、Fedora 40 起） |
 | `limon-worker-<v>-linux_headless-x86_64.tar.gz` / `-linux_headless-aarch64.tar.gz` | worker 命令行无头版（静态链接，任意发行版） |
 | `limon-worker-<v>-macos-universal.tar.gz` | worker 命令行 |
 | `limon-worker-<v>-windows-x86_64.zip` | worker 命令行 |
