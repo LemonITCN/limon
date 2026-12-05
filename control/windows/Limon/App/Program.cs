@@ -12,6 +12,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (Array.IndexOf(args, "--probe") >= 0) return Probe();
+        if (Array.IndexOf(args, "--selftest") >= 0) return SelfTest();
         AppInfo.EnsureDirs();
         Log.Init(IOPath.Combine(AppInfo.LocalDir, "ui.log"));
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("未处理的异常：" + e.ExceptionObject);
@@ -48,6 +49,31 @@ internal static class Program
     {
         try { return LimonClientMethods.CoreVersion(); }
         catch (Exception e) { return "加载失败（" + (e.InnerException ?? e).Message + "）"; }
+    }
+
+    /// <summary>--selftest：不开窗口，检查控件模板能解析、全部图标路径能解析、内核能加载（构建后在 Windows 上跑）</summary>
+    private static int SelfTest()
+    {
+        var bad = new List<string>();
+        var app = new Application();
+        Styles.Install(app);
+        if (Styles.LoadError != null) bad.Add("控件模板：" + Styles.LoadError);
+        foreach (var n in Icons.AllNames)
+        {
+            try { Icons.Get(n); } catch (Exception e) { bad.Add($"图标 {n}：{e.Message}"); }
+        }
+        foreach (var n in AgentStyle.IconNames)
+        {
+            try { AgentStyle.Geometry(n); } catch (Exception e) { bad.Add($"智能体图标 {n}：{e.Message}"); }
+        }
+        foreach (var n in new[] { "paperclip", "upload", "hard-drive", "house", "folder-up", "file", "arrow-left", "eye-off" })
+        {
+            try { AgentStyle.Geometry(n); } catch (Exception e) { bad.Add($"图标 {n}：{e.Message}"); }
+        }
+        try { LimonClientMethods.CoreVersion(); } catch (Exception e) { bad.Add("内核：" + (e.InnerException ?? e).Message); }
+        foreach (var b in bad) Console.Error.WriteLine(b);
+        Console.WriteLine(bad.Count == 0 ? "selftest ok" : $"selftest 失败 {bad.Count} 项");
+        return bad.Count == 0 ? 0 : 1;
     }
 
     private static int Probe()

@@ -8,7 +8,7 @@ internal static class ServerText
 {
     public static List<string> RunArgs(string dataDir, int port, string publicHost)
     {
-        var a = new List<string> { "run", "--data-dir", dataDir, "--port", port.ToString() };
+        var a = new List<string> { "run", "--stop-on-stdin-close", "--data-dir", dataDir, "--port", port.ToString() };
         if (publicHost.Trim().Length > 0)
         {
             a.Add("--public-host");
@@ -36,24 +36,32 @@ internal static class ServerText
         catch { return null; }
     }
 
-    /// <summary>从命令输出里取客户端地址与初始化网址（server/src/service/mod.rs print_addresses）</summary>
-    public static (string? address, string? setupUrl) ParseAddresses(string output)
+    /// <summary>
+    /// limon-server status --json（server/src/service/mod.rs status_json）：服务是否安装、状态、客户端地址、初始化网址。
+    /// 数据目录普通用户读不了时服务器改读安装目录的公开运行信息（不含初始化网址）。
+    /// </summary>
+    public sealed class Status
     {
-        string? addr = null, setup = null;
-        foreach (var raw in output.Split('\n'))
+        public bool Installed;
+        public string State = "";
+        public bool Autostart;
+        public string Address = "", SetupUrl = "", DataDir = "";
+        public bool InfoReadable;
+        public long StartedAt;
+
+        public bool Running => State == "running";
+
+        public static Status Parse(string json)
         {
-            var l = raw.Trim();
-            const string a = "客户端填写的服务器地址：";
-            var i = l.IndexOf(a, StringComparison.Ordinal);
-            if (i >= 0) addr = l.Substring(i + a.Length).Trim();
-            var u = l.IndexOf("https://", StringComparison.Ordinal);
-            if (u >= 0 && l.IndexOf("/setup#", StringComparison.Ordinal) > 0)
+            var o = Json.Parse(json) as JObj ?? throw new FormatException("limon-server status --json 输出不是 JSON");
+            var svc = o.ObjOrEmpty("service");
+            return new Status
             {
-                var end = l.IndexOfAny(new[] { ' ', '（', '(' }, u);
-                setup = end > u ? l.Substring(u, end - u) : l.Substring(u);
-            }
+                Installed = svc.Bool("installed"), State = svc.Str("state"), Autostart = svc.Bool("autostart"),
+                Address = o.Str("address"), SetupUrl = o.Str("setup_url"), DataDir = o.Str("data_dir"), InfoReadable = o.Bool("run_info_readable"),
+                StartedAt = o.Long("started_at"),
+            };
         }
-        return (addr, setup);
     }
 
     /// <summary>客户端地址 host:port#sha256-… → 管理网页 https://host:port/</summary>

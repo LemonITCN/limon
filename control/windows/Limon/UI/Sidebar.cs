@@ -54,6 +54,7 @@ internal sealed class Sidebar : Border
         Child = K.Stack(top, scroll, bottomBox);
         s.SessionsChanged += Render;
         s.WorkersChanged += Render;
+        s.AgentsChanged += Render;
         Render();
         SetUnread(s.Unread);
     }
@@ -115,7 +116,11 @@ internal sealed class Sidebar : Border
             "error" => K.Dot(Th.Danger, 8),
             _ => null,
         };
-        var head = K.Bar(ss.Str("source") == "task" ? K.Tip(K.Icon("clock", 13, Th.Text2), "定时任务") : null, title, K.Row(6, mark, K.Text(Fmt.Time(ss.Long("updated_at")), 12, Th.Text3)), 6);
+        var agent = s.Agent(ss["agent_id"] as string);
+        UIElement? lead = agent != null ? K.Tip(AgentStyle.Badge(agent.Str("icon"), agent.Str("color"), 16), agent.Str("name"))
+            : ss.Str("source") == "task" ? K.Tip(K.Icon("clock", 13, Th.Text2), "定时任务") : null;
+        if (agent != null && ss.Str("source") == "task") lead = K.Row(4, lead, K.Tip(K.Icon("clock", 13, Th.Text2), "定时任务"));
+        var head = K.Bar(lead, title, K.Row(6, mark, K.Text(Fmt.Time(ss.Long("updated_at")), 12, Th.Text3)), 6);
 
         // 预览：引用的 worker（最多 2 个，多的 +n）+ 最后一条
         var preview = new StackPanel { Orientation = Orientation.Horizontal };

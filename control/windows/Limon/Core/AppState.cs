@@ -13,6 +13,8 @@ internal sealed class AppState
     public bool SessionsHasMore;
     public readonly Dictionary<string, JObj> Workers = new();
     public List<JObj> Models = new();
+    /// <summary>我能用的智能体（GET /api/agents）</summary>
+    public List<JObj> Agents = new();
     public int Unread;
     public string ConnState = "connecting";
     /// <summary>当前打开的会话（不在这个会话页时才弹系统通知）</summary>
@@ -33,26 +35,31 @@ internal sealed class AppState
 
     public JObj User => Me.ObjOrEmpty("user");
     public JObj Security => Me.ObjOrEmpty("security");
+    /// <summary>单个附件上限（字节），服务器没给时按 100 MB</summary>
+    public long MaxUploadBytes => (Me.Long("max_upload_mb") is > 0 and var mb ? mb : 100) * 1024 * 1024;
+
     public string DisplayName => User.Str("display_name") is { Length: > 0 } d ? d : User.Str("username");
 
     public async Task LoadMe()
     {
         Me = await Api.Get("/api/me");
+        if (Me.Str("token_id").Length > 0) TokenId = Me.Str("token_id");
     }
 
-    public async Task LoadTokenId()
+    public async Task LoadAgents()
     {
-        try
-        {
-            var list = await Api.GetList("/api/me/tokens");
-            TokenId = list.Objs().FirstOrDefault(t => t.Bool("current"))?.Str("id") ?? "";
-        }
+        try { Agents = (await Api.GetList("/api/agents")).Objs().ToList(); }
         catch (ApiException) { }
+        AgentsChanged?.Invoke();
     }
+
+    public event Action? AgentsChanged;
+
+    public JObj? Agent(string? id) => string.IsNullOrEmpty(id) ? null : Agents.FirstOrDefault(a => a.Str("id") == id);
 
     public async Task LoadAll()
     {
-        await Task.WhenAll(LoadSessions(), LoadWorkers(), LoadModels(), LoadUnread(), LoadTokenId());
+        await Task.WhenAll(LoadSessions(), LoadWorkers(), LoadModels(), LoadUnread(), LoadAgents());
     }
 
     public async Task LoadSessions(bool more = false)
@@ -89,9 +96,12 @@ internal sealed class AppState
         WorkersChanged?.Invoke();
     }
 
+    public event Action? ModelsChanged;
+
     public async Task LoadModels()
     {
         Models = (await Api.GetList("/api/models")).Objs().ToList();
+        ModelsChanged?.Invoke();
     }
 
     public async Task LoadUnread()

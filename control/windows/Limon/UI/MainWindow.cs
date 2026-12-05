@@ -194,7 +194,7 @@ internal sealed class MainWindow : Window
             return;
         }
         Teardown();
-        State = new AppState(api) { Me = me };
+        State = new AppState(api) { Me = me, TokenId = me.Str("token_id") };
         api.AuthProblem += OnAuthProblem;
         State.Locked += () => ShowLock();
         State.Unauthorized += () => OnAuthProblem("unauthorized");
@@ -245,7 +245,10 @@ internal sealed class MainWindow : Window
         if (State == null || lockView != null) return;
         State.Disconnect();
         Chat?.SetVisible(false);
-        lockView = AuthViews.Unlock(State.Api, State.User.Str("username"), () =>
+        var sec = State.Security;
+        var keyId = Settings.Shared.BioKeyId(State.TokenId);
+        var useHello = sec.Str("launch_method") == "biometric" && keyId.Length > 0 && State.TokenId.Length > 0;
+        lockView = AuthViews.Unlock(State.Api, State.User.Str("username"), State.TokenId, useHello ? keyId : null, () =>
         {
             root.Children.Remove(lockView);
             lockView = null;

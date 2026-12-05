@@ -221,46 +221,82 @@ internal static class AuthViews
     }
 
     /// <summary>
-    /// 解锁遮罩（两步验证模式为「每次进入 App」）。Windows 端只做验证码：Windows Hello 的密钥是 RSA，服务器目前只认 P-256。
+    /// 解锁遮罩（两步验证模式为「每次进入 App」）：设了 Windows Hello 且本机有密钥时先弹一次 Windows Hello，「改用验证码」切到验证码。
     /// </summary>
-    public static FrameworkElement Unlock(Api api, string username, Action done, Action logout)
+    public static FrameworkElement Unlock(Api api, string username, string tokenId, string? bioKeyId, Action done, Action logout)
     {
-        var code = K.Input();
-        code.FontSize = 22;
-        code.MaxLength = 6;
-        code.HorizontalContentAlignment = HorizontalAlignment.Center;
+        var host = new ContentControl();
         var err = new ContentControl();
         var busy = false;
-        async Task Submit()
+
+        async Task HelloUnlock()
         {
-            var c = code.Text.Trim();
-            if (busy || c.Length == 0) return;
+            if (busy) return;
             busy = true;
             err.Content = null;
             try
             {
-                await api.Post("/api/auth/unlock", Json.O("code", c));
+                var ch = await api.Post("/api/auth/unlock/challenge");
+                var tid = ch.Str("token_id") is { Length: > 0 } t ? t : tokenId;
+                var msg = LimonClientMethods.UnlockMessage(tid, ch.Str("nonce"));
+                MainWindow.Instance?.Activate();
+                var sig = await Hello.Sign(tid, msg);
+                await api.Post("/api/auth/unlock/biometric", Json.O("key_id", bioKeyId, "nonce", ch.Str("nonce"), "signature", Convert.ToBase64String(sig)));
                 done();
             }
-            catch (ApiException e)
-            {
-                err.Content = K.ErrorBar(e.Message);
-                code.SelectAll();
-            }
+            catch (ApiException e) { err.Content = K.ErrorBar(e.Message); }
+            catch (Exception e) { err.Content = K.ErrorBar(e.Message); }
             finally { busy = false; }
         }
-        code.TextChanged += (_, _) =>
+
+        FrameworkElement HelloForm()
         {
-            if (code.Text.Trim().Length == 6 && code.Text.Trim().All(char.IsDigit)) Ui.Run(Submit);
-        };
-        code.KeyDown += (_, e) =>
+            var b = Wide(K.Btn("使用 Windows Hello 解锁", () => Ui.Run(HelloUnlock), "primary", "fingerprint"));
+            return K.Col(14, b, Center(K.Link("改用验证码", () => host.Content = CodeForm())));
+        }
+
+        FrameworkElement CodeForm()
         {
-            if (e.Key == Key.Enter) Ui.Run(Submit);
-        };
-        var content = K.Col(14, K.Text("输入验证器里的 6 位验证码", 14, Th.Text2), code, err,
-            Wide(K.Btn("解锁", () => Ui.Run(Submit), "primary")), Center(K.Link("退出登录", logout)));
+            var code = K.Input();
+            code.FontSize = 22;
+            code.MaxLength = 6;
+            code.HorizontalContentAlignment = HorizontalAlignment.Center;
+            async Task Submit()
+            {
+                var c = code.Text.Trim();
+                if (busy || c.Length == 0) return;
+                busy = true;
+                err.Content = null;
+                try
+                {
+                    await api.Post("/api/auth/unlock", Json.O("code", c));
+                    done();
+                }
+                catch (ApiException e)
+                {
+                    err.Content = K.ErrorBar(e.Message);
+                    code.SelectAll();
+                }
+                finally { busy = false; }
+            }
+            code.TextChanged += (_, _) =>
+            {
+                if (code.Text.Trim().Length == 6 && code.Text.Trim().All(char.IsDigit)) Ui.Run(Submit);
+            };
+            code.KeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Enter) Ui.Run(Submit);
+            };
+            code.Loaded += (_, _) => code.Focus();
+            return K.Col(14, K.Text("输入验证器里的 6 位验证码", 14, Th.Text2), code, Wide(K.Btn("解锁", () => Ui.Run(Submit), "primary")),
+                bioKeyId != null ? Center(K.Link("使用 Windows Hello", () => host.Content = HelloForm())) : null);
+        }
+
+        host.Content = bioKeyId != null ? HelloForm() : CodeForm();
+        var content = K.Col(14, host, err, Center(K.Link("退出登录", logout)));
         var view = Shell("Limon 已锁定", content, username);
-        view.Loaded += (_, _) => code.Focus();
+        // 打开即自动弹一次 Windows Hello
+        if (bioKeyId != null) view.Loaded += (_, _) => Ui.After(300, () => Ui.Run(HelloUnlock));
         return view;
     }
 }

@@ -14,8 +14,6 @@ internal sealed class ServerGuiSettings
     public string PublicHost = "";
     /// <summary>打开应用时自动在前台启动服务器</summary>
     public bool AutoRun;
-    /// <summary>装成系统服务后从安装命令的输出里记下的地址（服务的数据目录只有管理员能读）</summary>
-    public string ServiceAddress = "", ServiceSetupUrl = "";
 
     public static string Dir => IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Limon", "server-gui");
     private static string FilePath => IOPath.Combine(Dir, "settings.json");
@@ -30,8 +28,6 @@ internal sealed class ServerGuiSettings
                 s.Port = o.Int("port", 8443);
                 s.PublicHost = o.Str("public_host");
                 s.AutoRun = o.Bool("auto_run");
-                s.ServiceAddress = o.Str("service_address");
-                s.ServiceSetupUrl = o.Str("service_setup_url");
             }
         }
         catch { }
@@ -43,7 +39,7 @@ internal sealed class ServerGuiSettings
         try
         {
             Directory.CreateDirectory(Dir);
-            File.WriteAllText(FilePath, Json.Pretty(Json.O("port", Port, "public_host", PublicHost, "auto_run", AutoRun, "service_address", ServiceAddress, "service_setup_url", ServiceSetupUrl)));
+            File.WriteAllText(FilePath, Json.Pretty(Json.O("port", Port, "public_host", PublicHost, "auto_run", AutoRun)));
         }
         catch (Exception e) { Log.Error("保存设置失败：" + e.Message); }
     }
@@ -82,6 +78,15 @@ internal static class ServerCli
         _ => s.ToString()!,
     };
 
+    /// <summary>limon-server status --json（服务安装时读服务的数据目录或公开运行信息）</summary>
+    public static async Task<ServerText.Status?> StatusJson()
+    {
+        var r = await Proc.Run(Exe, new[] { "status", "--json" }, 20_000);
+        if (!r.Ok) return null;
+        try { return ServerText.Status.Parse(r.Out); }
+        catch { return null; }
+    }
+
     public static Task<ProcResult> Elevated(params string[] args) => Proc.RunElevated(Exe, args, 180_000);
 
     // ---------- 登录时打开界面（HKCU Run） ----------
@@ -115,7 +120,7 @@ internal static class ServerCli
 
 /// <summary>
 /// 前台运行的服务器子进程：隐藏控制台，读输出；放进「关闭即结束」的作业对象，界面意外退出时服务器跟着退出。
-/// 停止时先发 Ctrl+C（服务器优雅关闭），8 秒内没退出再结束进程。
+/// 标准输入接管道，停止时关管道（--stop-on-stdin-close），界面意外退出时管道断开服务器也会退出。
 /// </summary>
 internal sealed class ServerProcess
 {
@@ -179,43 +184,19 @@ internal sealed class ServerProcess
         Ui.Post(() => Line?.Invoke(s));
     }
 
+    /// <summary>停止：关掉标准输入（服务器用 --stop-on-stdin-close 启动，读到结尾就优雅退出），8 秒内没退出再结束进程</summary>
     public async Task Stop()
     {
         var proc = p;
         if (proc == null || proc.HasExited) return;
         Add("—— 正在停止 ——");
-        var sent = await Task.Run(() => SendCtrlC(proc.Id));
-        var exited = await Task.Run(() => proc.WaitForExit(sent ? 8000 : 0));
+        try { proc.StandardInput.Close(); } catch { }
+        var exited = await Task.Run(() => proc.WaitForExit(8000));
         if (!exited)
         {
+            Add("—— 8 秒内没有退出，结束进程 ——");
             try { proc.Kill(); } catch { }
             await Task.Run(() => proc.WaitForExit(3000));
-        }
-    }
-
-    // ---------- Ctrl+C：挂到子进程的（隐藏）控制台上发事件 ----------
-
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AttachConsole(uint pid);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool FreeConsole();
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GenerateConsoleCtrlEvent(uint ev, uint group);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
-
-    private static readonly object ConsoleLock = new();
-
-    private static bool SendCtrlC(int pid)
-    {
-        lock (ConsoleLock)
-        {
-            FreeConsole();
-            if (!AttachConsole((uint)pid)) return false;
-            SetConsoleCtrlHandler(IntPtr.Zero, true);
-            try { return GenerateConsoleCtrlEvent(0, 0); }
-            finally
-            {
-                Thread.Sleep(200);
-                FreeConsole();
-                SetConsoleCtrlHandler(IntPtr.Zero, false);
-            }
         }
     }
 

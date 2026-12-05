@@ -110,13 +110,34 @@ internal sealed class ServerWindow : Window
         runInfo = server.Running ? ServerText.ReadRunInfo(ServerCli.DataDir) : null;
         // 只认这次启动写的运行信息
         if (runInfo != null && runInfo.Long("started_at") < new DateTimeOffset(server.StartedAt).ToUnixTimeMilliseconds() - 5000) runInfo = null;
+        // 系统服务在运行：地址与初始化网址从 limon-server status --json 取（每 10 秒一次）
+        if (svc == ServiceControllerStatus.Running && !server.Running && !statusLoading && (DateTime.UtcNow - statusAt).TotalSeconds > 10)
+        {
+            statusLoading = true;
+            Ui.Run(async () =>
+            {
+                try { svcStatus = await ServerCli.StatusJson(); }
+                finally
+                {
+                    statusLoading = false;
+                    statusAt = DateTime.UtcNow;
+                }
+                UpdateTray();
+                Render();
+            });
+        }
+        if (svc != ServiceControllerStatus.Running) svcStatus = null;
         UpdateTray();
         Render();
     }
 
-    private string Address => server.Running ? runInfo?.Str("address") ?? "" : svc == ServiceControllerStatus.Running ? settings.ServiceAddress : "";
+    private ServerText.Status? svcStatus;
+    private bool statusLoading;
+    private DateTime statusAt = DateTime.MinValue;
 
-    private string SetupUrl => server.Running ? runInfo?.Str("setup_url") ?? "" : svc == ServiceControllerStatus.Running ? settings.ServiceSetupUrl : "";
+    private string Address => server.Running ? runInfo?.Str("address") ?? "" : svc == ServiceControllerStatus.Running ? svcStatus?.Address ?? "" : "";
+
+    private string SetupUrl => server.Running ? runInfo?.Str("setup_url") ?? "" : svc == ServiceControllerStatus.Running ? svcStatus?.SetupUrl ?? "" : "";
 
     private string StateText => server.Running ? (runInfo == null ? "正在启动…" : "运行中（在本应用里）") : svc switch
     {
@@ -181,7 +202,7 @@ internal sealed class ServerWindow : Window
 
     private void Render()
     {
-        var shape = string.Join("|", server.Running, runInfo?.ToString(), svc, busy, version, settings.Port, settings.PublicHost, settings.AutoRun, settings.ServiceAddress);
+        var shape = string.Join("|", server.Running, runInfo?.ToString(), svc, busy, version, settings.Port, settings.PublicHost, settings.AutoRun, svcStatus?.Address, svcStatus?.SetupUrl);
         if (shape == lastShape) return;
         lastShape = shape;
         col.Children.Clear();
@@ -200,7 +221,7 @@ internal sealed class ServerWindow : Window
         if (running)
         {
             var addr = Address;
-            addrRows.Add(AddrRow("客户端地址", addr.Length > 0 ? addr : server.Running ? "等待服务器启动…" : "未知（重新安装或启动系统服务后显示）", addr.Length > 0,
+            addrRows.Add(AddrRow("客户端地址", addr.Length > 0 ? addr : server.Running ? "等待服务器启动…" : "正在读取…", addr.Length > 0,
                 "在 Limon 客户端登录页填这个地址；# 后面是证书指纹，客户端只认这张证书"));
             if (SetupUrl.Length > 0) addrRows.Add(AddrRow("初始化网址", SetupUrl, true, "还没有管理员：打开这个网址创建管理员并绑定两步验证（只能用一次）"));
             if (addr.Length > 0)
@@ -318,13 +339,7 @@ internal sealed class ServerWindow : Window
         {
             var r = await run();
             if (r.Code == 1223) return;
-            var (addr, setup) = ServerText.ParseAddresses(r.Out);
-            if (addr != null)
-            {
-                settings.ServiceAddress = addr;
-                settings.ServiceSetupUrl = setup ?? "";
-                settings.Save();
-            }
+            statusAt = DateTime.MinValue;
             if (!r.Ok) Dialog.Info("操作失败", r.Message, this);
             else tray.Notify("Limon Server", ok);
         }
@@ -348,8 +363,6 @@ internal sealed class ServerWindow : Window
     {
         if (!Dialog.Confirm("卸载系统服务", "卸载后服务器不再开机自启。数据目录保留，以后重新安装可以接着用。", "卸载", danger: true, owner: this)) return;
         await RunElevated(() => ServerCli.Elevated("uninstall-service"), "已卸载系统服务");
-        settings.ServiceAddress = settings.ServiceSetupUrl = "";
-        settings.Save();
     }
 
     private Task ServiceCtl(string cmd) => RunElevated(() => ServerCli.Elevated(cmd), cmd == "stop-service" ? "已停止系统服务" : "已启动系统服务");

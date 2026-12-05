@@ -4,7 +4,7 @@
     界面全部用 C# 代码构建，不含需要编译的 XAML（控件模板在运行时由 XamlReader 解析），所以 macOS 上的 .NET SDK 也能编译检查（EnableWindowsTargeting）。
     内核 limon_client.dll（crates/limon-client，uniffi）放在 exe 同目录；C# 绑定 Core/Generated/limon_client.cs 由 scripts/build-windows.sh 生成（不进 git）。
     对话区用 WebView2 加载 Resources\renderer.html（control/shared/renderer，构建时复制进来，不进 git）。
-    第三方库只有 WebView2（微软）；升级包验签用内核的 verifyRelease。
+    第三方库只有微软的 WebView2 与 Windows SDK 元数据（Windows Hello）；升级包验签用内核的 verifyRelease。
   -->
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
@@ -37,6 +37,8 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
     <PackageReference Include="PolySharp" Version="1.15.0" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+    <!-- Windows Hello（KeyCredentialManager）的 WinRT 元数据，运行时用系统自带的实现 -->
+    <PackageReference Include="Microsoft.Windows.SDK.Contracts" Version="10.0.19041.1" />
   </ItemGroup>
 
   <ItemGroup>

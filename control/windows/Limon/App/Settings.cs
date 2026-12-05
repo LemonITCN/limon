@@ -62,6 +62,18 @@ internal sealed class Settings
 
     public string LastPermission { get => data.Str("last_permission", "full"); set { data["last_permission"] = value; Save(); } }
 
+    /// <summary>本机为某个令牌登记的 Windows Hello 密钥在服务器上的 key_id</summary>
+    public string BioKeyId(string tokenId) => data.ObjOrEmpty("bio_keys").Str(tokenId);
+
+    public void SetBioKeyId(string tokenId, string? keyId)
+    {
+        var o = data.Obj("bio_keys") ?? new JObj();
+        if (string.IsNullOrEmpty(keyId)) o.Remove(tokenId);
+        else o[tokenId] = keyId;
+        data["bio_keys"] = o;
+        Save();
+    }
+
     /// <summary>用户选择「跳过」的版本</summary>
     public string SkippedVersion { get => data.Str("skipped_version"); set { data["skipped_version"] = value; Save(); } }
 }

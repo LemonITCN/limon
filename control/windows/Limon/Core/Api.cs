@@ -37,9 +37,9 @@ internal sealed class Api : IDisposable
         switch (e)
         {
             case ApiException a: return a;
-            case LimonException.Api a: return new ApiException(a.@status, a.@code, a.@message);
-            case LimonException.Network n: return new ApiException(0, "network", n.@message);
-            case LimonException.Invalid i: return new ApiException(0, "invalid", i.@message);
+            case LimonException.Api a: return new ApiException(a.@status, a.@code, a.@reason);
+            case LimonException.Network n: return new ApiException(0, "network", n.@reason);
+            case LimonException.Invalid i: return new ApiException(0, "invalid", i.@reason);
             case DllNotFoundException or BadImageFormatException or TypeInitializationException or EntryPointNotFoundException:
                 return new ApiException(0, "core", "内核 limon_client.dll 加载失败，请重新安装 Limon（" + (e.InnerException ?? e).Message + "）");
             default: return new ApiException(0, "internal", e.Message);
@@ -90,6 +90,20 @@ internal sealed class Api : IDisposable
         catch (Exception e) { throw Report(e); }
     }
 
+    /// <summary>上传并报告进度（回调在界面线程上，sent / total 字节）</summary>
+    public async Task<JObj> Upload(string name, string mime, byte[] data, Action<long, long> progress)
+    {
+        try { return Json.Parse(await Client.UploadWithProgress(name, mime, data, new ProgressSink(progress))) as JObj ?? new JObj(); }
+        catch (Exception e) { throw Report(e); }
+    }
+
+    /// <summary>二进制请求（Skill 附件、导入导出 zip）</summary>
+    public async Task<byte[]> Bytes(string method, string path, byte[]? body = null, string contentType = "application/octet-stream")
+    {
+        try { return await Client.RequestBytes(method, path, body ?? new byte[0], contentType); }
+        catch (Exception e) { throw Report(e); }
+    }
+
     public void Dispose()
     {
         try { Client.DisconnectEvents(); } catch { }
@@ -101,6 +115,23 @@ internal sealed class Api : IDisposable
     {
         try { return LimonClientMethods.NormalizeServerAddress(s.Trim()); }
         catch (Exception e) { throw Map(e); }
+    }
+}
+
+/// <summary>上传进度回调：内核线程上来，节流后转到界面线程</summary>
+internal sealed class ProgressSink : ProgressListener
+{
+    private readonly Action<long, long> cb;
+    private long lastTick;
+
+    public ProgressSink(Action<long, long> cb) { this.cb = cb; }
+
+    public void OnProgress(ulong sent, ulong total)
+    {
+        var now = Environment.TickCount;
+        if (sent < total && now - Interlocked.Read(ref lastTick) < 80) return;
+        Interlocked.Exchange(ref lastTick, now);
+        Ui.Post(() => cb((long)sent, (long)total));
     }
 }
 

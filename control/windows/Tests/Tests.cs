@@ -311,22 +311,31 @@ public class WorkerCliTests
 public class ServerTextTests
 {
     [Fact]
-    public void ParsesInstallOutput()
+    public void ParsesStatusJson()
     {
-        var output = "已安装并启动系统服务 LimonServer（开机自启，出错自动重启）。\r\n程序：C:\\Program Files\\Limon\\Server\\limon-server.exe\r\n" +
-                     "客户端填写的服务器地址：192.168.1.5:8443#sha256-0123abcd\r\n" +
-                     "尚未创建管理员。请打开 https://192.168.1.5:8443/setup#tok123 完成初始化（浏览器会提示自签证书，确认地址里的指纹后继续）\r\n";
-        var (addr, setup) = ServerText.ParseAddresses(output);
-        Assert.Equal("192.168.1.5:8443#sha256-0123abcd", addr);
-        Assert.Equal("https://192.168.1.5:8443/setup#tok123", setup);
-        Assert.Equal((null, null), ServerText.ParseAddresses("没有安装服务。"));
-        Assert.Equal("https://192.168.1.5:8443/", ServerText.AdminUrl(addr!));
+        var json = """
+        {"version":"0.1.5","service":{"installed":true,"name":"LimonServer","state":"running","pid":4321,"autostart":true,"exe":"C:\\Program Files\\Limon\\Server\\limon-server.exe"},
+         "data_dir":"C:\\ProgramData\\Limon\\server","run_info_readable":false,"admins":null,
+         "address":"192.168.1.5:8443#sha256-0123abcd","setup_url":null,"started_at":1796467755000,"running_version":"0.1.5"}
+        """;
+        var st = ServerText.Status.Parse(json);
+        Assert.True(st.Installed);
+        Assert.True(st.Running);
+        Assert.True(st.Autostart);
+        Assert.False(st.InfoReadable);
+        Assert.Equal("192.168.1.5:8443#sha256-0123abcd", st.Address);
+        Assert.Equal("", st.SetupUrl);
+        var none = ServerText.Status.Parse("""{"service":{"installed":false,"state":null},"address":"localhost:8443#sha256-ab","setup_url":"https://localhost:8443/setup#t"}""");
+        Assert.False(none.Installed);
+        Assert.False(none.Running);
+        Assert.Equal("https://localhost:8443/setup#t", none.SetupUrl);
+        Assert.Equal("https://192.168.1.5:8443/", ServerText.AdminUrl(st.Address));
     }
 
     [Fact]
     public void Args()
     {
-        Assert.Equal(new[] { "run", "--data-dir", "D", "--port", "9443", "--public-host", "a.b" }, ServerText.RunArgs("D", 9443, " a.b "));
+        Assert.Equal(new[] { "run", "--stop-on-stdin-close", "--data-dir", "D", "--port", "9443", "--public-host", "a.b" }, ServerText.RunArgs("D", 9443, " a.b "));
         Assert.Equal(new[] { "install-service", "--port", "8443" }, ServerText.InstallArgs(8443, ""));
         Assert.Equal("INFO 启动", ServerText.StripAnsi("\u001b[32mINFO\u001b[0m 启动"));
     }

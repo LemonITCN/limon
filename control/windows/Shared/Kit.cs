@@ -92,6 +92,7 @@ internal static class K
                 break;
         }
         b.Foreground = fg;
+        AutomationName(b, text);
         var label = Text(text, Th.FontSize, fg, bold: kind == "primary");
         b.Content = icon == null ? label : Row(6, Icon(icon, 15, fg), label);
         if (onClick != null) b.Click += (_, _) => onClick();

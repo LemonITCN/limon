@@ -73,6 +73,8 @@ internal sealed class ChatHost : IDisposable
         if (disposed) return;
         view = new WebView2 { DefaultBackgroundColor = Th.Dark ? System.Drawing.Color.FromArgb(0x14, 0x16, 0x18) : System.Drawing.Color.White };
         view.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
+        // 文件拖到对话区上不让网页打开它（拖放上传在输入区）
+        view.AllowExternalDrop = false;
         container.Children.Add(view);
         await view.EnsureCoreWebView2Async(env);
         if (disposed) return;

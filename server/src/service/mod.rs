@@ -452,7 +452,9 @@ pub fn status_json(data_dir: &Path, fallback_address: &str, admins: Option<i64>)
         "data_dir": data_dir.display().to_string(),
         "run_info_readable": has_info,
         "admins": admins,
-        "address": info.as_ref().map(|i| i.address.clone()).unwrap_or_else(|| fallback_address.to_string()),
+        // 没有地址时为 null，原因放在 address_hint（fallback_address 拿不到地址时是一句括起来的说明）
+        "address": info.as_ref().map(|i| i.address.clone()).or_else(|| (!fallback_address.starts_with('（')).then(|| fallback_address.to_string())),
+        "address_hint": (info.is_none() && fallback_address.starts_with('（')).then(|| fallback_address.trim_matches(['（', '）']).to_string()),
         "setup_url": info.as_ref().and_then(|i| i.setup_url.clone()),
         "started_at": info.as_ref().map(|i| i.started_at),
         "running_version": info.as_ref().map(|i| i.version.clone()),

@@ -13,8 +13,23 @@ internal sealed class SettingsPage : Page
     public override string NavKey => "settings";
     public override UIElement? Title => K.Text("设置", 15, bold: true);
 
+    /// <summary>栏目：0 通用、1 智能体、2 Skills、3 记忆、4 指令（docs/ui.md 6.3）</summary>
+    private int tab;
+    private static readonly string[] Tabs = { "通用", "智能体", "Skills", "记忆", "指令" };
+
+    public SettingsPage(int tab = 0) { this.tab = tab; }
+
+    public override UIElement? Actions => K.Segmented(Tabs, tab, i => W.Navigate(new SettingsPage(i)));
+
     public override FrameworkElement Build()
     {
+        switch (tab)
+        {
+            case 1: return K.Page(PersonalPages.Agents(W));
+            case 2: return K.Page(PersonalPages.Skills(W));
+            case 3: return K.Page(PersonalPages.Memories(W));
+            case 4: return K.Page(PersonalPages.Instructions(W));
+        }
         Render();
         Ui.Run(async () =>
         {
@@ -48,14 +63,8 @@ internal sealed class SettingsPage : Page
         var modes = new[] { "off", "login", "launch" };
         var modeCtl = K.Segmented(new[] { "关闭", "登录时", "每次进入 App" }, Math.Max(0, Array.IndexOf(modes, mode)), i => Ui.Run(() => PutSecurity(Json.O("twofa_mode", modes[i]))));
         modeCtl.IsEnabled = totp;
-        var methodCtl = K.Segmented(new[] { "验证码", "生物识别" }, 0, i =>
-        {
-            if (i == 1)
-            {
-                Dialog.Info("生物识别不可用", "Windows 端暂时只支持用验证码解锁。");
-                Render();
-            }
-        });
+        var bioOn = sec.Str("launch_method") == "biometric" && Settings.Shared.BioKeyId(s.TokenId).Length > 0;
+        var methodCtl = K.Segmented(new[] { "验证码", "Windows Hello" }, bioOn ? 1 : 0, i => Ui.Run(() => SetLaunchMethod(i == 1)));
         methodCtl.IsEnabled = totp && mode == "launch";
         var lockOpts = new[] { 60, 300, 900, 3600 };
         var lockCtl = K.Segmented(new[] { "1 分钟", "5 分钟", "15 分钟", "60 分钟" }, Math.Max(0, Array.IndexOf(lockOpts, (int)sec.Long("lock_after_s", 300))), i => Ui.Run(() => PutSecurity(Json.O("lock_after_s", lockOpts[i]))));
@@ -66,7 +75,7 @@ internal sealed class SettingsPage : Page
                 ? K.Row(8, K.Chip("已启用", Th.B(0x265AD94Cu), Th.Success), K.Btn("关闭", DisableTotp, "danger"))
                 : K.Btn("启用", () => Ui.Run(EnableTotp), "primary")),
             K.SettingRow("验证时机", modeCtl, "「每次进入 App」：每次打开 Limon、或离开超过设定时间后，都要输验证码解锁"),
-            K.SettingRow("进入 App 的验证方式", methodCtl, "Windows Hello 的密钥是 RSA，服务器目前只支持 P-256 的生物识别密钥，所以 Windows 端只能用验证码"),
+            K.SettingRow("进入 App 的验证方式", methodCtl, "Windows Hello：用这台电脑的 PIN、指纹或人脸解锁（密钥保存在本机安全硬件里）；不可用时用验证码"),
             K.SettingRow("离开多久后要重新验证", lockCtl),
             K.Margin(devices, 0, 0, 0, 0)), 0, 22, 0, 0));
         Ui.Run(() => LoadDevices(devices));
@@ -164,10 +173,47 @@ internal sealed class SettingsPage : Page
         });
     }
 
+    /// <summary>进入 App 的验证方式：开 Windows Hello 时新建本机密钥并登记公钥</summary>
+    private async Task SetLaunchMethod(bool hello)
+    {
+        var s = S;
+        if (!hello)
+        {
+            await PutSecurity(Json.O("launch_method", "totp"));
+            return;
+        }
+        if (!await Hello.Supported())
+        {
+            Dialog.Info("Windows Hello 不可用", "这台电脑没有设置 Windows Hello（PIN、指纹或人脸），请先在 Windows 设置 → 账户 → 登录选项里设置。");
+            Render();
+            return;
+        }
+        if (s.TokenId.Length == 0) await s.LoadMe();
+        try
+        {
+            W.Activate();
+            var pub = await Hello.Create(s.TokenId);
+            var r = await s.Api.Post("/api/me/biometric-keys", Json.O("public_key", Convert.ToBase64String(pub), "label", "Windows Hello · " + Environment.MachineName));
+            Settings.Shared.SetBioKeyId(s.TokenId, r.Str("key_id"));
+            await PutSecurity(Json.O("launch_method", "biometric"));
+            W.ShowToast("已开启 Windows Hello 解锁");
+        }
+        catch (ApiException e)
+        {
+            Dialog.Info("开启失败", e.Message);
+            Render();
+        }
+        catch (Exception e)
+        {
+            Dialog.Info("开启失败", e.Message);
+            Render();
+        }
+    }
+
     private async Task PutSecurity(JObj patch)
     {
         var sec = S.Security;
-        var body = Json.O("twofa_mode", sec.Str("twofa_mode", "off"), "launch_method", "totp", "lock_after_s", sec.Long("lock_after_s", 300));
+        var body = Json.O("twofa_mode", sec.Str("twofa_mode", "off"), "launch_method", sec.Str("launch_method", "totp"), "lock_after_s", sec.Long("lock_after_s", 300));
         foreach (var kv in patch) body[kv.Key] = kv.Value;
         try
         {

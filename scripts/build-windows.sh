@@ -145,6 +145,10 @@ if [ "$MODE" = cross ]; then
 fi
 [ -f "$OUT/Limon/Resources/renderer/renderer.html" ] || { echo "发布目录里缺少 renderer.html" >&2; exit 1; }
 ls -l "$OUT/Limon" "$OUT/Limon Worker" "$OUT/Limon Server"
+# Windows 上跑客户端自检：控件模板、全部图标路径、内核加载（不开窗口）
+if command -v powershell.exe >/dev/null 2>&1; then
+  "$OUT/Limon/Limon.exe" --selftest
+fi
 
 # ---------- 6. 代码签名（有证书时） ----------
 if [ -n "${LIMON_WINDOWS_CERT_PFX:-}" ] && [ -n "${LIMON_WINDOWS_CERT_PASSWORD:-}" ]; then

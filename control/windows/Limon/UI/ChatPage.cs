@@ -18,16 +18,22 @@ internal sealed class ChatPage : Page
     private JObj? session;
     private ChatHost Chat => W.Chat!;
 
-    // 消息：全部取回来放在这里，渲染器里只放最后一段，「加载更早」时往前补
+    // 消息：先取最新一页（before_seq），「加载更早」时再往前翻一页
     private List<JObj> all = new();
-    private int shown;
-    private const int PageSize = 150;
+    private bool hasMore, loadingMore;
+    private const int PageSize = 100;
 
     // 输入区状态（新会话沿用上次的模型与 worker）
     private List<string> workers = new();
     private JObj? model;
     private string permission = "full";
     private List<string> disabledMcp = new();
+    /// <summary>智能体（null 是默认的 Limon）、记忆开关、引用的 worker 文件、附件转存</summary>
+    private string? agentId;
+    private bool useMemory = true, contributeMemory = true;
+    private readonly List<JObj> refs = new();
+    private bool deliverOn;
+    private string? deliverWorker;
     private readonly List<Attachment> attachments = new();
     private string? lastUserText;
     private List<string> lastUserAttachments = new();
@@ -38,6 +44,8 @@ internal sealed class ChatPage : Page
     private TextBox input = null!;
     private readonly WrapPanel workerRow = new() { Margin = new Thickness(0, 0, 0, 6) };
     private readonly WrapPanel attachRow = new() { Margin = new Thickness(0, 0, 0, 6) };
+    private readonly WrapPanel refsRow = new() { Margin = new Thickness(0, 0, 0, 6) };
+    private readonly ContentControl deliverRow = new();
     private readonly Border queuedHint = new() { Visibility = Visibility.Collapsed };
     private Button modelBtn = null!, mcpBtn = null!, permBtn = null!, sendBtn = null!;
     private SessionSettingsPanel? panel;
@@ -48,12 +56,24 @@ internal sealed class ChatPage : Page
         public string Id = "", Name = "", Mime = "";
         public long Size;
         public BitmapSource? Thumb;
+        public long Sent;
         public bool Uploading = true;
         public string? Error;
     }
 
     /// <summary>新会话预先引用的 worker（worker 详情页「用它开新会话」）</summary>
     public List<string>? PresetWorkers;
+
+    /// <summary>新会话预先选中的智能体（设置里智能体的「开新会话」）</summary>
+    public string? PresetAgent;
+
+    /// <summary>当前智能体的定义（默认 Limon 为 null）</summary>
+    private JObj? AgentDef => S.Agent(agentId);
+
+    /// <summary>智能体关了「操作电脑」时不显示 worker 行、不能从电脑选文件</summary>
+    public bool ComputerAllowed => AgentDef?.ObjOrEmpty("capabilities").Bool("computer", true) ?? true;
+
+    public bool MemoryAllowed => AgentDef?.ObjOrEmpty("capabilities").Bool("memory", true) ?? true;
 
     public ChatPage(string? sessionId) { SessionId = sessionId; }
 
@@ -66,8 +86,10 @@ internal sealed class ChatPage : Page
             var title = SessionId == null ? "新会话" : (session?.Str("title") is { Length: > 0 } t ? t : "新会话");
             var tb = K.Text(title, 15, bold: true);
             tb.MaxWidth = 520;
-            if (SessionId == null || session == null) return tb;
-            var b = K.RowBtn(tb, () => SessionActions.Rename(W, session), new Thickness(8, 4, 8, 4));
+            var a = AgentDef;
+            UIElement head = a == null ? tb : K.Row(8, K.Tip(AgentStyle.Badge(a.Str("icon"), a.Str("color"), 20), a.Str("name")), tb);
+            if (SessionId == null || session == null) return head;
+            var b = K.RowBtn(head, () => SessionActions.Rename(W, session), new Thickness(8, 4, 8, 4));
             K.Tip(b, "点击重命名");
             return b;
         }
@@ -106,6 +128,7 @@ internal sealed class ChatPage : Page
             if (s.Model(model) == null) model = s.Models.FirstOrDefault(m => m.Str("kind", "chat") == "chat") is { } m0 ? Ref(m0) : null;
             workers = (PresetWorkers ?? st.LastWorkers).Where(s.Workers.ContainsKey).ToList();
             permission = st.LastPermission;
+            if (PresetAgent != null && s.Agent(PresetAgent) is { } pa) ApplyAgent(pa);
         }
         else
         {
@@ -133,6 +156,8 @@ internal sealed class ChatPage : Page
         s.SessionEvent += OnEvent;
         s.SessionUpdated += OnSessionUpdated;
         s.WorkersChanged += OnWorkersChanged;
+        s.AgentsChanged += OnAgentsChanged;
+        s.ModelsChanged += OnModelsChanged;
         Chat.Message += OnRenderer;
         Chat.Ready += OnReady;
 
@@ -162,6 +187,8 @@ internal sealed class ChatPage : Page
             s.SessionEvent -= OnEvent;
             s.SessionUpdated -= OnSessionUpdated;
             s.WorkersChanged -= OnWorkersChanged;
+            s.AgentsChanged -= OnAgentsChanged;
+            s.ModelsChanged -= OnModelsChanged;
             if (SessionId != null) s.Api.Client.Unsubscribe(SessionId);
         }
         if (W.Chat != null)
@@ -180,32 +207,121 @@ internal sealed class ChatPage : Page
         model = ss.Obj("model");
         permission = ss.Str("permission", "full");
         disabledMcp = ss.Strs("disabled_mcp");
+        agentId = ss["agent_id"] as string;
+        useMemory = ss.Bool("use_memory", true);
+        contributeMemory = ss.Bool("contribute_memory", true);
         busy = ss.Str("status") is "running" or "waiting_confirm";
     }
 
     // ---------------- 对话区 ----------------
 
+    /// <summary>
+    /// 新会话空白页（docs/ui.md 6.1）：顶部智能体选择（默认 Limon + 我能用的），开场白与示例问题，「无痕」开关。
+    /// </summary>
     private void ShowEmpty()
     {
-        var examples = workers.Count > 0
-            ? new[] { "看看这台电脑的磁盘空间", "截个屏告诉我屏幕上有什么", "整理下载文件夹" }
-            : new[] { "帮我写一封请假邮件", "解释一下什么是向量数据库", "把这段话翻译成英文" };
-        var col = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Width = 420 };
-        col.Children.Add(K.Margin(new Image { Source = AppIcon.Image, Width = 44, Height = 44 }, 0, 0, 0, 12));
-        col.Children.Add(K.Margin(new TextBlock { Text = "有什么可以帮你？", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Th.Text, HorizontalAlignment = HorizontalAlignment.Center }, 0, 0, 0, 18));
-        foreach (var ex in examples)
+        var s = S;
+        var a = AgentDef;
+        var root = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Width = 560, Margin = new Thickness(16) };
+
+        // 智能体：可换行的卡片
+        if (s.Agents.Count > 0)
         {
-            var b = K.RowBtn(K.Bar(K.Icon("sparkles", 15, Th.Accent), K.Text(ex, 14), K.Icon("arrowRight", 14, Th.Text3), 10), () =>
+            var wrap = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 22) };
+            wrap.Children.Add(AgentCard(null));
+            foreach (var ag in s.Agents) wrap.Children.Add(AgentCard(ag));
+            root.Children.Add(wrap);
+        }
+
+        UIElement logo = a == null ? new Image { Source = AppIcon.Image, Width = 44, Height = 44 } : AgentStyle.Badge(a.Str("icon"), a.Str("color"), 44);
+        root.Children.Add(K.Margin((FrameworkElement)logo, 0, 0, 0, 12));
+        ((FrameworkElement)logo).HorizontalAlignment = HorizontalAlignment.Center;
+        var greeting = a?.Str("greeting") is { Length: > 0 } g ? g : a == null ? "有什么可以帮你？" : a.Str("name");
+        root.Children.Add(K.Margin(new TextBlock { Text = greeting, FontSize = a?.Str("greeting").Length > 0 ? 15 : 18, FontWeight = a?.Str("greeting").Length > 0 ? FontWeights.Normal : FontWeights.SemiBold, Foreground = Th.Text, HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 480 }, 0, 0, 0, 18));
+
+        var examples = a?.Strs("examples") is { Count: > 0 } ex0 ? ex0
+            : ComputerAllowed && workers.Count > 0 ? new List<string> { "看看这台电脑的磁盘空间", "截个屏告诉我屏幕上有什么", "整理下载文件夹" }
+            : new List<string> { "帮我写一封请假邮件", "解释一下什么是向量数据库", "把这段话翻译成英文" };
+        foreach (var ex in examples.Take(6))
+        {
+            var text = ex;
+            var b = K.RowBtn(K.Bar(K.Icon("sparkles", 15, Th.Accent), K.Text(text, 14), K.Icon("arrowRight", 14, Th.Text3), 10), () =>
             {
-                input.Text = ex;
-                input.CaretIndex = ex.Length;
+                input.Text = text;
+                input.CaretIndex = text.Length;
                 input.Focus();
             }, new Thickness(14, 10, 14, 10));
             b.Background = Th.Bg2;
             b.Margin = new Thickness(0, 0, 0, 8);
-            col.Children.Add(b);
+            b.Width = 420;
+            root.Children.Add(b);
         }
-        chatArea.Child = col;
+
+        // 无痕：这个会话不用、也不写记忆
+        var incognito = K.Switch(!useMemory && !contributeMemory, on =>
+        {
+            useMemory = contributeMemory = !on;
+        });
+        incognito.IsEnabled = MemoryAllowed;
+        var inc = K.Row(8, K.Icon("eyeOff", 15, Th.Text2), K.Text("无痕", 13, Th.Text2), K.Info("无痕会话不读取记忆，也不会写入记忆"), incognito);
+        inc.HorizontalAlignment = HorizontalAlignment.Center;
+        inc.Margin = new Thickness(0, 10, 0, 0);
+        root.Children.Add(inc);
+        chatArea.Child = K.Scroll(root);
+        ((ScrollViewer)chatArea.Child).VerticalAlignment = VerticalAlignment.Center;
+    }
+
+    private FrameworkElement AgentCard(JObj? a)
+    {
+        var selected = (a?.Str("id")) == agentId;
+        UIElement badge = a == null ? new Image { Source = AppIcon.Image, Width = 30, Height = 30 } : AgentStyle.Badge(a.Str("icon"), a.Str("color"), 30);
+        var name = K.Text(a == null ? "Limon" : a.Str("name"), 13, bold: true);
+        var desc = K.Text(a == null ? "默认智能体" : a.Str("description"), 11.5, Th.Text2);
+        var head = K.Row(4, name, a?.Str("scope") == "global" ? K.Chip("系统") : null);
+        var card = K.RowBtn(K.Bar(badge, K.Col(1, head, desc), null, 8), () =>
+        {
+            if (a == null) ClearAgent();
+            else ApplyAgent(a);
+            ShowEmpty();
+        }, new Thickness(10, 8, 10, 8));
+        card.Width = 176;
+        card.Margin = new Thickness(4);
+        card.Background = selected ? Th.Selection : Th.Bg2;
+        card.BorderBrush = selected ? Th.Accent : Brushes.Transparent;
+        card.BorderThickness = new Thickness(1);
+        K.Tip(card, a == null ? "Limon" : a.Str("description").Length > 0 ? a.Str("description") : a.Str("name"));
+        return card;
+    }
+
+    /// <summary>新会话选了智能体：模型、worker、档位换成它的默认值（没设的沿用当前的）</summary>
+    private void ApplyAgent(JObj a)
+    {
+        agentId = a.Str("id");
+        if (a.Obj("model") is { } m && m.Str("model_id").Length > 0) model = Json.O("provider_id", m.Str("provider_id"), "model_id", m.Str("model_id"));
+        if (a["permission"] is string p && p.Length > 0) permission = p;
+        var ws = a.Strs("workers").Where(S.Workers.ContainsKey).ToList();
+        if (ws.Count > 0) workers = ws;
+        if (!ComputerAllowed)
+        {
+            workers = new List<string>();
+            refs.Clear();
+        }
+        if (!MemoryAllowed) useMemory = contributeMemory = false;
+        mcpEnabled = -1;
+        RefreshComposer();
+        RefreshHeader();
+    }
+
+    private void ClearAgent()
+    {
+        agentId = null;
+        var st = Settings.Shared;
+        workers = st.LastWorkers.Where(S.Workers.ContainsKey).ToList();
+        permission = st.LastPermission;
+        useMemory = contributeMemory = true;
+        mcpEnabled = -1;
+        RefreshComposer();
+        RefreshHeader();
     }
 
     private void ShowChat()
@@ -235,13 +351,41 @@ internal sealed class ChatPage : Page
 
     private void PushAll()
     {
-        shown = Math.Min(all.Count, PageSize);
-        Chat.Call("setMessages", Json.A(all.Skip(all.Count - shown)), shown < all.Count);
+        Chat.Call("setMessages", Json.A(all), hasMore);
         Chat.Call("setBusy", busy);
         Chat.Call("setPendingConfirm", session?.Obj("pending_confirm"));
     }
 
-    /// <summary>重新取会话与全部消息（打开会话、解锁后、重连后）</summary>
+    /// <summary>取 before 之前最近的一页消息（按 seq 正序）</summary>
+    private async Task<List<JObj>> FetchPage(string sid, long before)
+    {
+        var list = (await S.Api.GetList($"/api/sessions/{sid}/messages?before_seq={before}&limit={PageSize}")).Objs().ToList();
+        list.Sort((x, y) => x.Long("seq").CompareTo(y.Long("seq")));
+        return list;
+    }
+
+    /// <summary>「加载更早」：往前再翻一页</summary>
+    private async Task LoadEarlier()
+    {
+        var sid = SessionId;
+        if (sid == null || loadingMore || !hasMore || all.Count == 0) return;
+        loadingMore = true;
+        try
+        {
+            var first = all.Where(m => m.Long("seq") > 0).Select(m => m.Long("seq")).DefaultIfEmpty(0).Min();
+            var part = await FetchPage(sid, first);
+            if (SessionId != sid) return;
+            var ids = new HashSet<string>(all.Select(m => m.Str("id")));
+            part = part.Where(m => !ids.Contains(m.Str("id"))).ToList();
+            hasMore = part.Count > 0 && part.Count >= PageSize;
+            all.InsertRange(0, part);
+            Chat.Call("prependMessages", Json.A(part), hasMore);
+        }
+        catch (ApiException e) { W.ShowToast(e.Message); }
+        finally { loadingMore = false; }
+    }
+
+    /// <summary>重新取会话与最新一页消息（打开会话、解锁后、重连后）</summary>
     public void Reload()
     {
         var sid = SessionId;
@@ -251,19 +395,12 @@ internal sealed class ChatPage : Page
             try
             {
                 var ss = await S.Api.Get($"/api/sessions/{sid}");
-                var list = new List<JObj>();
-                long after = 0;
-                for (var page = 0; page < 25; page++)
-                {
-                    var part = (await S.Api.GetList($"/api/sessions/{sid}/messages?after_seq={after}&limit=200")).Objs().ToList();
-                    list.AddRange(part);
-                    if (part.Count < 200) break;
-                    after = part.Last().Long("seq");
-                }
+                var list = await FetchPage(sid, 1L << 50);
                 if (SessionId != sid || W.Current != this) return;
                 TakeSession(ss);
                 S.UpsertSession(ss);
                 all = list;
+                hasMore = list.Count >= PageSize;
                 RememberLastUser();
                 PushWorkers();
                 PushAll();
@@ -305,11 +442,7 @@ internal sealed class ChatPage : Page
                 var m = ev.ObjOrEmpty("message");
                 var i = all.FindIndex(x => x.Str("id") == m.Str("id"));
                 if (i >= 0) all[i] = m;
-                else
-                {
-                    all.Add(m);
-                    shown++;
-                }
+                else all.Add(m);
                 if (m.Str("role") == "user") RememberLastUser();
                 break;
         }
@@ -327,9 +460,32 @@ internal sealed class ChatPage : Page
         panel?.Refresh();
     }
 
+    /// <summary>模型列表到了（解锁后、重连后才取到时）：还没选模型就用第一个</summary>
+    private void OnModelsChanged()
+    {
+        if (model == null || S.Model(model) == null && SessionId == null)
+        {
+            var last = Settings.Shared.LastModel;
+            model = S.Model(last) != null ? last : S.Models.FirstOrDefault(m => m.Str("kind", "chat") == "chat") is { } m0 ? Ref(m0) : model;
+        }
+        RefreshComposer();
+    }
+
+    /// <summary>智能体列表到了（登录后异步取）：新会话页重画选择区，已有会话刷新顶栏徽标</summary>
+    private void OnAgentsChanged()
+    {
+        if (SessionId == null)
+        {
+            if (PresetAgent != null && agentId == null && S.Agent(PresetAgent) is { } pa) ApplyAgent(pa);
+            ShowEmpty();
+        }
+        RefreshHeader();
+    }
+
     private void OnWorkersChanged()
     {
         if (SessionId != null) PushWorkers();
+        else ShowEmpty();
         RefreshWorkers();
         panel?.Refresh();
     }
@@ -376,13 +532,7 @@ internal sealed class ChatPage : Page
                 if (lastUserText != null) Ui.Run(() => SendRaw(lastUserText, lastUserAttachments));
                 break;
             case "loadMore":
-                if (shown < all.Count)
-                {
-                    var take = Math.Min(PageSize, all.Count - shown);
-                    var part = all.Skip(all.Count - shown - take).Take(take);
-                    shown += take;
-                    Chat.Call("prependMessages", Json.A(part), shown < all.Count);
-                }
+                Ui.Run(LoadEarlier);
                 break;
             case "copy":
                 W.ShowToast(Ui.CopyText(m.Str("text")) ? "已复制" : "复制失败");
@@ -455,8 +605,15 @@ internal sealed class ChatPage : Page
             }
         };
 
-        var plus = K.IconBtn("plus", "添加图片或文件", null, 19);
-        plus.Click += (_, _) => PickFiles();
+        var plus = K.IconBtn("plus", "上传文件或从电脑选择", null, 19);
+        plus.Click += (_, _) =>
+        {
+            var m = new ContextMenu { PlacementTarget = plus, Placement = PlacementMode.Top };
+            m.Items.Add(K.Item("上传文件", PickFiles));
+            var online = S.Workers.Values.Any(w => w.Bool("online"));
+            m.Items.Add(K.Item("从电脑选择", PickFromWorker, enabled: ComputerAllowed && online));
+            m.IsOpen = true;
+        };
         sendBtn = new Button { Style = Styles.Get("l.IconBtn"), Width = 34, Height = 34, Padding = new Thickness(0) };
         sendBtn.Click += (_, _) => OnSendClick();
 
@@ -475,7 +632,7 @@ internal sealed class ChatPage : Page
         var box = new Border
         {
             Background = Th.Card, BorderBrush = Th.Sep, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(10, 8, 10, 6), Child = K.Col(4, attachRow, inputRow, toolsRow),
+            Padding = new Thickness(10, 8, 10, 6), Child = K.Col(4, attachRow, refsRow, deliverRow, inputRow, toolsRow),
         };
         queuedHint.Child = K.Muted("排队中：当前这一轮结束后发送", 12);
         queuedHint.Margin = new Thickness(6, 0, 0, 4);
@@ -506,10 +663,11 @@ internal sealed class ChatPage : Page
         K.RefreshDropdown(permBtn);
         RefreshMcpButton();
         RefreshAttachments();
+        RefreshRefs();
         RefreshSend();
     }
 
-    private bool CanSend => input.Text.Trim().Length > 0 && attachments.All(a => !a.Uploading && a.Error == null) && model != null;
+    private bool CanSend => (input.Text.Trim().Length > 0 || attachments.Count > 0 || refs.Count > 0) && attachments.All(a => !a.Uploading && a.Error == null) && model != null;
 
     private void RefreshSend()
     {
@@ -546,13 +704,17 @@ internal sealed class ChatPage : Page
         if (!CanSend) return;
         var text = input.Text.Trim();
         var ids = attachments.Select(a => a.Id).ToList();
+        var sendRefs = refs.Select(r => (object?)r).ToList();
+        var deliver = ids.Count > 0 && deliverOn && deliverWorker != null && workers.Contains(deliverWorker) ? deliverWorker : null;
         input.Text = "";
         attachments.Clear();
+        refs.Clear();
         RefreshAttachments();
-        Ui.Run(() => SendRaw(text, ids, restoreOnError: true));
+        RefreshRefs();
+        Ui.Run(() => SendRaw(text, ids, restoreOnError: true, sendRefs, deliver));
     }
 
-    private async Task SendRaw(string text, List<string> ids, bool restoreOnError = false)
+    private async Task SendRaw(string text, List<string> ids, bool restoreOnError = false, List<object?>? sendRefs = null, string? deliver = null)
     {
         var s = S;
         try
@@ -560,7 +722,9 @@ internal sealed class ChatPage : Page
             if (SessionId == null)
             {
                 // 新会话：先建会话，再发第一条
-                var body = Json.O("model", model, "permission", permission, "workers", Json.A(workers), "disabled_mcp", Json.A(disabledMcp));
+                var body = Json.O("model", model, "permission", permission, "workers", Json.A(workers), "disabled_mcp", Json.A(disabledMcp),
+                    "use_memory", useMemory, "contribute_memory", contributeMemory);
+                if (agentId != null) body["agent_id"] = agentId;
                 var ss = await s.Api.Post("/api/sessions", body);
                 Settings.Shared.LastModel = model;
                 Settings.Shared.LastWorkers = workers;
@@ -577,14 +741,16 @@ internal sealed class ChatPage : Page
                 RefreshHeader();
                 W.RefreshHeader();
             }
-            var m = await s.Api.Post($"/api/sessions/{SessionId}/messages", Json.O("text", text, "attachments", Json.A(ids)));
+            var msg = Json.O("text", text, "attachments", Json.A(ids));
+            if (sendRefs is { Count: > 0 }) msg["refs"] = new JArr(sendRefs);
+            if (deliver != null) msg["deliver_worker"] = deliver;
+            var m = await s.Api.Post($"/api/sessions/{SessionId}/messages", msg);
             lastUserText = text;
             lastUserAttachments = ids;
             if (m.Bool("queued")) queuedHint.Visibility = Visibility.Visible;
             if (!all.Any(x => x.Str("id") == m.Str("id")))
             {
                 all.Add(m);
-                shown++;
                 Chat.Call("upsertMessage", m);
             }
             Chat.Call("scrollToBottom");
@@ -601,6 +767,7 @@ internal sealed class ChatPage : Page
     private void RefreshWorkers()
     {
         workerRow.Children.Clear();
+        workerRow.Visibility = ComputerAllowed ? Visibility.Visible : Visibility.Collapsed;
         var s = S;
         foreach (var id in workers)
         {
@@ -651,6 +818,7 @@ internal sealed class ChatPage : Page
         mcpEnabled = -1;
         RefreshWorkers();
         RefreshMcpButton();
+        RefreshDeliver();
         if (SessionId == null)
         {
             ShowEmpty();
@@ -822,7 +990,7 @@ internal sealed class ChatPage : Page
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
             Multiselect = true, Title = "添加图片或文件",
-            Filter = "图片|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp|全部文件|*.*",
+            Filter = "全部文件|*.*|图片|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp",
         };
         if (dlg.ShowDialog(W) != true) return;
         foreach (var f in dlg.FileNames) AddFile(f);
@@ -851,9 +1019,9 @@ internal sealed class ChatPage : Page
         {
             var fi = new FileInfo(path);
             if (!fi.Exists) return;
-            if (fi.Length > 10 << 20)
+            if (fi.Length > S.MaxUploadBytes)
             {
-                W.ShowToast($"「{fi.Name}」超过 10 MB，不能上传");
+                Dialog.Info("文件太大", $"「{fi.Name}」有 {Fmt.Size(fi.Length)}，超过服务器允许的单个附件上限 {Fmt.Size(S.MaxUploadBytes)}。");
                 return;
             }
             data = File.ReadAllBytes(path);
@@ -915,7 +1083,11 @@ internal sealed class ChatPage : Page
         {
             try
             {
-                var r = await S.Api.Upload(name, mime, data);
+                var r = await S.Api.Upload(name, mime, data, (sent, total) =>
+                {
+                    a.Sent = sent;
+                    if (a.Uploading) RefreshAttachments();
+                });
                 a.Id = r.Str("id");
             }
             catch (ApiException e)
@@ -941,7 +1113,15 @@ internal sealed class ChatPage : Page
                 : new Border { Height = 48, MaxWidth = 180, CornerRadius = new CornerRadius(8), Background = Th.Bg2, Padding = new Thickness(8, 0, 8, 0), Child = K.Row(6, K.Icon("file", 16, Th.Text2), K.Col(0, K.Text(a.Name, 12), K.Muted(Fmt.Size(a.Size), 11))) };
         var g = new Grid { Margin = new Thickness(0, 0, 8, 0) };
             g.Children.Add(preview);
-            if (a.Uploading) g.Children.Add(new Border { Background = Th.Scrim, CornerRadius = new CornerRadius(8), Child = K.Spinner(16, Brushes.White) });
+            if (a.Uploading)
+            {
+                var pct = a.Size > 0 ? (int)Math.Min(100, a.Sent * 100 / a.Size) : 0;
+                g.Children.Add(new Border
+                {
+                    Background = Th.Scrim, CornerRadius = new CornerRadius(8),
+                    Child = new TextBlock { Text = pct + "%", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+                });
+            }
             if (a.Error != null) g.Children.Add(new Border { BorderBrush = Th.Danger, BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(8) });
             var x = K.IconBtn("close", "移除", () =>
             {
@@ -958,11 +1138,94 @@ internal sealed class ChatPage : Page
             if (a.Error != null) K.Tip(g, a.Error);
             attachRow.Children.Add(g);
         }
+        RefreshDeliver();
+    }
+
+    // ---------- 引用 worker 上的文件、附件转存 ----------
+
+    private void PickFromWorker()
+    {
+        var picked = FileBrowser.Pick(W, S, workers);
+        if (picked == null || picked.Count == 0) return;
+        foreach (var r in picked)
+        {
+            if (refs.Any(x => x.Str("worker_id") == r.Str("worker_id") && x.Str("path") == r.Str("path"))) continue;
+            refs.Add(r);
+        }
+        // 被引用的电脑加入会话引用（服务器发消息时也会自动加）
+        var add = picked.Select(r => r.Str("worker_id")).Where(id => !workers.Contains(id)).Distinct().ToList();
+        if (add.Count > 0) SetWorkers(workers.Concat(add).ToList());
+        RefreshRefs();
+        RefreshSend();
+    }
+
+    private void RefreshRefs()
+    {
+        refsRow.Children.Clear();
+        refsRow.Visibility = refs.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var r in refs.ToList())
+        {
+            var rr = r;
+            var path = r.Str("path");
+            var x = K.IconBtn("close", "移除", () =>
+            {
+                refs.Remove(rr);
+                RefreshRefs();
+                RefreshSend();
+            }, 11);
+            x.Padding = new Thickness(2);
+            var chip = new Border
+            {
+                Background = Th.Bg2, CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 3, 4, 3), Margin = new Thickness(0, 0, 6, 4), MaxWidth = 360,
+                Child = K.Bar(K.Row(5, K.Icon(r.Bool("is_dir") ? "folder" : "file", 13, Th.Text2), K.Text(S.WorkerName(r.Str("worker_id")), 12.5, Th.Text2)),
+                    K.Tip(K.Text(path, 12.5), path), x, 5),
+            };
+            refsRow.Children.Add(chip);
+        }
+    }
+
+    /// <summary>有附件、且会话引用了 worker 时：「同时存到 [电脑]」开关（docs/ui.md 6.2）</summary>
+    private void RefreshDeliver()
+    {
+        var targets = workers.Where(S.Workers.ContainsKey).ToList();
+        if (attachments.Count == 0 || targets.Count == 0 || !ComputerAllowed)
+        {
+            deliverRow.Content = null;
+            return;
+        }
+        if (deliverWorker == null || !targets.Contains(deliverWorker)) deliverWorker = targets[0];
+        var sw = K.Switch(deliverOn, on => deliverOn = on);
+        UIElement target = targets.Count == 1
+            ? K.Text(S.WorkerName(deliverWorker), 13)
+            : K.Dropdown(() => K.Text(S.WorkerName(deliverWorker!), 13), () =>
+            {
+                var m = new ContextMenu();
+                foreach (var id in targets) m.Items.Add(K.Item(S.WorkerName(id), () =>
+                {
+                    deliverWorker = id;
+                    RefreshDeliver();
+                }, id == deliverWorker));
+                return m;
+            });
+        var row = K.Row(8, sw, K.Text("同时存到", 13, Th.Text2), target, K.Info("把这条消息的附件原样存到那台电脑的「下载\\Limon」文件夹"));
+        row.Margin = new Thickness(2, 0, 0, 6);
+        deliverRow.Content = row;
     }
 
     // ---------- 给会话设置面板用 ----------
 
     public List<string> Workers => workers;
+    public bool UseMemory => useMemory;
+    public bool ContributeMemory => contributeMemory;
+
+    /// <summary>会话设置面板里的「使用记忆」「贡献记忆」</summary>
+    public void SetMemory(bool use, bool contribute)
+    {
+        useMemory = use;
+        contributeMemory = contribute;
+        if (SessionId != null) Patch(Json.O("use_memory", use, "contribute_memory", contribute));
+        else ShowEmpty();
+    }
     public JObj? ModelRef => model;
     public string Permission => permission;
 }
@@ -989,8 +1252,9 @@ internal sealed class SessionSettingsPanel : Border
         if (s == null) return;
         col.Children.Clear();
         col.Children.Add(K.Text("引用的 Worker", 13, Th.Text2, bold: true));
-        if (s.Workers.Count == 0) col.Children.Add(K.Margin(K.Muted("没有分配给你的 worker", 13), 0, 6, 0, 0));
-        foreach (var w in s.Workers.Values.OrderByDescending(v => v.Bool("online")).ThenBy(v => v.Str("name")))
+        if (!page.ComputerAllowed) col.Children.Add(K.Margin(K.Muted("这个智能体关闭了「操作电脑」能力", 13), 0, 6, 0, 0));
+        else if (s.Workers.Count == 0) col.Children.Add(K.Margin(K.Muted("没有分配给你的 worker", 13), 0, 6, 0, 0));
+        foreach (var w in page.ComputerAllowed ? s.Workers.Values.OrderByDescending(v => v.Bool("online")).ThenBy(v => v.Str("name")) : Enumerable.Empty<JObj>())
         {
             var id = w.Str("id");
             var on = w.Bool("online");
@@ -1036,6 +1300,14 @@ internal sealed class SessionSettingsPanel : Border
             });
             col.Children.Add(rb);
         }
+
+        col.Children.Add(K.Margin(K.Text("记忆", 13, Th.Text2, bold: true), 0, 18, 0, 6));
+        var useSw = K.Switch(page.UseMemory, on => page.SetMemory(on, page.ContributeMemory));
+        var contribSw = K.Switch(page.ContributeMemory, on => page.SetMemory(page.UseMemory, on));
+        useSw.IsEnabled = contribSw.IsEnabled = page.MemoryAllowed;
+        col.Children.Add(K.Margin(K.Bar(null, K.Row(6, K.Text("使用记忆", 13), K.Info("这个会话读取记忆索引、能用记忆工具")), useSw), 0, 4, 0, 4));
+        col.Children.Add(K.Margin(K.Bar(null, K.Row(6, K.Text("贡献记忆", 13), K.Info("这个会话能写记忆，后台整理也会读它")), contribSw), 0, 4, 0, 4));
+        if (!page.MemoryAllowed) col.Children.Add(K.Muted("这个智能体关闭了记忆能力", 12));
 
         col.Children.Add(K.Margin(K.Text("MCP", 13, Th.Text2, bold: true), 0, 18, 0, 6));
         var mcpHost = new StackPanel();
