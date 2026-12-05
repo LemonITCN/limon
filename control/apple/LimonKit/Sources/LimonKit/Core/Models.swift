@@ -30,6 +30,9 @@ public struct Me: Codable, Equatable {
     public var security: SecurityInfo
     public var locked: Bool
     public var mustChangePassword: Bool?
+    public var tokenId: String?
+    /// 单个附件上限（MB）
+    public var maxUploadMb: Int64?
 }
 
 public struct LoginResult: Codable {
@@ -235,6 +238,9 @@ public struct Session: Codable, Identifiable, Equatable {
     public var updatedAt: Int64
     public var lastMessagePreview: String?
     public var pendingConfirm: ConfirmInfo?
+    public var agentId: String?
+    public var useMemory: Bool?
+    public var contributeMemory: Bool?
 }
 
 public struct AttachmentInfo: Codable, Equatable, Identifiable {
@@ -374,4 +380,165 @@ public struct UpdateLatest: Codable {
     public var files: [UpdateFile]?
     public var sumsUrl: String?
     public var sigUrl: String?
+}
+
+// MARK: 智能体、Skills、记忆、文件（docs/api.md 11–12）
+
+public struct Capabilities: Codable, Equatable {
+    public var computer = true
+    public var web = true
+    public var draw = true
+    public var memory = true
+    public init() {}
+}
+
+/// AgentInput：POST / PUT 用。`mcp` / `skills` 为 nil 表示「全部」。
+public struct AgentInput: Codable, Equatable {
+    public var name = ""
+    public var icon = "bot"
+    public var color = "lemon"
+    public var description = ""
+    public var prompt = ""
+    public var model: ModelRef?
+    public var permission: Permission?
+    public var capabilities = Capabilities()
+    public var mcp: [String]?
+    public var skills: [String]?
+    public var workers: [String] = []
+    public var greeting = ""
+    public var examples: [String] = []
+    public var allUsers = true
+    public var users: [String] = []
+    public init() {}
+
+    enum CodingKeys: String, CodingKey { case name, icon, color, description, prompt, model, permission, capabilities, mcp, skills, workers, greeting, examples, allUsers, users }
+
+    // nil 也要编码成 null（「全部」），不能省略
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(icon, forKey: .icon)
+        try c.encode(color, forKey: .color)
+        try c.encode(description, forKey: .description)
+        try c.encode(prompt, forKey: .prompt)
+        try c.encode(model, forKey: .model)
+        try c.encode(permission, forKey: .permission)
+        try c.encode(capabilities, forKey: .capabilities)
+        try c.encode(mcp, forKey: .mcp)
+        try c.encode(skills, forKey: .skills)
+        try c.encode(workers, forKey: .workers)
+        try c.encode(greeting, forKey: .greeting)
+        try c.encode(examples, forKey: .examples)
+        try c.encode(allUsers, forKey: .allUsers)
+        try c.encode(users, forKey: .users)
+    }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        icon = (try? c.decode(String.self, forKey: .icon)) ?? ""
+        color = (try? c.decode(String.self, forKey: .color)) ?? ""
+        description = (try? c.decode(String.self, forKey: .description)) ?? ""
+        prompt = (try? c.decode(String.self, forKey: .prompt)) ?? ""
+        model = try? c.decode(ModelRef.self, forKey: .model)
+        permission = try? c.decode(Permission.self, forKey: .permission)
+        capabilities = (try? c.decode(Capabilities.self, forKey: .capabilities)) ?? Capabilities()
+        mcp = try? c.decode([String].self, forKey: .mcp)
+        skills = try? c.decode([String].self, forKey: .skills)
+        workers = (try? c.decode([String].self, forKey: .workers)) ?? []
+        greeting = (try? c.decode(String.self, forKey: .greeting)) ?? ""
+        examples = (try? c.decode([String].self, forKey: .examples)) ?? []
+        allUsers = (try? c.decode(Bool.self, forKey: .allUsers)) ?? true
+        users = (try? c.decode([String].self, forKey: .users)) ?? []
+    }
+}
+
+public struct AgentDef: Decodable, Identifiable, Equatable {
+    public var id: String
+    public var scope: String
+    public var input: AgentInput
+    public var editable: Bool
+    public var updatedAt: Int64
+    enum K: String, CodingKey { case id, scope, editable, updatedAt }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        scope = (try? c.decode(String.self, forKey: .scope)) ?? "user"
+        editable = (try? c.decode(Bool.self, forKey: .editable)) ?? false
+        updatedAt = (try? c.decode(Int64.self, forKey: .updatedAt)) ?? 0
+        input = try AgentInput(from: d)
+    }
+    public var isSystem: Bool { scope == "global" }
+}
+
+public struct SkillFileInfo: Codable, Equatable, Identifiable {
+    public var path: String
+    public var size: Int64
+    public var id: String { path }
+}
+
+public struct Skill: Decodable, Identifiable, Equatable {
+    public var id: String
+    public var scope: String
+    public var name: String
+    public var title: String?
+    public var description: String?
+    public var body: String?
+    public var files: [SkillFileInfo]
+    public var enabled: Bool
+    public var editable: Bool
+    public var isSystem: Bool { scope == "global" }
+}
+
+public struct SkillInput: Encodable {
+    public var name: String
+    public var title: String
+    public var description: String
+    public var body: String
+}
+
+public struct MemoryItem: Codable, Identifiable, Equatable {
+    public var id: String
+    public var type: String
+    public var title: String
+    public var content: String?
+    public var agentId: String?
+    public var pinned: Bool?
+    public var source: String
+    public var sessionId: String?
+    public var createdAt: Int64
+    public var updatedAt: Int64
+}
+
+public struct MemorySettingsInfo: Codable, Equatable {
+    public var auto: Bool
+    public var background: Bool
+    public var serverEnabled: Bool?
+    public var serverBackground: Bool?
+}
+
+public struct FsEntry: Codable, Identifiable, Equatable {
+    public var name: String
+    public var path: String
+    public var isDir: Bool
+    public var size: Int64?
+    public var modified: Int64?
+    public var isDrive: Bool?
+    public var id: String { path }
+}
+
+public struct FsListing: Codable {
+    public var path: String
+    public var parent: String?
+    public var entries: [FsEntry]
+    public var truncated: Bool?
+    public var home: String?
+}
+
+/// 引用的 worker 文件 / 文件夹。
+public struct FileRef: Codable, Hashable, Identifiable {
+    public var workerId: String
+    public var path: String
+    public var isDir: Bool
+    public var id: String { workerId + ":" + path }
 }

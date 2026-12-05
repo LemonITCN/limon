@@ -21,6 +21,15 @@ struct SettingsView: View {
         PageScroll {
             account
             security
+            Card("智能体与记忆") {
+                NavigationLink { AgentsView() } label: { CardRow(icon: .bot, title: "智能体", subtitle: "选一个开新会话，或自己定制") { Chevron() } }.buttonStyle(.plain)
+                RowDivider()
+                NavigationLink { SkillsView() } label: { CardRow(icon: .sparkle, title: "Skills", subtitle: "可复用的做事说明") { Chevron() } }.buttonStyle(.plain)
+                RowDivider()
+                NavigationLink { MemoriesView() } label: { CardRow(icon: .brain, title: "记忆") { Chevron() } }.buttonStyle(.plain)
+                RowDivider()
+                NavigationLink { InstructionsView() } label: { CardRow(icon: .file, title: "指令", subtitle: "每次对话都会带上") { Chevron() } }.buttonStyle(.plain)
+            }
             Card("MCP 插件") {
                 NavigationLink { MyMcpView() } label: { CardRow(icon: .puzzle, title: "MCP 插件", subtitle: "服务器提供的与我的") { Chevron() } }
                     .buttonStyle(.plain)

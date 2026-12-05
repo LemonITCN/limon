@@ -9,6 +9,7 @@ struct SessionRow: View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
+                    if let ag = store.agent(s.agentId) { AgentBadge(icon: ag.input.icon, color: ag.input.color, size: 16) }
                     if s.pinned { Icon(.pin, size: 12).foregroundColor(LC.text2) }
                     if s.source == "task" { Icon(.clock, size: 12).foregroundColor(LC.text2) }
                     Text(s.title.isEmpty ? "新会话" : s.title)

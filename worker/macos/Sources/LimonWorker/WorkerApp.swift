@@ -109,7 +109,7 @@ struct OnboardingView: View {
         }
         .padding(22)
         .frame(width: 440, height: 480)
-        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in m.refreshPermissions() }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in Task { await m.refresh() } }
     }
 }
 

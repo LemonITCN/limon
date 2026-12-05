@@ -137,6 +137,11 @@ final class WorkerModel: ObservableObject {
         hasGui = o["has_gui"] as? Bool ?? true
         dataDir = o["data_dir"] as? String ?? ""
         let live = o["live"] as? [String: Any]
+        // 授权状态由 worker 进程自己报（服务在跑时取它的，否则取命令行这次查的）
+        if let p = (live?["permissions"] as? [String: Any]) ?? (o["permissions"] as? [String: Any]) {
+            screenOK = p["screen_recording"] as? Bool ?? screenOK
+            axOK = p["accessibility"] as? Bool ?? axOK
+        }
         let st = live?["status"] as? [String: Any]
         connected = st?["connected"] as? Bool ?? false
         lastError = st?["last_error"] as? String ?? ""
@@ -147,10 +152,9 @@ final class WorkerModel: ObservableObject {
             let l = await CLI.run(["mcp", "list", "--json"])
             items = (try? JSONSerialization.jsonObject(with: Data(l.out.utf8)) as? [[String: Any]]) ?? []
         }
-        let cache = loadCache()
         mcp = items.map { x in
             let id = x["id"] as? String ?? ""
-            let c = cache[id] ?? [:]
+            let c = x
             func kv(_ k: String) -> [(String, String)] {
                 ((c[k] as? [[String: Any]]) ?? []).map { ($0["key"] as? String ?? "", $0["value"] as? String ?? "") }
             }
@@ -161,15 +165,6 @@ final class WorkerModel: ObservableObject {
                            tools: (x["tools"] as? Int) ?? ((x["tools"] as? [Any])?.count ?? 0),
                            env: kv("env"), headers: kv("headers"), cwd: c["cwd"] as? String ?? "", trusted: c["trusted"] as? Bool ?? (x["trusted"] as? Bool ?? false))
         }
-    }
-
-    /// 本机 MCP 缓存（limon-worker 维护，编辑时补齐环境变量、请求头等字段）
-    func loadCache() -> [String: [String: Any]] {
-        guard !dataDir.isEmpty, let d = try? Data(contentsOf: URL(fileURLWithPath: dataDir).appendingPathComponent("mcp.json")),
-              let l = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { return [:] }
-        var out: [String: [String: Any]] = [:]
-        for x in l { if let id = x["id"] as? String { out[id] = x } }
-        return out
     }
 
     func show(_ s: String, error: Bool = false) {
@@ -230,18 +225,25 @@ final class WorkerModel: ObservableObject {
         return await exec(a)
     }
 
-    /// limon-worker 没有 mcp edit 子命令：先删再加（ID 会变）。
+    /// limon-worker mcp edit：按 ID 改（只改给出的项；环境变量、请求头给了就整体替换）。
     func edit(_ old: McpItem, _ f: McpForm) async -> Bool {
-        busy = true
-        let r = await CLI.run(["mcp", "rm", old.id])
-        busy = false
-        if !r.ok {
-            show(r.message, error: true)
-            return false
+        var a = ["mcp", "edit", old.id]
+        let n = f.name.trimmingCharacters(in: .whitespaces)
+        if n != old.name { a += ["--rename", n] }
+        if f.transport == "http" {
+            a += ["--url", f.url.trimmingCharacters(in: .whitespaces)]
+            for h in f.headers where !h.key.isEmpty { a += ["--header", "\(h.key)=\(h.value)"] }
+        } else {
+            for e in f.env where !e.key.isEmpty { a += ["--env", "\(e.key)=\(e.value)"] }
+            a += ["--cwd", f.cwd]
         }
-        let ok = await add(f)
-        if ok && !old.enabled { await exec(["mcp", "disable", f.name]) }
-        return ok
+        a += ["--trusted", f.trusted ? "true" : "false"]
+        if f.transport != "http" {
+            a.append("--")
+            a.append(f.command.trimmingCharacters(in: .whitespaces))
+            a += f.args.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        return await exec(a)
     }
 
     func logs() async -> String {

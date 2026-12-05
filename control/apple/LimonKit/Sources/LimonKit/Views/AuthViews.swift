@@ -305,7 +305,7 @@ struct UnlockView: View {
     @FocusState var focus: Bool
 
     var canBio: Bool {
-        store.me?.security.launchMethod == "biometric" && store.creds?.bioKeyData != nil && store.creds?.bioKeyId != nil && store.creds?.tokenId != nil && Biometric.available
+        store.me?.security.launchMethod == "biometric" && store.creds?.bioKeyData != nil && store.creds?.bioKeyId != nil && Biometric.available
     }
 
     var body: some View {
@@ -368,14 +368,20 @@ struct UnlockView: View {
     }
 
     func bio() {
-        guard let api = store.api, let c = store.creds, let keyId = c.bioKeyId, let data = c.bioKeyData, let tid = c.tokenId, !busy else { return }
+        guard let api = store.api, let c = store.creds, let keyId = c.bioKeyId, let data = c.bioKeyData, !busy else { return }
         error = nil
         busy = true
         Task {
             defer { busy = false }
             do {
-                struct Ch: Decodable { var nonce: String }
+                struct Ch: Decodable { var nonce: String; var tokenId: String? }
                 let ch: Ch = try await api.call("POST", "/api/auth/unlock/challenge")
+                // 挑战里带回当前令牌 ID（锁定时也能拿到）
+                guard let tid = ch.tokenId ?? store.me?.tokenId ?? c.tokenId, !tid.isEmpty else {
+                    self.error = "取不到本机的登录信息，请改用验证码"
+                    useCode = true
+                    return
+                }
                 let msg = unlockMessage(tokenId: tid, nonce: ch.nonce)
                 let sig: Data
                 do {

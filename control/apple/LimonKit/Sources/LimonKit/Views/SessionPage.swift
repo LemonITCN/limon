@@ -81,10 +81,17 @@ struct SessionPage: View {
         #if os(iOS)
         ToolbarItem(placement: .principal) {
             Button { if let s = m.session { renaming = s } } label: {
-                Text(m.title).font(.system(size: 16, weight: .semibold)).foregroundColor(LC.text).lineLimit(1)
+                HStack(spacing: 6) {
+                    if let a = m.agent { AgentBadge(icon: a.input.icon, color: a.input.color, size: 20) }
+                    Text(m.title).font(.system(size: 16, weight: .semibold)).foregroundColor(LC.text).lineLimit(1)
+                }
             }
             .buttonStyle(.plain)
             .disabled(m.session == nil)
+        }
+        #else
+        ToolbarItem(placement: .navigation) {
+            if let a = m.agent { AgentBadge(icon: a.input.icon, color: a.input.color, size: 22).help(a.input.name) }
         }
         #endif
         ToolbarItemGroup(placement: .primaryAction) {
@@ -104,33 +111,57 @@ struct SessionPage: View {
         }
     }
 
+    /// 新会话空白页：智能体选择、开场白与示例问题、无痕开关（docs/ui.md 6.1）。
     var examples: some View {
-        let list = m.workers.isEmpty
-            ? ["用通俗的话解释一下什么是 TLS 证书指纹", "帮我写一封简短的请假邮件", "用 Python 写一个批量重命名文件的脚本"]
-            : ["看看这台电脑的磁盘空间", "截个屏告诉我屏幕上有什么", "整理下载文件夹"]
-        return VStack(spacing: 14) {
-            Logo(size: 48).opacity(0.9)
-            Text(m.workers.isEmpty ? "有什么可以帮你？" : "让 Worker 帮你做点什么").font(.lcTitle).foregroundColor(LC.text)
-            VStack(spacing: 8) {
-                ForEach(list, id: \.self) { e in
-                    Button { m.text = e } label: {
-                        HStack {
-                            Text(e).font(.lcBody).foregroundColor(LC.text).multilineTextAlignment(.leading)
-                            Spacer()
-                            Icon(.arrowUp, size: 14).rotationEffect(.degrees(45)).foregroundColor(LC.text2)
+        let a = m.agent
+        let list: [String] = {
+            if let a, !a.input.examples.isEmpty { return Array(a.input.examples.prefix(6)) }
+            return m.workers.isEmpty
+                ? ["用通俗的话解释一下什么是 TLS 证书指纹", "帮我写一封简短的请假邮件", "用 Python 写一个批量重命名文件的脚本"]
+                : ["看看这台电脑的磁盘空间", "截个屏告诉我屏幕上有什么", "整理下载文件夹"]
+        }()
+        let greeting = a.map { $0.input.greeting.isEmpty ? $0.input.name : $0.input.greeting } ?? (m.workers.isEmpty ? "有什么可以帮你？" : "让 Worker 帮你做点什么")
+        return ScrollView {
+            VStack(spacing: 16) {
+                AgentPicker(m: m)
+                Spacer(minLength: 12)
+                if let a { AgentBadge(icon: a.input.icon, color: a.input.color, size: 48) } else { Logo(size: 48).opacity(0.9) }
+                Text(greeting).font(.lcTitle).foregroundColor(LC.text).multilineTextAlignment(.center)
+                VStack(spacing: 8) {
+                    ForEach(list, id: \.self) { e in
+                        Button { m.text = e } label: {
+                            HStack {
+                                Text(e).font(.lcBody).foregroundColor(LC.text).multilineTextAlignment(.leading)
+                                Spacer()
+                                Icon(.arrowUp, size: 14).rotationEffect(.degrees(45)).foregroundColor(LC.text2)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .background(RoundedRectangle(cornerRadius: LC.cardRadius).fill(LC.bg2))
+                            .overlay(RoundedRectangle(cornerRadius: LC.cardRadius).stroke(LC.separator, lineWidth: 1))
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .background(RoundedRectangle(cornerRadius: LC.cardRadius).fill(LC.bg2))
-                        .overlay(RoundedRectangle(cornerRadius: LC.cardRadius).stroke(LC.separator, lineWidth: 1))
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: 420)
+                if a?.input.capabilities.memory ?? true {
+                    Toggle(isOn: Binding(get: { m.incognito }, set: { m.incognito = $0 })) {
+                        HStack(spacing: 6) {
+                            Icon(.eye, size: 14)
+                            Text("无痕").font(.lcBody)
+                        }
+                    }
+                    .toggleStyle(.switch)
+                    .tint(LC.accent)
+                    .fixedSize()
+                    .help("不使用、也不写入记忆")
                 }
             }
-            .frame(maxWidth: 420)
+            .padding(24)
+            .frame(maxWidth: .infinity)
         }
-        .padding(24)
+        .background(LC.bg)
     }
 
     func handleDrop(_ providers: [NSItemProvider]) {
@@ -158,7 +189,7 @@ struct SessionSettingsPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Card("引用的 Worker") { WorkerPickerList(m: m) }
+                if m.computerAllowed { Card("引用的 Worker") { WorkerPickerList(m: m) } }
                 Card("模型") { ModelPickerList(m: m, onPick: {}) }
                 Card("权限档位") {
                     ForEach(Array(Permission.allCases.enumerated()), id: \.element) { i, p in
@@ -172,10 +203,70 @@ struct SessionSettingsPanel: View {
                     }
                 }
                 Card("MCP") { McpPanelList(m: m) }
+                if m.agent?.input.capabilities.memory ?? true {
+                    Card("记忆") {
+                        memToggle("使用记忆", "对话里带上记忆、可以查记忆", m.useMemory) { m.session == nil ? (m.useMemory = $0) : m.setUseMemory($0) }
+                        RowDivider()
+                        memToggle("贡献记忆", "这个会话可以写入记忆、参与后台整理", m.contributeMemory) { m.session == nil ? (m.contributeMemory = $0) : m.setContributeMemory($0) }
+                    }
+                }
             }
             .padding(16)
         }
         .lcPage()
         .task { await m.loadMcp() }
+    }
+
+    func memToggle(_ t: String, _ sub: String, _ v: Bool, _ set: @escaping (Bool) -> Void) -> some View {
+        Toggle(isOn: Binding(get: { v }, set: set)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(t).font(.lcBody)
+                Text(sub).font(.lcSmall).foregroundColor(LC.text2)
+            }
+        }
+        .toggleStyle(.switch).tint(LC.accent)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+}
+
+/// 新会话顶部的智能体选择（默认「Limon」+ 我能用的智能体）。
+struct AgentPicker: View {
+    @EnvironmentObject var store: AppStore
+    @ObservedObject var m: SessionModel
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                item(nil)
+                ForEach(store.agents) { a in item(a) }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+        }
+        .frame(maxWidth: 720)
+        .task { if store.agents.isEmpty { await store.loadAgents() } }
+    }
+
+    func item(_ a: AgentDef?) -> some View {
+        let on = m.agentId == a?.id
+        return Button { m.selectAgent(a) } label: {
+            HStack(spacing: 8) {
+                if let a { AgentBadge(icon: a.input.icon, color: a.input.color, size: 30) } else { Logo(size: 30) }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(a?.input.name ?? "Limon").font(.system(size: 13, weight: .semibold)).foregroundColor(LC.text).lineLimit(1)
+                        if a?.isSystem == true { Tag(text: "系统") }
+                    }
+                    Text(a.map { $0.input.description.isEmpty ? " " : $0.input.description } ?? "默认智能体")
+                        .font(.lcSmall).foregroundColor(LC.text2).lineLimit(1)
+                }
+                .frame(maxWidth: 150, alignment: .leading)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: LC.cardRadius).fill(on ? LC.lemon.opacity(0.18) : LC.bg2))
+            .overlay(RoundedRectangle(cornerRadius: LC.cardRadius).stroke(on ? LC.accent : LC.separator, lineWidth: on ? 1.5 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

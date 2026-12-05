@@ -10,6 +10,7 @@ public struct PendingAttachment: Identifiable, Equatable {
     public var size: Int
     public var preview: Data?
     public var state: State
+    public var progress: Double = 0
     var isImage: Bool { mime.hasPrefix("image/") }
 }
 
@@ -38,9 +39,17 @@ public final class SessionModel: ObservableObject {
     @Published public var mcpGroups: [McpGroup] = []
     @Published public var mcpLoading = false
     @Published public var isEmpty = true
+    /// 新会话选的智能体（nil = 默认智能体 Limon）
+    @Published public var agentId: String?
+    @Published public var useMemory = true
+    @Published public var contributeMemory = true
+    /// 输入框上方的电脑文件引用
+    @Published public var refs: [FileRef] = []
+    /// 「同时存到」哪台电脑（nil = 不存）
+    @Published public var deliverWorker: String?
     let bridge = RendererBridge()
     var all: [[String: Any]] = []
-    var shown = 0
+    var hasMore = false
     var loaded = false
     var loading = false
     var lastUser: (String, [String])?
@@ -75,6 +84,44 @@ public final class SessionModel: ObservableObject {
         permission = s.permission
         disabledMcp = s.disabledMcp
         busy = s.status == "running" || s.status == "waiting_confirm"
+        agentId = s.agentId
+        useMemory = s.useMemory ?? true
+        contributeMemory = s.contributeMemory ?? true
+    }
+
+    /// 当前会话 / 新会话所属的智能体定义。
+    public var agent: AgentDef? { agentId.flatMap { id in store.agents.first { $0.id == id } } }
+
+    /// 智能体关闭了「操作电脑」时不显示 worker。
+    public var computerAllowed: Bool { agent?.input.capabilities.computer ?? true }
+
+    /// 新会话选智能体：套用它的默认值（没设的沿用上次）。
+    public func selectAgent(_ a: AgentDef?) {
+        guard session == nil else { return }
+        agentId = a?.id
+        let p = store.prefs
+        if let a {
+            model = a.input.model ?? p.lastModel ?? model
+            permission = a.input.permission ?? p.lastPermission
+            workers = a.input.capabilities.computer ? (a.input.workers.isEmpty ? p.lastWorkers.filter { id in store.workers.contains { $0.id == id } } : a.input.workers) : []
+            if !a.input.capabilities.memory {
+                useMemory = false
+                contributeMemory = false
+            }
+        } else {
+            model = p.lastModel
+            permission = p.lastPermission
+            workers = p.lastWorkers.filter { id in store.workers.contains { $0.id == id } }
+        }
+        Task { await loadMcp() }
+    }
+
+    public var incognito: Bool {
+        get { !useMemory && !contributeMemory }
+        set {
+            useMemory = !newValue
+            contributeMemory = !newValue
+        }
     }
 
     func fetchSession(id: String) {
@@ -119,28 +166,22 @@ public final class SessionModel: ObservableObject {
         }
     }
 
-    /// 重新取全部消息（打开会话、重连后）。服务器只能按 seq 往后翻，所以一次取完，先显示最近 200 条。
+    static let page = 200
+
+    /// 重新取最近的消息（打开会话、重连后），更早的用 before_seq 往前翻。
     func reload() {
         guard let api = store.api, let sid = session?.id, !loading else { return }
         loading = true
         Task {
             defer { loading = false }
-            var out: [[String: Any]] = []
-            var after: Int64 = 0
             do {
-                while true {
-                    let s = try await api.raw("GET", "/api/sessions/\(sid)/messages?after_seq=\(after)&limit=1000")
-                    let page = (parseJSON(s) as? [[String: Any]]) ?? []
-                    out += page
-                    if page.count < 1000 { break }
-                    after = (page.last?["seq"] as? NSNumber)?.int64Value ?? after
-                }
+                let s = try await api.raw("GET", "/api/sessions/\(sid)/messages?before_seq=\(Int64.max)&limit=\(Self.page)")
+                all = (parseJSON(s) as? [[String: Any]]) ?? []
             } catch {
                 store.showToast(APIError.from(error).message)
                 return
             }
-            all = out
-            shown = min(200, all.count)
+            hasMore = all.count >= Self.page
             loaded = true
             isEmpty = all.isEmpty
             scanLastUser()
@@ -156,18 +197,24 @@ public final class SessionModel: ObservableObject {
     }
 
     func pushMessages() {
-        let visible = Array(all.suffix(shown))
-        bridge.call("setMessages", toJSON(visible), shown < all.count ? "true" : "false")
+        bridge.call("setMessages", toJSON(all), hasMore ? "true" : "false")
         bridge.call("setBusy", busy ? "true" : "false")
     }
 
+    var loadingMore = false
+
     func loadMore() {
-        guard shown < all.count else { return }
-        let n = min(200, all.count - shown)
-        let start = all.count - shown - n
-        let chunk = Array(all[start..<(start + n)])
-        shown += n
-        bridge.call("prependMessages", toJSON(chunk), shown < all.count ? "true" : "false")
+        guard hasMore, !loadingMore, let api = store.api, let sid = session?.id else { return }
+        let first = (all.first?["seq"] as? NSNumber)?.int64Value ?? Int64.max
+        loadingMore = true
+        Task {
+            defer { loadingMore = false }
+            guard let s = try? await api.raw("GET", "/api/sessions/\(sid)/messages?before_seq=\(first)&limit=\(Self.page)") else { return }
+            let chunk = (parseJSON(s) as? [[String: Any]]) ?? []
+            hasMore = chunk.count >= Self.page
+            all = chunk + all
+            bridge.call("prependMessages", toJSON(chunk), hasMore ? "true" : "false")
+        }
     }
 
     func pushWorkers() {
@@ -225,7 +272,6 @@ public final class SessionModel: ObservableObject {
             all[i] = m
         } else {
             all.append(m)
-            shown += 1
         }
         if (m["role"] as? String) == "user" {
             let ids = ((m["attachments"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }
@@ -296,14 +342,16 @@ public final class SessionModel: ObservableObject {
         let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let ready = attachments.allSatisfy { if case .done = $0.state { return true } else { return false } }
         let hasAtt = attachments.contains { if case .done = $0.state { return true } else { return false } }
-        return (hasText || hasAtt) && ready && !sending
+        return (hasText || hasAtt || !refs.isEmpty) && ready && !sending
     }
 
     public func send() {
         guard canSend else { return }
         let t = text
         let ids = attachments.compactMap { a -> String? in if case let .done(i) = a.state { return i.id } else { return nil } }
-        Task { await send(text: t, attachmentIds: ids, clear: true) }
+        let r = refs
+        let deliver = ids.isEmpty ? nil : deliverWorker.flatMap { w in workers.contains(w) ? w : nil }
+        Task { await send(text: t, attachmentIds: ids, refs: r, deliver: deliver, clear: true) }
     }
 
     func retry() {
@@ -312,25 +360,30 @@ public final class SessionModel: ObservableObject {
     }
 
     @discardableResult
-    func send(text t: String, attachmentIds ids: [String], clear: Bool) async -> Bool {
+    func send(text t: String, attachmentIds ids: [String], refs r: [FileRef] = [], deliver: String? = nil, clear: Bool) async -> Bool {
         guard let api = store.api else { return false }
         sending = true
         defer { sending = false }
         do {
             if session == nil {
-                guard let model = model ?? store.models.first(where: { !$0.isImage })?.ref ?? store.models.first?.ref else {
+                // 上次用的模型可能不在这台服务器 / 已被停用：换成第一个可用的
+                let usable = model.flatMap { m in store.models.isEmpty || store.model(m) != nil ? m : nil }
+                guard let model = usable ?? store.models.first(where: { !$0.isImage })?.ref ?? store.models.first?.ref else {
                     store.showToast("没有可用的模型，请联系管理员")
                     return false
                 }
                 self.model = model
                 var body: [String: Any] = ["model": ["provider_id": model.providerId, "model_id": model.modelId], "permission": permission.rawValue, "workers": workers]
                 if !disabledMcp.isEmpty { body["disabled_mcp"] = disabledMcp }
+                if let a = agentId { body["agent_id"] = a }
+                body["use_memory"] = useMemory
+                body["contribute_memory"] = contributeMemory
                 let s: Session = try await api.call("POST", "/api/sessions", body)
                 let old = key
                 session = s
                 loaded = true
                 all = []
-                shown = 0
+                hasMore = false
                 store.upsert(session: s)
                 store.created(self, old: old, id: s.id)
                 api.client.subscribe(sessionId: s.id)
@@ -339,8 +392,12 @@ public final class SessionModel: ObservableObject {
             if clear {
                 text = ""
                 attachments = []
+                refs = []
             }
-            let s = try await api.raw("POST", "/api/sessions/\(sid)/messages", json: toJSON(["text": t, "attachments": ids] as [String: Any]))
+            var mb: [String: Any] = ["text": t, "attachments": ids]
+            if !r.isEmpty { mb["refs"] = r.map { ["worker_id": $0.workerId, "path": $0.path, "is_dir": $0.isDir] as [String: Any] } }
+            if let deliver { mb["deliver_worker"] = deliver }
+            let s = try await api.raw("POST", "/api/sessions/\(sid)/messages", json: toJSON(mb))
             if let m = parseJSON(s) as? [String: Any] {
                 upsertLocal(m)
                 bridge.call("upsertMessage", toJSON(m))
@@ -357,6 +414,7 @@ public final class SessionModel: ObservableObject {
         } catch {
             if clear && text.isEmpty {
                 text = t
+                refs = r
             }
             store.showToast(APIError.from(error).message)
             return false
@@ -375,25 +433,35 @@ public final class SessionModel: ObservableObject {
 
     // MARK: 附件
 
-    public func addFile(data: Data, name: String, mime: String) {
+    /// `raw`：原样上传（「上传文件」选的文件，不转格式、不缩小）。
+    public func addFile(data: Data, name: String, mime: String, raw: Bool = false) {
         var data = data, name = name, mime = mime
-        if mime.hasPrefix("image/") || ImageUtil.mime(data) != nil {
+        if !raw && (mime.hasPrefix("image/") || ImageUtil.mime(data) != nil) {
             guard let p = ImageUtil.prepare(data, name: name) else {
                 store.showToast("图片太大或格式不支持")
                 return
             }
             (data, name, mime) = p
-        } else if data.count > 10 << 20 {
-            store.showToast("文件超过 10 MB")
+        }
+        let limitMb = Int(store.me?.maxUploadMb ?? 100)
+        if data.count > limitMb << 20 {
+            store.showToast("单个文件最大 \(limitMb) MB")
             return
         }
-        let a = PendingAttachment(name: name, mime: mime, size: data.count, preview: mime.hasPrefix("image/") ? data : nil, state: .uploading)
+        let a = PendingAttachment(name: name, mime: mime, size: data.count, preview: mime.hasPrefix("image/") && data.count < 20 << 20 ? data : nil, state: .uploading)
         attachments.append(a)
         guard let api = store.api else { return }
         Task {
             let st: PendingAttachment.State
             do {
-                st = .done(try await api.upload(name: name, mime: mime, data: data))
+                let id = a.id
+                st = .done(try await api.uploadAttachment(name: name, mime: mime, data: data) { p in
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            if let i = self.attachments.firstIndex(where: { $0.id == id }) { self.attachments[i].progress = p }
+                        }
+                    }
+                })
             } catch {
                 st = .failed(APIError.from(error).message)
             }
@@ -409,7 +477,7 @@ public final class SessionModel: ObservableObject {
             store.showToast("读不了这个文件")
             return
         }
-        addFile(data: d, name: url.lastPathComponent, mime: ImageUtil.mime(forFile: url))
+        addFile(data: d, name: url.lastPathComponent, mime: ImageUtil.mime(forFile: url), raw: true)
     }
 
     public func removeAttachment(_ a: PendingAttachment) {
@@ -458,6 +526,22 @@ public final class SessionModel: ObservableObject {
         permission = p
         patch(["permission": p.rawValue])
         if session == nil { store.prefs.lastPermission = p }
+    }
+
+    public func setUseMemory(_ on: Bool) {
+        useMemory = on
+        patch(["use_memory": on])
+    }
+
+    public func setContributeMemory(_ on: Bool) {
+        contributeMemory = on
+        patch(["contribute_memory": on])
+    }
+
+    public func addRefs(_ r: [FileRef]) {
+        for x in r where !refs.contains(x) { refs.append(x) }
+        // 引用了哪台电脑的文件，那台电脑就加入会话引用（服务器也会自动加）
+        for w in Set(r.map(\.workerId)) where !workers.contains(w) { setWorkers(workers + [w]) }
     }
 
     public func setMcp(_ id: String, on: Bool) {

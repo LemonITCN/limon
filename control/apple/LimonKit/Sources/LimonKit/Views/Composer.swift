@@ -17,6 +17,7 @@ struct Composer: View {
     @State var showMcp = false
     @State var showPlus = false
     @State var showPermission = false
+    @State var showBrowser = false
     @State var showPhotos = false
     @State var photoItems: [PhotosPickerItem] = []
     @State var showFiles = false
@@ -27,7 +28,8 @@ struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            workerRow
+            if m.computerAllowed { workerRow }
+            if !m.refs.isEmpty { refRow }
             if !m.attachments.isEmpty { attachmentStrip }
             VStack(spacing: 6) {
                 input
@@ -68,6 +70,10 @@ struct Composer: View {
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { r in
             if case let .success(urls) = r { for u in urls { m.addFile(url: u) } }
+        }
+        .sheet(isPresented: $showBrowser) {
+            WorkerFileBrowser(preferred: m.workers) { refs in m.addRefs(refs) }
+                .environmentObject(store)
         }
         #if os(iOS)
         .fullScreenCover(isPresented: $showCamera) {
@@ -124,6 +130,63 @@ struct Composer: View {
     // MARK: 附件
 
     var attachmentStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            attachmentThumbs
+            if m.computerAllowed && !m.workers.isEmpty { deliverRow }
+        }
+    }
+
+    /// 「同时存到 [电脑]」：附件原文件先存到那台电脑的「下载/Limon」。
+    var deliverRow: some View {
+        let target = m.deliverWorker.flatMap { w in m.workers.contains(w) ? w : nil }
+        return HStack(spacing: 8) {
+            Toggle(isOn: Binding(get: { target != nil }, set: { on in m.deliverWorker = on ? (m.workers.first { store.worker($0)?.online == true } ?? m.workers.first) : nil })) {
+                Text("同时存到").font(.system(size: 13)).foregroundColor(LC.text2)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .tint(LC.accent)
+            .fixedSize()
+            if m.workers.count > 1 {
+                Picker("", selection: Binding(get: { target ?? m.workers[0] }, set: { m.deliverWorker = $0 })) {
+                    ForEach(m.workers, id: \.self) { w in Text(store.worker(w)?.name ?? "Worker").tag(w) }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .disabled(target == nil)
+            } else {
+                Text(store.worker(m.workers[0])?.name ?? "Worker").font(.system(size: 13, weight: .medium)).foregroundColor(target != nil ? LC.text : LC.text2)
+            }
+            InfoButton(text: "发送时先把这条消息的全部附件（原文件）存到那台电脑的「下载/Limon」文件夹。")
+        }
+        .padding(.horizontal, 2)
+    }
+
+    /// 引用的电脑文件 / 文件夹。
+    var refRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(m.refs) { r in
+                    HStack(spacing: 5) {
+                        Icon(r.isDir ? .folder : .file, size: 13)
+                        Text(store.worker(r.workerId)?.name ?? "Worker").font(.system(size: 12, weight: .medium))
+                        Text(r.path).font(.system(size: 12)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 220)
+                        Button { m.refs.removeAll { $0 == r } } label: { Icon(.x, size: 12) }.buttonStyle(.plain)
+                    }
+                    .foregroundColor(LC.text)
+                    .padding(.horizontal, 8)
+                    .frame(height: 26)
+                    .background(Capsule().fill(LC.bg2))
+                    .overlay(Capsule().stroke(LC.separator, lineWidth: 1))
+                    .help(r.path)
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+    }
+
+    var attachmentThumbs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(m.attachments) { a in
@@ -145,7 +208,23 @@ struct Composer: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay {
                             switch a.state {
-                            case .uploading: ZStack { Color.black.opacity(0.35); Spinner(size: 16).foregroundColor(.white) }.clipShape(RoundedRectangle(cornerRadius: 8))
+                            case .uploading:
+                                ZStack {
+                                    Color.black.opacity(0.4)
+                                    if a.progress > 0 {
+                                        Text("\(Int(a.progress * 100))%").font(.system(size: 11, weight: .semibold)).foregroundColor(.white)
+                                    } else {
+                                        Spinner(size: 16).foregroundColor(.white)
+                                    }
+                                    VStack {
+                                        Spacer()
+                                        GeometryReader { g in
+                                            Rectangle().fill(LC.lemon).frame(width: g.size.width * a.progress, height: 3)
+                                        }
+                                        .frame(height: 3)
+                                    }
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
                             case .failed: RoundedRectangle(cornerRadius: 8).stroke(LC.danger, lineWidth: 2)
                             case .done: RoundedRectangle(cornerRadius: 8).stroke(LC.separator, lineWidth: 1)
                             }
@@ -205,11 +284,12 @@ struct Composer: View {
         .help("添加图片或文件")
         .popover(isPresented: $showPlus) {
             VStack(alignment: .leading, spacing: 0) {
+                plusItem(.upload, "上传文件") { showFiles = true }
+                if m.computerAllowed && store.workers.contains(where: \.online) { plusItem(.folder, "从电脑选择") { showBrowser = true } }
                 plusItem(.image, "相册") { showPhotos = true }
                 #if os(iOS)
                 if UIImagePickerController.isSourceTypeAvailable(.camera) { plusItem(.camera, "拍照") { showCamera = true } }
                 #endif
-                plusItem(.file, "文件") { showFiles = true }
                 if Platform.pasteboardHasImage { plusItem(.clipboard, "粘贴图片") { _ = m.pasteImage() } }
             }
             .padding(.vertical, 6)
@@ -240,7 +320,7 @@ struct Composer: View {
         let mi = store.model(m.model)
         return Button { showModels = true } label: {
             HStack(spacing: 4) {
-                Text(mi?.name ?? (m.model?.modelId ?? "选择模型")).font(.system(size: 13)).lineLimit(1)
+                Text(mi?.name ?? (store.models.first { !$0.isImage }?.name ?? "选择模型")).font(.system(size: 13)).lineLimit(1)
                 if mi?.vision == true { Icon(.eye, size: 12) }
                 if mi?.isImage == true { Icon(.image, size: 12) }
                 Icon(.chevronDown, size: 12)

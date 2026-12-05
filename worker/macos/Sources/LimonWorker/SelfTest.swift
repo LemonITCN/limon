@@ -54,7 +54,7 @@ enum WorkerSelfTest {
                 if let it = m.mcp.first(where: { $0.name == "gui-test" }) {
                     var g = McpForm(it)
                     g.args = "hello\nworld"
-                    check(await m.edit(it, g), "编辑 MCP（删除后重加）")
+                    check(await m.edit(it, g), "编辑 MCP（mcp edit）")
                     for _ in 0..<25 where !m.mcp.contains(where: { $0.name == "gui-test" && $0.args.count == 2 }) {
                         try? await Task.sleep(nanoseconds: 200_000_000)
                         await m.refresh()

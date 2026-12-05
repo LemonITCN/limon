@@ -67,12 +67,14 @@ public final class API: @unchecked Sendable {
     public let server: String
 
     public init(server: String) throws {
+        let c: LimonClient
         do {
-            client = try LimonClient(server: server, clientName: "\(ClientInfo.platform)/\(ClientInfo.version)")
-            self.server = client.serverAddress()
+            c = try LimonClient(server: server, clientName: "\(ClientInfo.platform)/\(ClientInfo.version)")
         } catch {
             throw APIError.from(error)
         }
+        client = c
+        self.server = c.serverAddress()
     }
 
     public static func normalize(_ address: String) throws -> String {
@@ -119,6 +121,31 @@ public final class API: @unchecked Sendable {
     public func upload(name: String, mime: String, data: Data) async throws -> AttachmentInfo {
         do {
             let s = try await client.upload(fileName: name, mime: mime, data: data)
+            return try jsonDecoder.decode(AttachmentInfo.self, from: Data(s.utf8))
+        } catch {
+            throw APIError.from(error)
+        }
+    }
+
+    /// 二进制请求体（Skill 附件 PUT、导入 zip），返回响应字节。
+    @discardableResult
+    public func bytes(_ method: String, _ path: String, body: Data, contentType: String) async throws -> Data {
+        do { return try await client.requestBytes(method: method, path: path, body: body, contentType: contentType) } catch { throw APIError.from(error) }
+    }
+
+    final class Progress: ProgressListener, @unchecked Sendable {
+        let f: (Double) -> Void
+        init(_ f: @escaping (Double) -> Void) { self.f = f }
+        func onProgress(sent: UInt64, total: UInt64) {
+            guard total > 0 else { return }
+            f(Double(sent) / Double(total))
+        }
+    }
+
+    /// 上传附件并回报进度（回调在内核线程上）。
+    public func uploadAttachment(name: String, mime: String, data: Data, progress: @escaping (Double) -> Void) async throws -> AttachmentInfo {
+        do {
+            let s = try await client.uploadWithProgress(fileName: name, mime: mime, data: data, progress: Progress(progress))
             return try jsonDecoder.decode(AttachmentInfo.self, from: Data(s.utf8))
         } catch {
             throw APIError.from(error)

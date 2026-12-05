@@ -33,6 +33,7 @@ public final class AppStore: ObservableObject {
     @Published public var sessionsLoading = false
     @Published public var workers: [WorkerInfo] = []
     @Published public var models: [ModelInfo] = []
+    @Published public var agents: [AgentDef] = []
     @Published public var unread = 0
     @Published public var conn = "disconnected"
     @Published public var route: Route?
@@ -172,17 +173,18 @@ public final class AppStore: ObservableObject {
         async let c: Void = loadModels()
         async let d: Void = loadUnread()
         async let e: Void = loadServerInfo()
-        _ = await (a, b, c, d, e)
+        async let f: Void = loadAgents()
+        _ = await (a, b, c, d, e, f)
     }
 
-    /// 生物识别签名要用当前令牌 ID；锁定时查不了，所以解锁状态下先记下来。
+    /// 生物识别签名要用当前令牌 ID（GET /api/me 的 token_id，锁定时也能取）。
     func ensureTokenId() async {
-        guard let api, var c = creds, c.tokenId == nil else { return }
-        if let list: [TokenInfo] = try? await api.get("/api/me/tokens"), let cur = list.first(where: { $0.current }) {
-            c.tokenId = cur.id
-            creds = c
-            Keychain.save(c)
-        }
+        guard let api, var c = creds else { return }
+        if me?.tokenId?.isEmpty ?? true, let m: Me = try? await api.get("/api/me") { me = m }
+        guard let tid = me?.tokenId, !tid.isEmpty, c.tokenId != tid else { return }
+        c.tokenId = tid
+        creds = c
+        Keychain.save(c)
     }
 
     func updateCreds(_ f: (inout Credentials) -> Void) {
@@ -403,6 +405,16 @@ public final class AppStore: ObservableObject {
         if let list: [ModelInfo] = try? await api.get("/api/models") { models = list }
     }
 
+    public func loadAgents() async {
+        guard let api else { return }
+        if let list: [AgentDef] = try? await api.get("/api/agents") { agents = list }
+    }
+
+    public func agent(_ id: String?) -> AgentDef? {
+        guard let id else { return nil }
+        return agents.first { $0.id == id }
+    }
+
     func loadUnread() async {
         guard let api else { return }
         if let l: NotificationList = try? await api.get("/api/notifications?limit=1") {
@@ -461,9 +473,10 @@ public final class AppStore: ObservableObject {
     func newKey() -> String { "new:" + UUID().uuidString }
 
     /// 新会话；`workers` 给出时引用这些 worker（worker 详情的「用它开新会话」）。
-    public func newSession(workers: [String]? = nil) {
+    public func newSession(workers: [String]? = nil, agentId: String? = nil) {
         let key = newKey()
         let m = sessionModel(key)
+        if let agentId { m.selectAgent(agent(agentId)) }
         if let workers { m.workers = workers }
         if compact {
             phoneTab = .chat

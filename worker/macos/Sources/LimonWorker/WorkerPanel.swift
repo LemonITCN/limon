@@ -264,9 +264,6 @@ struct McpFormView: View {
                         TextField("工作目录（可不填）", text: $f.cwd).textFieldStyle(.roundedBorder)
                     }
                     Toggle("信任，不用确认", isOn: $f.trusted).toggleStyle(.switch).controlSize(.small)
-                    if item != nil {
-                        Text("保存时会先删除再添加。").font(.lcSmall).foregroundColor(LC.text2)
-                    }
                     if let error { MessageBar(text: error, error: true) }
                 }
                 .padding(14)

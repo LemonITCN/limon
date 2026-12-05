@@ -1,5 +1,6 @@
 import Foundation
 import WebKit
+import Combine
 #if os(macOS)
 import AppKit
 #else
@@ -18,6 +19,7 @@ public enum SelfTest {
     public static var windowSnapshot: (() -> Data?)?
 
     static var log: [String] = []
+    static var bag: AnyCancellable?
     static func say(_ s: String) {
         let line = "[selftest] " + s
         log.append(line)
@@ -59,6 +61,7 @@ public enum SelfTest {
             return
         }
         let prompt = env["LIMON_SELFTEST_PROMPT"] ?? "在 worker 上执行 echo limon-selftest"
+        bag = store.$toast.compactMap { $0 }.sink { say("提示：" + $0) }
         say("内核 \(ClientInfo.coreVer)，连接 \(server)")
         // 1. 登录（与登录页同一条路径）
         do {
@@ -129,6 +132,10 @@ public enum SelfTest {
         }
         ok = !tools.isEmpty && kinds.contains("message") && !text.isEmpty
         if tools.isEmpty { say("没有看到工具调用") }
+        if env["LIMON_SELFTEST_PLATFORM"] == "1" {
+            let p = await platform(store, out: out, env: env)
+            ok = ok && p
+        }
         // 逐个打开其他页面截图（宽屏布局），确认能正常显示
         if !store.compact, windowSnapshot != nil {
             var pages: [(String, () -> Void)] = [
@@ -138,6 +145,9 @@ public enum SelfTest {
                 ("settings", { store.route = .settings }),
             ]
             if let w = store.workers.first { pages.insert(("worker-detail", { store.route = .workers; store.workersPath = [w.id] }), at: 1) }
+            if env["LIMON_SELFTEST_PLATFORM"] == "1" {
+                pages.append(("new-session", { store.newSession() }))
+            }
             for (name, go) in pages {
                 go()
                 try? await Task.sleep(nanoseconds: 1_800_000_000)
@@ -148,6 +158,139 @@ public enum SelfTest {
             }
             store.route = .session(key)
         }
+    }
+
+    /// 新会话里发一句话，等这一轮结束，返回对话区文字。
+    static func turn(_ store: AppStore, _ m: SessionModel, _ text: String) async -> String {
+        var finished = false
+        store.onSessionEventHook = { kind, _ in if kind == "run_finished" { finished = true } }
+        _ = await wait(15, { m.bridge.ready })
+        _ = await wait(30, { m.attachments.allSatisfy { if case .done = $0.state { return true } else { return false } } })
+        m.text = text
+        m.send()
+        _ = await wait(90, { finished })
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        return await m.bridge.pageText()
+    }
+
+    static func newModel(_ store: AppStore, agentId: String? = nil, workers: [String]? = nil) async -> SessionModel? {
+        store.newSession(workers: workers, agentId: agentId)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        guard case let .session(key)? = (store.compact ? store.chatPath.last : store.route) else { return nil }
+        return store.sessionModel(key)
+    }
+
+    /// 智能体、Skills、记忆、文件引用、附件转发（docs/ui.md 6），走与界面相同的代码。
+    static func platform(_ store: AppStore, out: URL, env: [String: String]) async -> Bool {
+        guard let api = store.api else { return false }
+        var ok = true
+        func check(_ c: Bool, _ what: String) {
+            say((c ? "通过 " : "失败 ") + what)
+            if !c { ok = false }
+        }
+        // 智能体：关闭操作电脑的翻译官
+        var a = AgentInput()
+        a.name = "翻译官"
+        a.icon = "languages"
+        a.color = "blue"
+        a.description = "中英互译"
+        a.prompt = "你是翻译官，只做中英互译。"
+        a.capabilities.computer = false
+        a.examples = ["把这段话翻成英文"]
+        do { try await api.send("POST", "/api/agents", a) } catch { say("建智能体失败：\(APIError.from(error).message)") }
+        await store.loadAgents()
+        let ag = store.agents.first { $0.input.name == "翻译官" }
+        check(ag != nil, "新建个人智能体并出现在列表（共 \(store.agents.count) 个）")
+        if let ag, let m = await newModel(store, agentId: ag.id) {
+            check(m.agentId == ag.id && m.workers.isEmpty && !m.computerAllowed, "选智能体后套用默认值、不引用 worker")
+            let t = await turn(store, m, "你的角色是什么")
+            check(t.contains("ROLE:翻译官") && m.session?.agentId == ag.id, "智能体会话：提示词生效（\(m.session?.agentId == ag.id ? "会话带 agent_id" : "缺 agent_id")）")
+            if let png = windowSnapshot?() { try? png.write(to: out.appendingPathComponent("agent-session.png")) }
+        }
+        // Skill：新建、上传附件、/名字 调用
+        do {
+            let sk: Skill = try await api.call("POST", "/api/skills", SkillInput(name: "demo", title: "演示", description: "演示用的技能", body: "第一步：问候。"))
+            _ = try await api.bytes("PUT", "/api/skills/\(sk.id)/files/notes.txt", body: Data("参考资料".utf8), contentType: "application/octet-stream")
+            let s2: Skill = try await api.get("/api/skills/\(sk.id)")
+            check(s2.files.map(\.path) == ["notes.txt"], "Skill 附件上传（\(s2.files.map(\.path))）")
+        } catch { check(false, "新建 Skill：\(APIError.from(error).message)") }
+        if let m = await newModel(store) {
+            let t = await turn(store, m, "/demo 开始")
+            check(t.contains("SKILL-INVOKED"), "/demo 调用 Skill")
+        }
+        // 记忆：模型记住 → 列表可见 → 置顶 → 无痕会话读不到 → 删除
+        if let m = await newModel(store) {
+            let t = await turn(store, m, "记住：我喜欢简短回答")
+            check(t.contains("已记住：喜欢简短回答"), "对话里显示「已记住」")
+        }
+        let mems: [MemoryItem] = (try? await api.get("/api/memories")) ?? []
+        check(mems.contains { $0.title == "喜欢简短回答" && $0.source == "model" }, "记忆列表里有模型记下的那条")
+        if let mm = mems.first(where: { $0.title == "喜欢简短回答" }) {
+            try? await api.send("PUT", "/api/memories/\(mm.id)", ["type": mm.type, "title": mm.title + "（改）", "content": mm.content ?? "", "pinned": true, "agent_id": ""] as [String: Any])
+            let after: [MemoryItem] = (try? await api.get("/api/memories?type=feedback")) ?? []
+            check(after.first?.pinned == true && after.first?.title.hasSuffix("（改）") == true, "编辑记忆：改标题、置顶、按类型筛选")
+            if let m = await newModel(store) {
+                m.incognito = true
+                let t = await turn(store, m, "记忆里有什么")
+                check(t.contains("MEM:无") && m.session?.useMemory == false, "无痕会话读不到记忆")
+            }
+            if let m = await newModel(store) {
+                let t = await turn(store, m, "记忆里有什么")
+                check(t.contains("MEM:有"), "普通会话读得到记忆")
+            }
+            try? await api.send("POST", "/api/memories", ["type": "reference", "title": "手动记的", "content": "资料在网盘"])
+            let all: [MemoryItem] = (try? await api.get("/api/memories")) ?? []
+            check(all.contains { $0.title == "手动记的" && $0.source == "manual" }, "手动新增记忆")
+            for x in all { try? await api.send("DELETE", "/api/memories/\(x.id)") }
+            let none: [MemoryItem] = (try? await api.get("/api/memories")) ?? []
+            check(none.isEmpty, "删除记忆")
+        }
+        // 指令
+        try? await api.send("PUT", "/api/me/instructions", ["instructions": "回答尽量简短"])
+        struct I: Decodable { var instructions: String? }
+        let ins: I? = try? await api.get("/api/me/instructions")
+        check(ins?.instructions == "回答尽量简短", "个人指令保存")
+        // worker 文件浏览与引用
+        guard let w = store.workers.first(where: \.online) else { check(false, "没有在线 worker"); return ok }
+        let root: FsListing? = try? await api.get("/api/workers/\(w.id)/fs?path=")
+        check(root?.entries.contains { $0.isDrive == true } == true, "列出驱动器（\(root?.entries.map(\.name).prefix(4).joined(separator: "、") ?? "")）")
+        if let dir = env["LIMON_SELFTEST_REF_DIR"] {
+            let enc = dir.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? dir
+            let l: FsListing? = try? await api.get("/api/workers/\(w.id)/fs?path=\(enc)")
+            let f = l?.entries.first { !$0.isDir }
+            check(f != nil, "进入目录列出文件（\(l?.entries.map(\.name) ?? [])）")
+            if let f, let m = await newModel(store, workers: []) {
+                m.addRefs([FileRef(workerId: w.id, path: f.path, isDir: false)])
+                check(m.workers.contains(w.id), "引用文件后那台电脑自动加入引用")
+                let t = await turn(store, m, "看看这个文件")
+                check(t.contains("REF-OK"), "带 refs 发送，模型看到引用")
+                if let png = windowSnapshot?() { try? png.write(to: out.appendingPathComponent("refs.png")) }
+            }
+        }
+        // 附件「同时存到」
+        if let m = await newModel(store, workers: [w.id]) {
+            let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M/AAAADAQEAGN2NtAAAAABJRU5ErkJggg==")!
+            let txt = Data(repeating: 0x41, count: 3 << 20)
+            m.addFile(data: png, name: "pic.png", mime: "image/png", raw: true)
+            m.addFile(data: txt, name: "big.bin", mime: "application/octet-stream", raw: true)
+            _ = await wait(60, { m.attachments.allSatisfy { if case .done = $0.state { return true } else { return false } } })
+            check(m.attachments.count == 2 && m.attachments.allSatisfy { $0.progress >= 0.99 }, "上传任意类型附件并显示进度（\(m.attachments.map { Int($0.progress * 100) })）")
+            m.deliverWorker = w.id
+            let t = await turn(store, m, "把图片打印出来")
+            check(t.contains("DELIVER-OK"), "带 deliver_worker 发送")
+            if let sid = m.session?.id, let s = try? await api.raw("GET", "/api/sessions/\(sid)/messages?before_seq=\(Int64.max)&limit=50"),
+               let arr = parseJSON(s) as? [[String: Any]], let u = arr.last(where: { ($0["role"] as? String) == "user" }),
+               let d = u["delivered"] as? [[String: Any]] {
+                let paths = d.compactMap { $0["path"] as? String }
+                let allOk = d.allSatisfy { ($0["ok"] as? Bool) == true }
+                check(allOk && paths.count == 2 && paths.allSatisfy { FileManager.default.fileExists(atPath: $0) }, "附件原文件已存到电脑：\(paths.joined(separator: "、"))")
+                for p in paths { try? FileManager.default.removeItem(atPath: p) }
+            } else {
+                check(false, "消息里没有 delivered")
+            }
+            if let png = windowSnapshot?() { try? png.write(to: out.appendingPathComponent("deliver.png")) }
+        }
+        return ok
     }
 
     static func webSnapshot(_ w: WKWebView) async -> Data? {
