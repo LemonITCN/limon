@@ -1110,7 +1110,7 @@ export struct SessionView {
       Row({ space: 6 }) {
         IconButton({ d: Lucide.plus, btnSize: 38, bg: theme.c.bg2 })
           .bindMenu(this.plusMenu())
-        TextArea({ text: this.text, placeholder: '给 Limon 发消息' })
+        TextArea({ text: this.text, placeholder: '给 ' + (this.currentAgent()?.name ?? 'Limon') + ' 发消息' })
           .fontSize(Type.body)
           .fontColor(theme.c.text)
           .placeholderColor(theme.c.text3)
