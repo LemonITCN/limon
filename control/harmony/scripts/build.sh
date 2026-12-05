@@ -29,7 +29,7 @@ mkdir -p entry/src/main/resources/rawfile
 cp ../shared/renderer/dist/renderer.html entry/src/main/resources/rawfile/renderer.html
 echo "== 依赖"
 "$OHPM" install >/dev/null
-echo "== HAP（$MODE）"
+echo "== HAP（${MODE}）"
 LOG="$(mktemp)"
 set +e
 node "$HVIGORW" --mode module -p module=entry@default -p product=default -p buildMode="$MODE" assembleHap --no-daemon >"$LOG" 2>&1

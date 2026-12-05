@@ -50,7 +50,7 @@ if [ "$SKIP_RENDERER" = 0 ]; then
   scripts/build-renderer.sh
 fi
 RENDERER="$ROOT/control/shared/renderer/dist/renderer.html"
-[ -f "$RENDERER" ] || { echo "缺少 $RENDERER（先运行 scripts/build-renderer.sh）" >&2; exit 1; }
+[ -f "$RENDERER" ] || { echo "缺少 ${RENDERER}（先运行 scripts/build-renderer.sh）" >&2; exit 1; }
 
 # ---------------- 2. 内核 LimonCore.xcframework ----------------
 if [ "$SKIP_FFI" = 0 ]; then
@@ -77,7 +77,7 @@ if [ "$SKIP_RUST" = 0 ]; then
   done
 fi
 for b in limon-worker limon-server; do
-  [ -x "$BIN/$b" ] || { echo "缺少 $BIN/$b（去掉 --skip-rust 重新编）" >&2; exit 1; }
+  [ -x "$BIN/$b" ] || { echo "缺少 $BIN/${b}（去掉 --skip-rust 重新编）" >&2; exit 1; }
 done
 
 # ---------------- 4. macOS App ----------------
@@ -97,12 +97,12 @@ make_icns() { # <png> <输出 .icns>
 swift_universal() { # <包目录> <产品名> <输出文件>
   local pkg="$1" product="$2" out="$3" scratch="$WORK/swiftpm-$2" bins=()
   for arch in arm64 x86_64; do
-    echo "编译 $product（$arch）…"
+    echo "编译 ${product}（${arch}）…"
     local log="$scratch-$arch.log"
     mkdir -p "$scratch"
     if ! swift build -c release --arch "$arch" --package-path "$pkg" --scratch-path "$scratch" --product "$product" >"$log" 2>&1; then
       grep -E "error" "$log" | head -40 >&2
-      echo "编译失败：$product $arch（完整日志 $log）" >&2
+      echo "编译失败：$product ${arch}（完整日志 ${log}）" >&2
       exit 1
     fi
     local binpath
@@ -193,7 +193,7 @@ if [ "$IOS" = 1 ]; then
       MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
       CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build >"$LOG" 2>&1; then
     grep -E "error:" "$LOG" | head -40 >&2
-    echo "iOS 构建失败（完整日志 $LOG）" >&2
+    echo "iOS 构建失败（完整日志 ${LOG}）" >&2
     exit 1
   fi
   IOS_APP="$DD/Build/Products/Release-iphoneos/Limon.app"

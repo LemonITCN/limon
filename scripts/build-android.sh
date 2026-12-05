@@ -85,7 +85,7 @@ if [ -n "$APKSIGNER" ]; then
     if grep -q "CN=Android Debug" <<<"$CERTS"; then echo "发布包是调试签名，拒绝" >&2; exit 1; fi
     if [ -n "${LIMON_ANDROID_CERT_SHA256:-}" ]; then
       want="$(printf '%s' "$LIMON_ANDROID_CERT_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')"
-      [ "$FP" = "$want" ] || { echo "签名证书指纹不对：$FP，应为 $want" >&2; exit 1; }
+      [ "$FP" = "$want" ] || { echo "签名证书指纹不对：${FP}，应为 $want" >&2; exit 1; }
       echo "签名证书指纹核对通过"
     fi
   fi

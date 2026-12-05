@@ -29,7 +29,7 @@ need_target() {
 MAC_TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
 for t in "${MAC_TARGETS[@]}"; do
   need_target "$t"
-  echo "编译内核 $t（$PROFILE）…"
+  echo "编译内核 ${t}（${PROFILE}）…"
   cargo build -p limon-client --lib ${CARGO_FLAG[@]+"${CARGO_FLAG[@]}"} --target "$t"
 done
 
@@ -54,7 +54,7 @@ ARGS=(-library "$OUT/macos/$LIB.a" -headers "$OUT/headers")
 if [ "$IOS" = 1 ]; then
   for t in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
     need_target "$t"
-    echo "编译内核 $t（$PROFILE）…"
+    echo "编译内核 ${t}（${PROFILE}）…"
     cargo build -p limon-client --lib ${CARGO_FLAG[@]+"${CARGO_FLAG[@]}"} --target "$t"
   done
   mkdir -p "$OUT/ios" "$OUT/ios-sim"
