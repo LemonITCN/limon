@@ -1,0 +1,34 @@
+{
+  "name": "limon-admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Limon 服务器内置 Web 管理后台（Vue 3 + antdv-next）",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "build": "vue-tsc --noEmit -p tsconfig.json && vite build"
+  },
+  "dependencies": {
+    "antdv-next": "1.7.1",
+    "dayjs": "1.11.23",
+    "dompurify": "3.5.0",
+    "lucide-vue-next": "1.0.0",
+    "markdown-it": "15.0.3",
+    "qrcode": "1.5.4",
+    "vue": "3.5.45",
+    "vue-router": "4.6.4"
+  },
+  "devDependencies": {
+    "@antdv-next/auto-import-resolver": "1.2.0",
+    "@types/markdown-it": "14.2.0",
+    "@types/node": "22.20.5",
+    "@types/qrcode": "1.5.6",
+    "@vitejs/plugin-vue": "6.0.10",
+    "typescript": "5.9.3",
+    "unplugin-vue-components": "30.0.0",
+    "vite": "7.3.7",
+    "vue-tsc": "3.2.9"
+  }
+}

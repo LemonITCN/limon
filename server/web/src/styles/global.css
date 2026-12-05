@@ -1,0 +1,223 @@
+/* 全局样式：组件交给 antdv-next，这里只放颜色变量与通用排版（docs/ui.md 第 1 节）。 */
+:root {
+  --lm-brand: #ffe73c;
+  --lm-accent: #c9a800;
+  --lm-accent-text: #8a7300;
+  --lm-accent-bg: #fff8cc;
+  --lm-on-brand: #1f2328;
+
+  --lm-bg: #f5f6f7;
+  --lm-surface: #ffffff;
+  --lm-surface-2: #f5f6f7;
+  --lm-border: #e6e8eb;
+  --lm-text: #1f2328;
+  --lm-text-2: #6b7280;
+  --lm-text-3: #9ca3af;
+  --lm-hover: #f0f1f3;
+  --lm-code-bg: #f3f4f6;
+
+  --lm-success: #2f9e44;
+  --lm-success-bg: #e9f7ea;
+  --lm-warning: #b7791f;
+  --lm-warning-bg: #fdf4e3;
+  --lm-danger: #e5484d;
+  --lm-danger-bg: #fdecec;
+  --lm-neutral-bg: #eff1f4;
+
+  --lm-sider-bg: #141618;
+  --lm-sider-border: #22262a;
+  --lm-sider-text: #a5abb2;
+  --lm-sider-text-2: #6b7178;
+
+  --lm-mono: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --lm-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Helvetica Neue', Arial, sans-serif;
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --lm-accent: #ffe73c;
+  --lm-accent-text: #ffe73c;
+  --lm-accent-bg: rgba(255, 231, 60, 0.12);
+
+  --lm-bg: #141618;
+  --lm-surface: #1c1f22;
+  --lm-surface-2: #22262a;
+  --lm-border: #2a2e33;
+  --lm-text: #edeef0;
+  --lm-text-2: #9ba1a8;
+  --lm-text-3: #6f757c;
+  --lm-hover: #262a2f;
+  --lm-code-bg: #24282d;
+
+  --lm-success: #5ad94c;
+  --lm-success-bg: rgba(90, 217, 76, 0.12);
+  --lm-warning: #f5a524;
+  --lm-warning-bg: rgba(245, 165, 36, 0.12);
+  --lm-danger: #f0686c;
+  --lm-danger-bg: rgba(229, 72, 77, 0.14);
+  --lm-neutral-bg: rgba(155, 161, 168, 0.12);
+
+  --lm-sider-bg: #0f1113;
+  --lm-sider-border: #1e2124;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--lm-bg);
+  color: var(--lm-text);
+  font-family: var(--lm-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono {
+  font-family: var(--lm-mono);
+  font-size: 12.5px;
+}
+.muted {
+  color: var(--lm-text-3);
+}
+.secondary {
+  color: var(--lm-text-2);
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 页面骨架 */
+.page {
+  padding: 24px 28px 40px;
+  max-width: 1400px;
+}
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.page-head h1 {
+  font-size: 20px;
+  font-weight: 650;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+.page-head .spacer {
+  flex: 1;
+}
+.panel {
+  background: var(--lm-surface);
+  border: 1px solid var(--lm-border);
+  border-radius: 12px;
+  padding: 18px 20px;
+  margin-bottom: 16px;
+}
+.panel.flush {
+  padding: 0;
+  overflow: hidden;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 15px;
+  margin-bottom: 14px;
+}
+.panel-head .spacer {
+  flex: 1;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.toolbar .spacer {
+  flex: 1;
+}
+
+/* 表单行：标签 + 控件 */
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.row > label {
+  width: 150px;
+  flex: none;
+  color: var(--lm-text-2);
+  font-size: 13.5px;
+}
+
+.code-block {
+  background: var(--lm-code-bg);
+  border: 1px solid var(--lm-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: var(--lm-mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 0;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lm-text-3);
+}
+.status.ok::before {
+  background: var(--lm-success);
+}
+.status.warn::before {
+  background: var(--lm-warning);
+}
+.status.bad::before {
+  background: var(--lm-danger);
+}
+
+.icon-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ant-btn .lucide {
+  flex: none;
+}
+.ant-btn > .lucide + span,
+.ant-btn > span + .lucide {
+  margin-inline-start: 6px;
+}
+
+@media (max-width: 720px) {
+  .page {
+    padding: 16px 14px 32px;
+  }
+  .row > label {
+    width: 100%;
+  }
+}
