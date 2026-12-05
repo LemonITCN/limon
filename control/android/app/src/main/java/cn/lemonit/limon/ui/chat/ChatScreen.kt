@@ -37,6 +37,8 @@ import cn.lemonit.limon.ui.components.ErrorBar
 import cn.lemonit.limon.ui.components.IconBtn
 import cn.lemonit.limon.ui.components.InputDialog
 import cn.lemonit.limon.ui.components.LMenu
+import cn.lemonit.limon.ui.components.LIcon
+import cn.lemonit.limon.ui.components.LSwitch
 import cn.lemonit.limon.ui.components.LText
 import cn.lemonit.limon.ui.components.LocalToaster
 import cn.lemonit.limon.ui.components.MenuItem
@@ -63,6 +65,7 @@ fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> 
     var deleting by remember { mutableStateOf(false) }
     val models by app.models.collectAsState()
     val workers by app.workers.collectAsState()
+    val agents by app.agents.collectAsState()
 
     if (host != null) {
         LaunchedEffect(colors.dark, shell.phone) { host.bridge.setTheme(colors.dark, compact = shell.phone) }
@@ -82,6 +85,7 @@ fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> 
                 leading = shell.toggleSidebar?.let { t -> { IconBtn(Lucide.PanelLeft, "展开侧边栏", t) } },
                 onTitleClick = if (c.isNew) null else ({ renaming = true }),
                 subtitle = c.modelInfo(models)?.shownName,
+                titleIcon = { cn.lemonit.limon.ui.agents.AgentBadge(c.agent(agents), 26.dp) },
             ) {
                 IconBtn(Lucide.SlidersHorizontal, "会话设置", { if (shell.wide) panelOpen = !panelOpen else sheet = true })
                 if (!c.isNew) {
@@ -99,7 +103,7 @@ fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> 
             }
             Box(Modifier.weight(1f).fillMaxWidth().background(colors.bg)) {
                 if (host != null) RendererView(host, colors.bg, Modifier.fillMaxSize())
-                if (c.isNew) NewChatEmpty(workers.isNotEmpty() && c.workers.isNotEmpty()) { c.text = it }
+                if (c.isNew) NewChatEmpty(c, agents, workers.isNotEmpty() && c.workers.isNotEmpty() && c.canUseComputer) { c.text = it }
                 if (c.loading) Box(Modifier.fillMaxSize().background(colors.bg), contentAlignment = Alignment.Center) { Spinner(26.dp) }
             }
             c.error?.let { ErrorBar(it, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), action = "关闭", onAction = { c.error = null }) }
@@ -132,25 +136,39 @@ fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> 
 
 /** 新会话的空白态：中间 3 个示例提示，点了填入输入框。 */
 @Composable
-private fun NewChatEmpty(hasWorkers: Boolean, onPick: (String) -> Unit) {
-    Box(Modifier.fillMaxSize().background(Limon.colors.bg), contentAlignment = Alignment.Center) {
-        Column(Modifier.widthIn(max = 460.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            LimonLogo(52.dp)
-            Spacer(Modifier.height(14.dp))
-            LText(if (hasWorkers) "要在这台电脑上做什么？" else "有什么可以帮你？", style = Limon.type.title, align = TextAlign.Center)
-            Spacer(Modifier.height(20.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChatController.examples(hasWorkers).forEach { e ->
-                    LText(
-                        e,
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RadiusCard)
-                            .background(Limon.colors.bg2)
-                            .tap { onPick(e) }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        style = Limon.type.body,
-                    )
+private fun NewChatEmpty(c: ChatController, agents: List<cn.lemonit.limon.data.AgentDef>, hasWorkers: Boolean, onPick: (String) -> Unit) {
+    val a = c.agent(agents)
+    Column(Modifier.fillMaxSize().background(Limon.colors.bg).verticalScroll(rememberScrollState())) {
+        // 智能体选择（docs/ui.md 6.1）
+        Spacer(Modifier.height(8.dp))
+        cn.lemonit.limon.ui.agents.AgentPickerRow(agents, c.draftAgentId, { c.selectAgent(it) })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            LIcon(Lucide.EyeOff, tint = Limon.colors.text2, size = 16.dp)
+            Spacer(Modifier.width(8.dp))
+            LText(if (c.memoryAllowed) "无痕（不用也不留下记忆）" else "这个智能体不使用记忆", Modifier.weight(1f), style = Limon.type.sub, color = Limon.colors.text2)
+            LSwitch(c.draftIncognito || !c.memoryAllowed, { c.draftIncognito = it }, enabled = c.memoryAllowed)
+        }
+        Box(Modifier.fillMaxWidth().weight(1f, fill = false).padding(top = 24.dp), contentAlignment = Alignment.Center) {
+            Column(Modifier.widthIn(max = 460.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (a == null) LimonLogo(52.dp) else cn.lemonit.limon.ui.agents.AgentBadge(a, 52.dp)
+                Spacer(Modifier.height(14.dp))
+                val greeting = a?.greeting?.ifBlank { null } ?: if (hasWorkers) "要在这台电脑上做什么？" else "有什么可以帮你？"
+                LText(greeting, style = Limon.type.title, align = TextAlign.Center)
+                Spacer(Modifier.height(20.dp))
+                val examples = a?.examples?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: ChatController.examples(hasWorkers)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    examples.forEach { e ->
+                        LText(
+                            e,
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RadiusCard)
+                                .background(Limon.colors.bg2)
+                                .tap { onPick(e) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            style = Limon.type.body,
+                        )
+                    }
                 }
             }
         }

@@ -15,4 +15,9 @@ object Core : CoreFunctions {
     override fun coreVersion(): String = "0"
 
     override fun create(server: String, clientName: String): Backend = throw NetworkException(MSG)
+
+    override fun verifyRelease(component: String, sums: String, signature: String): Map<String, String> = throw NetworkException(MSG)
+
+    override fun sha256Hex(data: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 }

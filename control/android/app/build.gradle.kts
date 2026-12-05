@@ -140,10 +140,6 @@ val generateUniffiKotlin by tasks.registering(Exec::class) {
     doLast {
         val kt = uniffiKotlinDir.get().asFile.resolve("cn/lemonit/limon/core/limon_client.kt")
         require(kt.isFile) { "uniffi-bindgen 没有生成 limon_client.kt：检查 $lib 是否带 uniffi 元数据" }
-        // LimonError 各变体的字段叫 message，生成的 Kotlin 与 Throwable.message 冲突编译不过（uniffi 0.32 的已知问题）：
-        // 生成后把这个字段改名为 reason（只是 Kotlin 侧的属性名，按位置读写，不影响 FFI）。内核把字段改名后这段自动失效。
-        val src = kt.readText()
-        if (src.contains("`message`")) kt.writeText(src.replace("`message`", "`reason`"))
     }
     commandLine(
         repoRoot.resolve("target/debug/uniffi-bindgen$exeSuffix").path,
@@ -205,9 +201,6 @@ val checkReleaseSigning by tasks.registering {
     }
 }
 
-// 发布签名清单的公钥（crates/limon-update/keys/control.pub），编进 BuildConfig 用于升级验签
-val controlPub: String = repoRoot.resolve("crates/limon-update/keys/control.pub").takeIf { it.isFile }?.readText()?.trim() ?: ""
-
 android {
     namespace = "cn.lemonit.limon"
     compileSdk = 36
@@ -234,7 +227,6 @@ android {
         versionCode = env("LIMON_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = env("LIMON_VERSION")?.removePrefix("v") ?: "0.1.0"
         ndk { abiFilters += rustAbis.map { it.abi } }
-        buildConfigField("String", "CONTROL_PUB", "\"$controlPub\"")
         buildConfigField("boolean", "HAS_CORE", (!skipRust).toString())
     }
 
@@ -355,9 +347,6 @@ dependencies {
     // uniffi 生成的 Kotlin 绑定通过 JNA 调用 liblimon_client.so
     implementation("net.java.dev.jna:jna:5.19.1@aar")
 
-    // 升级验签：发布清单是 Ed25519 签名（只用 BouncyCastle 的轻量 API，不注册安全提供者）
-    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
-
     // 扫码填服务器地址、两步验证二维码：CameraX 取景 + ZXing core（纯 Java，不依赖 Google Play 服务）
     implementation("com.google.zxing:core:3.5.3")
     val cameraX = "1.4.2"
@@ -375,6 +364,8 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    // 截图用 NATIVE 图形模式，显式钉住与 4.14.1 对应的原生运行库，缓存后可离线跑
+    testImplementation("org.robolectric:nativeruntime-dist-compat:1.0.16")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.43.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.43.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-junit-rule:1.43.0")

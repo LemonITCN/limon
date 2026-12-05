@@ -18,6 +18,12 @@ interface Backend {
 
     suspend fun download(path: String): ByteArray
 
+    /** 按字节发请求（Skill 附件、导入 zip），返回响应原文字节。 */
+    suspend fun requestBytes(method: String, path: String, body: ByteArray, contentType: String): ByteArray
+
+    /** 带进度的上传，[progress] 回调（已发送, 总数），可能在内核线程触发。返回 `{id, name, mime, size}`。 */
+    suspend fun uploadWithProgress(fileName: String, mime: String, data: ByteArray, progress: (Long, Long) -> Unit): String
+
     /** 打开事件流（内核自动重连）；重复调用会先关掉旧的。 */
     fun connectEvents(sink: EventSink)
 
@@ -51,6 +57,14 @@ interface CoreFunctions {
     fun coreVersion(): String
 
     fun create(server: String, clientName: String): Backend
+
+    /**
+     * 校验发布签名清单（`SHA256SUMS.txt` 原文与 `.control.sig`，用编进内核的 control 公钥），
+     * 通过后返回 文件名 → SHA-256（小写十六进制）；签名不对抛 [NetworkException]。
+     */
+    fun verifyRelease(component: String, sums: String, signature: String): Map<String, String>
+
+    fun sha256Hex(data: ByteArray): String
 }
 
 /** 把任意异常转成给用户看的一句话。 */

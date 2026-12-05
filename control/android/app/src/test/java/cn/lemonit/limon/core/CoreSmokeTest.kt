@@ -38,6 +38,20 @@ class CoreSmokeTest {
     }
 
     @Test
+    fun releaseVerify() {
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Core.sha256Hex("abc".toByteArray()))
+        val sums = "${"ab".repeat(32)}  limon-control-0.1.3-android.apk\n"
+        // 随便一个签名：内核用编进去的 control 公钥验，必须拒绝
+        val fake = java.util.Base64.getEncoder().encodeToString(ByteArray(64))
+        try {
+            Core.verifyRelease("control", sums, fake)
+            fail("伪造的签名应当被拒绝")
+        } catch (e: NetworkException) {
+            assertEquals("发布签名不对", e.message)
+        }
+    }
+
+    @Test
     fun badAddressGivesChinese() {
         try {
             Core.normalizeServerAddress("")

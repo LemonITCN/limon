@@ -27,10 +27,52 @@ shield-check shield-alert eye lock lock-open fingerprint scan-face qr-code scan-
 sliders-horizontal panel-left at-sign info user key-round smartphone mail palette sun moon sun-moon download
 external-link copy play circle-check circle-x ban arrow-down globe terminal sparkles bot list-checks check-check
 triangle-alert rotate-cw link user-round scan hard-drive wrench circle-dot loader-circle circle-help log-in
-square-terminal
+square-terminal folder hard-drive file-up eye-off upload arrow-left brain-circuit file-text
+""".split()
+
+# 智能体可选的图标（docs/platform.md 1.1 的 40 个名字，各端同一张表），另生成 AgentIcons.byName
+AGENT_ICONS = """
+bot sparkles code terminal languages book-open pen-line file-text search globe brain lightbulb calculator chart-line
+database server monitor cpu shield wrench palette image camera music mail calendar clock briefcase graduation-cap heart
+star rocket map shopping-cart messages-square list-checks folder user flask-conical scale
 """.split()
 
 NUM = r"-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?"
+
+
+def normalize_arcs(d):
+    """把弧线命令里紧挨着写的标志位（如 a4 4 0 01-3-4）拆开：Compose 的 PathParser 不认这种简写。"""
+    out = []
+    i, n = 0, len(d)
+    cmd = None
+    num_re = re.compile(NUM)
+    while i < n:
+        c = d[i]
+        if c.isalpha():
+            cmd = c
+            out.append(c)
+            i += 1
+            continue
+        if c in " ,\t\n":
+            i += 1
+            continue
+        if cmd in ("a", "A"):
+            # 一组 7 个参数：rx ry rot large sweep x y
+            vals = []
+            while len(vals) < 7 and i < n:
+                while i < n and d[i] in " ,\t\n":
+                    i += 1
+                if len(vals) in (3, 4):
+                    vals.append(d[i]); i += 1
+                else:
+                    m = num_re.match(d, i)
+                    vals.append(m.group(0)); i = m.end()
+            out.append(" " + " ".join(vals) + " ")
+            continue
+        m = num_re.match(d, i)
+        out.append(" " + m.group(0))
+        i = m.end()
+    return "".join(out).strip()
 
 
 def fmt(v):
@@ -78,7 +120,7 @@ def elements(svg_path):
         a = el.attrib
         filled = a.get("fill") == "currentColor"
         if tag == "path":
-            d = a["d"]
+            d = normalize_arcs(a["d"])
         elif tag == "circle":
             d = circle(a["cx"], a["cy"], a["r"])
         elif tag == "ellipse":
@@ -106,7 +148,7 @@ def kname(name):
 
 def main():
     src, dst = sys.argv[1], sys.argv[2]
-    names = sorted(NAMES)
+    names = sorted(set(NAMES) | set(AGENT_ICONS))
     lines = [
         "// 本文件由 scripts/gen_lucide_icons.py 生成，不要手改。",
         "// 图标来自 Lucide（https://lucide.dev ，lucide-static 1.74.0），ISC 许可：",
@@ -127,6 +169,17 @@ def main():
         if n in FILLED:
             fb = ", ".join(f'P("{d}"{", true" if (f or c or n in FILL_ALL) else ""})' for d, f, c in els)
             lines.append(f'    val {kname(n)}Fill: ImageVector by lazy {{ GlyphBuilder.build("{n}.fill", {fb}) }}')
+    lines.append("}")
+    lines.append("")
+    lines.append("/** 智能体图标：按 Lucide 名字取（docs/platform.md 1.1），不认识的名字用 bot。 */")
+    lines.append("object AgentIcons {")
+    lines.append("    val NAMES: List<String> = listOf(" + ", ".join('"%s"' % n for n in AGENT_ICONS) + ")")
+    lines.append("")
+    lines.append("    fun byName(name: String?): ImageVector = when (name) {")
+    for n in AGENT_ICONS:
+        lines.append(f'        "{n}" -> Lucide.{kname(n)}')
+    lines.append("        else -> Lucide.Bot")
+    lines.append("    }")
     lines.append("}")
     with open(dst, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")

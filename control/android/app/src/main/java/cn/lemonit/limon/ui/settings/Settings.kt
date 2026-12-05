@@ -90,12 +90,21 @@ fun SettingsScreen(app: AppModel, nav: Navigator) {
                     LText(settings.server.substringBefore('#'), style = Limon.type.sub, color = Limon.colors.text2, maxLines = 1)
                 }
             }
+            Section(title = "AI") {
+                ListRow("智能体", icon = Lucide.Bot, chevron = true, onClick = { nav.push(Route.Agents) })
+                RowDivider(48.dp)
+                ListRow("Skills", icon = Lucide.BookOpen, chevron = true, onClick = { nav.push(Route.Skills) })
+                RowDivider(48.dp)
+                ListRow("记忆", icon = Lucide.Brain, chevron = true, onClick = { nav.push(Route.Memory) })
+                RowDivider(48.dp)
+                ListRow("指令", icon = Lucide.FileText, chevron = true, onClick = { nav.push(Route.Instructions) })
+                RowDivider(48.dp)
+                ListRow("MCP 插件", icon = Lucide.Plug, chevron = true, onClick = { nav.push(Route.McpPlugins) })
+            }
             Section {
                 ListRow("账号", icon = Lucide.User, value = me?.user?.username, chevron = true, onClick = { nav.push(Route.Account) })
                 RowDivider(48.dp)
                 ListRow("安全", icon = Lucide.Shield, value = twofaLabel(me?.security?.twofaMode), chevron = true, onClick = { nav.push(Route.Security) })
-                RowDivider(48.dp)
-                ListRow("MCP 插件", icon = Lucide.Plug, chevron = true, onClick = { nav.push(Route.McpPlugins) })
                 RowDivider(48.dp)
                 ListRow("通知", icon = Lucide.Bell, chevron = true, onClick = { nav.push(Route.NotifyPrefs) })
                 RowDivider(48.dp)

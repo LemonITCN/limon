@@ -46,6 +46,14 @@ class FakeBackend(private val f: Fixtures) : Backend {
             method == "GET" && p == "/api/tasks" -> f.tasks
             method == "GET" && p.matches(Regex("/api/tasks/[^/]+/runs")) -> f.runs
             method == "GET" && p.startsWith("/api/tasks/") -> f.taskJson(p.removePrefix("/api/tasks/"))
+            method == "GET" && p == "/api/agents" -> f.agents
+            method == "GET" && p.startsWith("/api/agents/") -> f.agentJson(p.removePrefix("/api/agents/"))
+            method == "GET" && p == "/api/skills" -> f.skills
+            method == "GET" && p.startsWith("/api/skills/") -> f.skillJson(p.removePrefix("/api/skills/"))
+            method == "GET" && p == "/api/memories" -> f.memories
+            method == "GET" && p == "/api/me/memory-settings" -> """{"auto":true,"background":false,"server_enabled":true,"server_background":true}"""
+            method == "GET" && p == "/api/me/instructions" -> """{"instructions":"回答尽量简短。\n我在上海，时间用 24 小时制，单位用公制。"}"""
+            method == "GET" && p.matches(Regex("/api/workers/[^/]+/fs")) -> f.fs(path.substringAfter("path=", ""))
             method == "GET" && p == "/api/info" -> """{"product":"limon","version":"0.1.42","time":0}"""
             method == "GET" && p == "/api/update/latest" -> """{"version":null}"""
             method == "POST" && p == "/api/me/totp/setup" -> """{"secret":"JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP","otpauth_url":"otpauth://totp/Limon:amy?secret=JBSWY3DPEHPK3PXP&issuer=Limon"}"""
@@ -55,6 +63,11 @@ class FakeBackend(private val f: Fixtures) : Backend {
 
     override suspend fun upload(fileName: String, mime: String, data: ByteArray) = """{"id":"att","name":"$fileName","mime":"$mime","size":${data.size}}"""
     override suspend fun download(path: String): ByteArray = ByteArray(0)
+    override suspend fun requestBytes(method: String, path: String, body: ByteArray, contentType: String): ByteArray = "{}".toByteArray()
+    override suspend fun uploadWithProgress(fileName: String, mime: String, data: ByteArray, progress: (Long, Long) -> Unit): String {
+        progress(data.size / 3L, data.size.toLong())
+        return upload(fileName, mime, data)
+    }
     override fun connectEvents(sink: EventSink) = sink.onState("connected")
     override fun disconnectEvents() {}
     override fun subscribe(sessionId: String) {}
@@ -67,6 +80,8 @@ class FakeCore(private val f: Fixtures) : CoreFunctions {
     override fun unlockMessage(tokenId: String, nonce: String) = "limon-unlock-v1|$tokenId|$nonce".toByteArray()
     override fun coreVersion() = "0.1.42"
     override fun create(server: String, clientName: String): Backend = backend
+    override fun verifyRelease(component: String, sums: String, signature: String): Map<String, String> = emptyMap()
+    override fun sha256Hex(data: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 }
 
 class FakePlatform : Platform, ChatPlatform {
@@ -95,7 +110,7 @@ class Fixtures(twofaMode: String = "login", launchMethod: String = "totp") {
 
     val me = """{"user":{"id":"u1","username":"amy","display_name":"林艾米","email":"amy@example.com","role":"user","disabled":false},
         "security":{"totp_enabled":true,"twofa_mode":"$twofaMode","launch_method":"$launchMethod","lock_after_s":300,"biometric_keys":[]},
-        "locked":false,"must_change_password":false}"""
+        "locked":false,"must_change_password":false,"token_id":"t1"}"""
 
     val tokens = """[{"id":"t1","device_name":"Pixel 9","platform":"android/0.1.42","last_ip":"10.0.0.8","last_seen":$now,"created_at":1,"current":true},
         {"id":"t2","device_name":"MacBook Pro","platform":"macos/0.1.42","last_ip":"10.0.0.3","last_seen":${ago(90)},"created_at":1,"current":false}]"""
@@ -124,13 +139,13 @@ class Fixtures(twofaMode: String = "login", launchMethod: String = "totp") {
         s("s1", "整理下载文件夹", "已把 132 个文件按类型移进 6 个子文件夹", ago(3), listOf("w1"), status = "running"),
         s("s2", "清理构建缓存", "要删除 /var/cache/build（12.4 GB），需要你确认", ago(40), listOf("w3"), status = "waiting_confirm", pinned = true),
         s("s3", "每日磁盘检查 · 12月5日 09:00", "三台电脑的磁盘空间都正常", ago(390), listOf("w1", "w2", "w3"), source = "task"),
-        s("s4", "周报润色", "改好了，语气更正式一些，另外把第三段拆成了两段", ago(60 * 20)),
+        s("s4", "周报润色", "改好了，语气更正式一些，另外把第三段拆成了两段", ago(60 * 20), agent = "a2"),
         s("s5", "截图看看屏幕", "worker 不在线", ago(60 * 24 * 3), listOf("w2"), status = "error"),
         s("s6", "解释 TCP 三次握手", "第一次握手：客户端发送 SYN…", ago(60 * 24 * 12)),
     )
 
-    private fun s(id: String, title: String, preview: String, updated: Long, workers: List<String> = emptyList(), status: String = "idle", source: String = "chat", pinned: Boolean = false) =
-        """{"id":"$id","title":"$title","model":{"provider_id":"go","model_id":"kimi-k2"},"permission":"confirm","workers":${workers.joinToString(",", "[", "]") { "\"$it\"" }},
+    private fun s(id: String, title: String, preview: String, updated: Long, workers: List<String> = emptyList(), status: String = "idle", source: String = "chat", pinned: Boolean = false, agent: String? = null) =
+        """{"id":"$id","agent_id":${agent?.let { "\"$it\"" } ?: "null"},"title":"$title","model":{"provider_id":"go","model_id":"kimi-k2"},"permission":"confirm","workers":${workers.joinToString(",", "[", "]") { "\"$it\"" }},
         "disabled_mcp":["m2"],"status":"$status","source":"$source","pinned":$pinned,"created_at":$updated,"updated_at":$updated,"last_message_preview":"$preview"}"""
 
     val sessions = sessionList.joinToString(",", "[", "]")
@@ -161,6 +176,39 @@ class Fixtures(twofaMode: String = "login", launchMethod: String = "totp") {
     val runs = """[{"id":"r1","task_id":"t1","session_id":"s3","started_at":${ago(390)},"finished_at":${ago(388)},"status":"success","summary":"三台电脑的磁盘空间都正常","error":""},
         {"id":"r2","task_id":"t1","session_id":null,"started_at":${ago(390 + 1440)},"finished_at":${ago(389 + 1440)},"status":"failed","summary":"","error":"家里台式机 不在线"},
         {"id":"r3","task_id":"t1","session_id":null,"started_at":${ago(390 + 2880)},"finished_at":null,"status":"skipped","summary":"","error":""}]"""
+
+    private val agentList = listOf(
+        """{"id":"a1","scope":"global","name":"运维助手","icon":"server","color":"green","description":"巡检服务器、看日志、清理磁盘","prompt":"","capabilities":{"computer":true,"web":true,"draw":false,"memory":true},"workers":[],"greeting":"今天要检查哪台服务器？","examples":["看看构建服务器的磁盘","最近一小时的错误日志"],"created_at":1,"updated_at":1,"editable":false}""",
+        """{"id":"a2","scope":"user","name":"翻译官","icon":"languages","color":"orange","description":"中英互译，保留格式","prompt":"你是专业翻译，直接给译文。","model":{"provider_id":"go","model_id":"kimi-k2"},"permission":"readonly","capabilities":{"computer":false,"web":false,"draw":false,"memory":false},"mcp":[],"skills":null,"workers":[],"greeting":"把要翻译的内容发给我","examples":["把这段话翻成英文","润色这封英文邮件"],"created_at":1,"updated_at":1,"editable":true}""",
+        """{"id":"a3","scope":"user","name":"写作教练","icon":"pen-line","color":"red","description":"改文章、给结构建议","prompt":"","capabilities":{"computer":true,"web":true,"draw":true,"memory":true},"workers":[],"greeting":"","examples":[],"created_at":1,"updated_at":1,"editable":true}""",
+    )
+    val agents = agentList.joinToString(",", "[", "]")
+    fun agentJson(id: String) = agentList.firstOrNull { it.contains("\"id\":\"$id\"") } ?: throw ApiException(404, "not_found", "智能体不存在")
+
+    private val skillList = listOf(
+        """{"id":"k1","scope":"global","name":"pdf-report","title":"PDF 报告","description":"把数据整理成 PDF 报告；用户要报告、导出 PDF 时用","body":"# PDF 报告\n\n1. 收集数据\n2. 生成 Markdown\n\n```bash\npandoc report.md -o report.pdf\n```","files":[{"path":"template.md","size":2048},{"path":"scripts/build.sh","size":512}],"enabled":true,"editable":false,"created_at":1,"updated_at":1}""",
+        """{"id":"k2","scope":"global","name":"git-commit","title":"提交信息","description":"按团队规范写 git 提交信息","body":"","files":[],"enabled":false,"editable":false,"created_at":1,"updated_at":1}""",
+        """{"id":"k3","scope":"user","name":"weekly","title":"周报","description":"根据本周会话整理周报；用户说写周报时用","body":"- 本周完成\n- 下周计划","files":[],"enabled":true,"editable":true,"created_at":1,"updated_at":1}""",
+    )
+    val skills = skillList.joinToString(",", "[", "]")
+    fun skillJson(id: String) = skillList.firstOrNull { it.contains("\"id\":\"$id\"") } ?: throw ApiException(404, "not_found", "Skill 不存在")
+
+    val memories = """[
+        {"id":"m1","type":"user","title":"在上海，做后端开发","content":"用户在上海工作，主要写 Rust 和 Go 的后端服务。","agent_id":null,"pinned":true,"source":"user","created_at":1,"updated_at":${ago(60 * 24 * 2)},"last_used_at":0},
+        {"id":"m2","type":"feedback","title":"删除文件前先列清单确认","content":"用户纠正过：批量删除前先列出要删的文件让他确认，不要直接删。","agent_id":null,"pinned":false,"source":"model","created_at":1,"updated_at":${ago(300)},"last_used_at":0},
+        {"id":"m3","type":"project","title":"构建服务器缓存每周清理","content":"每周一清理 /var/cache/build，保留最近 3 天。","agent_id":"a1","pinned":false,"source":"background","created_at":1,"updated_at":${ago(60 * 30)},"last_used_at":0},
+        {"id":"m4","type":"reference","title":"周报模板在 Notion","content":"团队周报模板：Notion「工程部 / 周报」页面。","agent_id":null,"pinned":false,"source":"manual","created_at":1,"updated_at":${ago(60 * 24 * 9)},"last_used_at":0}]"""
+
+    fun fs(path: String): String = if (path.isEmpty()) {
+        """{"path":"","parent":null,"entries":[{"name":"amy","path":"/Users/amy","is_dir":true,"is_drive":true},{"name":"/","path":"/","is_dir":true,"is_drive":true},{"name":"Backup","path":"/Volumes/Backup","is_dir":true,"is_drive":true}],"truncated":false,"home":"/Users/amy"}"""
+    } else {
+        """{"path":"/Users/amy","parent":"/Users","entries":[
+          {"name":"Desktop","path":"/Users/amy/Desktop","is_dir":true,"modified":${ago(60)}},
+          {"name":"Documents","path":"/Users/amy/Documents","is_dir":true,"modified":${ago(600)}},
+          {"name":"Downloads","path":"/Users/amy/Downloads","is_dir":true,"modified":${ago(30)}},
+          {"name":"报价单.xlsx","path":"/Users/amy/报价单.xlsx","is_dir":false,"size":48211,"modified":${ago(60 * 24 * 3)}},
+          {"name":"notes.md","path":"/Users/amy/notes.md","is_dir":false,"size":1830,"modified":${ago(120)}}],"truncated":false,"home":"/Users/amy"}"""
+    }
 
     fun store(scope: CoroutineScope, dir: File, loggedIn: Boolean = true): Store {
         val ds = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + SupervisorJob())) { File(dir, "limon-${System.nanoTime()}.preferences_pb") }

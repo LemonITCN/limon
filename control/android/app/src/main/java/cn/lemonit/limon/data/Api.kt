@@ -1,6 +1,7 @@
 package cn.lemonit.limon.data
 
 import cn.lemonit.limon.backend.Backend
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -42,8 +43,9 @@ class Api(val backend: Backend) {
     suspend fun lock() { send("POST", "/api/auth/lock") }
     suspend fun unlock(code: String) { send("POST", "/api/auth/unlock", buildJsonObject { put("code", code) }) }
 
-    suspend fun unlockChallenge(): String =
-        LimonJson.parseToJsonElement(send("POST", "/api/auth/unlock/challenge")).jsonObject.str("nonce")
+    /** → (nonce, 当前令牌 ID) */
+    suspend fun unlockChallenge(): Pair<String, String> =
+        LimonJson.parseToJsonElement(send("POST", "/api/auth/unlock/challenge")).jsonObject.let { it.str("nonce") to it.str("token_id") }
 
     suspend fun unlockBiometric(keyId: String, nonce: String, signatureB64: String) {
         send("POST", "/api/auth/unlock/biometric", buildJsonObject {
@@ -128,9 +130,20 @@ class Api(val backend: Backend) {
 
     suspend fun session(id: String): Session = get("/api/sessions/${enc(id)}")
 
-    suspend fun createSession(model: ModelRef, permission: String, workers: List<String>, disabledMcp: List<String>): Session =
+    suspend fun createSession(
+        model: ModelRef,
+        permission: String,
+        workers: List<String>,
+        disabledMcp: List<String>,
+        agentId: String? = null,
+        useMemory: Boolean = true,
+        contributeMemory: Boolean = true,
+    ): Session =
         LimonJson.decodeFromString(
             send("POST", "/api/sessions", buildJsonObject {
+                agentId?.let { put("agent_id", it) }
+                put("use_memory", useMemory)
+                put("contribute_memory", contributeMemory)
                 put("model", LimonJson.encodeToJsonElement(ModelRef.serializer(), model))
                 put("permission", permission)
                 putJsonArray("workers") { workers.forEach { add(JsonPrimitive(it)) } }
@@ -146,8 +159,12 @@ class Api(val backend: Backend) {
         pinned: Boolean? = null,
         workers: List<String>? = null,
         disabledMcp: List<String>? = null,
+        useMemory: Boolean? = null,
+        contributeMemory: Boolean? = null,
     ): Session? {
         val r = send("PATCH", "/api/sessions/${enc(id)}", buildJsonObject {
+            useMemory?.let { put("use_memory", it) }
+            contributeMemory?.let { put("contribute_memory", it) }
             title?.let { put("title", it) }
             model?.let { put("model", LimonJson.encodeToJsonElement(ModelRef.serializer(), it)) }
             permission?.let { put("permission", it) }
@@ -165,12 +182,25 @@ class Api(val backend: Backend) {
     suspend fun messages(sessionId: String, afterSeq: Long, limit: Int = 1000): List<Message> =
         parseMessages(backend.request("GET", "/api/sessions/${enc(sessionId)}/messages?after_seq=$afterSeq&limit=$limit", null))
 
-    suspend fun sendMessage(sessionId: String, text: String, attachments: List<String>, model: ModelRef?): Message =
+    /** seq 小于 [beforeSeq] 的最后 [limit] 条（正序）；取最新一页时 [beforeSeq] 传 Long.MAX_VALUE。 */
+    suspend fun messagesBefore(sessionId: String, beforeSeq: Long, limit: Int = 200): List<Message> =
+        parseMessages(backend.request("GET", "/api/sessions/${enc(sessionId)}/messages?before_seq=$beforeSeq&limit=$limit", null))
+
+    suspend fun sendMessage(
+        sessionId: String,
+        text: String,
+        attachments: List<String>,
+        model: ModelRef?,
+        refs: List<FileRef> = emptyList(),
+        deliverWorker: String? = null,
+    ): Message =
         parseMessage(
             LimonJson.parseToJsonElement(
                 send("POST", "/api/sessions/${enc(sessionId)}/messages", buildJsonObject {
                     put("text", text)
                     putJsonArray("attachments") { attachments.forEach { add(JsonPrimitive(it)) } }
+                    if (refs.isNotEmpty()) put("refs", LimonJson.encodeToJsonElement(ListSerializer(FileRef.serializer()), refs))
+                    deliverWorker?.let { put("deliver_worker", it) }
                     model?.let { put("model", LimonJson.encodeToJsonElement(ModelRef.serializer(), it)) }
                 }),
             ).jsonObject,
@@ -184,6 +214,9 @@ class Api(val backend: Backend) {
 
     suspend fun upload(name: String, mime: String, data: ByteArray): AttachmentInfo =
         LimonJson.decodeFromString(backend.upload(name, mime, data))
+
+    suspend fun upload(name: String, mime: String, data: ByteArray, progress: (Long, Long) -> Unit): AttachmentInfo =
+        LimonJson.decodeFromString(backend.uploadWithProgress(name, mime, data, progress))
 
     // ---------------- 定时任务 ----------------
 
@@ -211,6 +244,73 @@ class Api(val backend: Backend) {
     }
 
     suspend fun markAllRead() { send("POST", "/api/notifications/read", buildJsonObject { put("all", true) }) }
+
+    // ---------------- 智能体、Skills、记忆、指令（docs/api.md 11） ----------------
+
+    suspend fun agents(): List<AgentDef> = get("/api/agents")
+    suspend fun agent(id: String): AgentDef = get("/api/agents/${enc(id)}")
+    suspend fun createAgent(i: AgentInput): AgentDef = LimonJson.decodeFromString(send("POST", "/api/agents", LimonJson.encodeToJsonElement(AgentInput.serializer(), i)))
+    suspend fun putAgent(id: String, i: AgentInput) { send("PUT", "/api/agents/${enc(id)}", LimonJson.encodeToJsonElement(AgentInput.serializer(), i)) }
+    suspend fun deleteAgent(id: String) { send("DELETE", "/api/agents/${enc(id)}") }
+
+    suspend fun skills(): List<Skill> = get("/api/skills")
+    suspend fun skill(id: String): Skill = get("/api/skills/${enc(id)}")
+    suspend fun createSkill(i: SkillInput): Skill = LimonJson.decodeFromString(send("POST", "/api/skills", LimonJson.encodeToJsonElement(SkillInput.serializer(), i)))
+    suspend fun putSkill(id: String, i: SkillInput) { send("PUT", "/api/skills/${enc(id)}", LimonJson.encodeToJsonElement(SkillInput.serializer(), i)) }
+    suspend fun deleteSkill(id: String) { send("DELETE", "/api/skills/${enc(id)}") }
+    suspend fun setSkillEnabled(id: String, enabled: Boolean) { send("PUT", "/api/skills/${enc(id)}/enabled", buildJsonObject { put("enabled", enabled) }) }
+
+    /** 附件路径按段编码（保留 /）。 */
+    fun skillFilePath(id: String, path: String) = "/api/skills/${enc(id)}/files/" + path.split('/').joinToString("/") { enc(it) }
+
+    /** 上传 Skill 附件（单个 ≤ 5 MB，合计 ≤ 20 MB）。 */
+    suspend fun putSkillFile(id: String, path: String, data: ByteArray) {
+        backend.requestBytes("PUT", skillFilePath(id, path), data, "application/octet-stream")
+    }
+
+    /** 导入 Claude Code 格式的 zip（含 SKILL.md）→ 新 Skill 的 id。 */
+    suspend fun importSkill(zip: ByteArray): String =
+        LimonJson.parseToJsonElement(String(backend.requestBytes("POST", "/api/skills/import", zip, "application/zip"))).jsonObject.str("id")
+
+    suspend fun deleteSkillFile(id: String, path: String) { send("DELETE", skillFilePath(id, path)) }
+    suspend fun downloadSkillFile(id: String, path: String): ByteArray = backend.download(skillFilePath(id, path))
+    suspend fun exportSkill(id: String): ByteArray = backend.requestBytes("GET", "/api/skills/${enc(id)}/export", ByteArray(0), "")
+
+    suspend fun memories(q: String = "", type: String = "", agentId: String = ""): List<Memory> =
+        get("/api/memories?q=${enc(q)}&type=${enc(type)}&agent_id=${enc(agentId)}")
+
+    suspend fun createMemory(type: String, title: String, content: String, agentId: String?, pinned: Boolean): Memory =
+        LimonJson.decodeFromString(send("POST", "/api/memories", buildJsonObject {
+            put("type", type); put("title", title); put("content", content); put("pinned", pinned)
+            agentId?.takeIf { it.isNotEmpty() }?.let { put("agent_id", it) }
+        }))
+
+    /** [agentId] 传 "" 表示改为共享。 */
+    suspend fun putMemory(id: String, type: String? = null, title: String? = null, content: String? = null, pinned: Boolean? = null, agentId: String? = null) {
+        send("PUT", "/api/memories/${enc(id)}", buildJsonObject {
+            type?.let { put("type", it) }
+            title?.let { put("title", it) }
+            content?.let { put("content", it) }
+            pinned?.let { put("pinned", it) }
+            agentId?.let { put("agent_id", it) }
+        })
+    }
+
+    suspend fun deleteMemory(id: String) { send("DELETE", "/api/memories/${enc(id)}") }
+    suspend fun clearMemories() { send("POST", "/api/memories/clear") }
+
+    suspend fun memorySettings(): MemorySettings = get("/api/me/memory-settings")
+    suspend fun putMemorySettings(auto: Boolean, background: Boolean) {
+        send("PUT", "/api/me/memory-settings", buildJsonObject { put("auto", auto); put("background", background) })
+    }
+
+    suspend fun instructions(): String = LimonJson.parseToJsonElement(backend.request("GET", "/api/me/instructions", null)).jsonObject.str("instructions")
+    suspend fun putInstructions(text: String) { send("PUT", "/api/me/instructions", buildJsonObject { put("instructions", text) }) }
+
+    // ---------------- worker 文件（docs/api.md 12） ----------------
+
+    /** [path] 为空列驱动器。 */
+    suspend fun workerFs(workerId: String, path: String): FsListing = get("/api/workers/${enc(workerId)}/fs?path=${enc(path)}")
 
     // ---------------- 升级 ----------------
 

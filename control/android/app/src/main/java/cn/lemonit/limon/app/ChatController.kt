@@ -5,7 +5,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import cn.lemonit.limon.backend.userMessage
+import cn.lemonit.limon.data.AgentDef
 import cn.lemonit.limon.data.Api
+import cn.lemonit.limon.data.FileRef
 import cn.lemonit.limon.data.AttachmentInfo
 import cn.lemonit.limon.data.ConfirmInfo
 import cn.lemonit.limon.data.LimonJson
@@ -31,9 +33,12 @@ import java.util.Base64
 data class McpToggle(val id: String, val name: String, val group: String, val available: Boolean, val enabled: Boolean, val state: String)
 
 /** 输入区里待发送的附件。 */
-class PendingAttachment(val localId: Long, val name: String, val mime: String, val preview: ByteArray?) {
+class PendingAttachment(val localId: Long, val name: String, val mime: String, val preview: ByteArray?, val size: Long = 0) {
     var info by mutableStateOf<AttachmentInfo?>(null)
     var error by mutableStateOf<String?>(null)
+
+    /** 上传进度 0..1 */
+    var progress by mutableStateOf(0f)
     val uploading: Boolean get() = info == null && error == null
 }
 
@@ -71,6 +76,20 @@ class ChatController(
     }
     private val draftDisabledMcp = mutableStateListOf<String>()
 
+    /** 新会话选的智能体（空 = 默认的 Limon） */
+    var draftAgentId by mutableStateOf<String?>(null)
+        private set
+
+    /** 新会话的「无痕」：不用也不贡献记忆 */
+    var draftIncognito by mutableStateOf(false)
+
+    /** 引用的 worker 上的文件 / 文件夹（发送时作为 refs） */
+    val refs = mutableStateListOf<FileRef>()
+
+    /** 「同时存到 [电脑]」 */
+    var deliverOn by mutableStateOf(false)
+    var deliverWorker by mutableStateOf<String?>(null)
+
     var text by mutableStateOf("")
     val attachments = mutableStateListOf<PendingAttachment>()
     var sending by mutableStateOf(false)
@@ -87,9 +106,10 @@ class ChatController(
     /** 原生全屏看图 */
     var viewer by mutableStateOf<Pair<String, String>?>(null)
 
-    /** 已加载的全部消息（seq 正序）与渲染器里显示到的位置 */
+    /** 已加载的消息（seq 正序）；[hasMore] 表示更早的还有（按 before_seq 往前翻页） */
     private var all: List<Message> = emptyList()
-    private var shownFrom = 0
+    private var hasMore = false
+    private var loadingMore = false
     private var attached = false
     private var eventsJob: Job? = null
     private var lastConn = app.connection.value
@@ -101,6 +121,63 @@ class ChatController(
     val model: ModelRef? get() = session?.model ?: draftModel
     val permission: String get() = session?.permission ?: draftPermission
     val workers: List<String> get() = session?.workers ?: draftWorkers
+    val agentId: String? get() = if (sessionId != null) session?.agentId else draftAgentId
+
+    fun agent(agents: List<AgentDef> = app.agents.value): AgentDef? = agentId?.let { id -> agents.firstOrNull { it.id == id } }
+
+    /** 这个智能体能不能操作电脑（关了就不显示 worker 标签行） */
+    val canUseComputer: Boolean get() = agent()?.capabilities?.computer ?: true
+    val memoryAllowed: Boolean get() = agent()?.capabilities?.memory ?: true
+    val useMemory: Boolean get() = memoryAllowed && (session?.useMemory ?: !draftIncognito)
+    val contributeMemory: Boolean get() = memoryAllowed && (session?.contributeMemory ?: !draftIncognito)
+
+    /** 实际要「同时存到」的电脑（有附件且引用了 worker 时才有） */
+    val effectiveDeliver: String? get() =
+        if (deliverOn && attachments.isNotEmpty() && workers.isNotEmpty()) (deliverWorker?.takeIf { it in workers } ?: workers.first()) else null
+
+    /** 新会话选智能体：模型、引用的 worker、档位换成它的默认值（没设的沿用上次）。 */
+    fun selectAgent(a: AgentDef?) {
+        if (sessionId != null) return
+        draftAgentId = a?.id
+        val last = app.settings.value
+        draftModel = a?.model?.takeIf { !it.isEmpty } ?: last.lastModel ?: draftModel
+        draftPermission = a?.permission ?: last.lastPermission
+        draftWorkers.clear()
+        when {
+            a != null && !a.capabilities.computer -> {}
+            a != null && a.workers.isNotEmpty() -> draftWorkers.addAll(a.workers)
+            else -> draftWorkers.addAll(last.lastWorkers.filter { id -> app.workers.value.isEmpty() || app.workers.value.any { it.id == id } })
+        }
+        if (a != null && !a.capabilities.computer) refs.clear()
+        pickDefaultModel()
+        refreshMcp()
+    }
+
+    fun selectAgentById(id: String) {
+        app.agents.value.firstOrNull { it.id == id }?.let(::selectAgent) ?: run { draftAgentId = id }
+    }
+
+    fun setUseMemory(on: Boolean) {
+        val id = sessionId ?: return
+        session = session?.copy(useMemory = on)
+        patch { it.patchSession(id, useMemory = on) }
+    }
+
+    fun setContributeMemory(on: Boolean) {
+        val id = sessionId ?: return
+        session = session?.copy(contributeMemory = on)
+        patch { it.patchSession(id, contributeMemory = on) }
+    }
+
+    /** 从 worker 文件浏览器选中的文件 / 文件夹。新会话把那台电脑一并加入引用（已有会话由服务器自动加入）。 */
+    fun addRefs(list: List<FileRef>) {
+        list.forEach { r -> if (refs.none { it.workerId == r.workerId && it.path == r.path }) refs += r }
+        if (sessionId == null) list.map { it.workerId }.distinct().forEach { w -> if (w !in draftWorkers) draftWorkers += w }
+    }
+
+    fun removeRef(r: FileRef) {
+        refs.remove(r)
+    }
 
     fun modelInfo(models: List<ModelInfo> = app.models.value): ModelInfo? {
         val m = model
@@ -109,7 +186,7 @@ class ChatController(
 
     val title: String get() = session?.title?.ifBlank { null } ?: if (isNew) "新会话" else "会话"
 
-    val canSend: Boolean get() = !sending && (text.isNotBlank() || attachments.any { it.info != null }) && attachments.none { it.uploading }
+    val canSend: Boolean get() = !sending && (text.isNotBlank() || attachments.any { it.info != null } || refs.isNotEmpty()) && attachments.none { it.uploading }
 
     // ---------------- 接管渲染器 ----------------
 
@@ -152,8 +229,7 @@ class ChatController(
             bridge.run("clear")
             return
         }
-        val shown = all.subList(shownFrom.coerceIn(0, all.size), all.size)
-        bridge.run("setMessages", JsonArray(shown.map { it.raw }), JsonPrimitive(shownFrom > 0))
+        bridge.run("setMessages", JsonArray(all.map { it.raw }), JsonPrimitive(hasMore))
         bridge.run("setBusy", JsonPrimitive(busy))
         val pc = session?.pendingConfirm
         bridge.run("setPendingConfirm", pc?.let { LimonJson.encodeToJsonElement(ConfirmInfo.serializer(), it) } ?: JsonNull)
@@ -165,7 +241,7 @@ class ChatController(
         if (ms.isNotEmpty() && (draftModel == null || app.models.value.none { it.ref == draftModel })) draftModel = ms.first().ref
     }
 
-    /** 重新取会话与全部消息（打开会话、重连后）。 */
+    /** 重新取会话与最近一页消息（打开会话、重连后）。 */
     fun reload(bridge: RendererBridge) {
         val id = sessionId ?: return
         val api = app.api ?: return
@@ -175,8 +251,8 @@ class ChatController(
                 val s = api.session(id)
                 session = s
                 busy = s.status == "running" || s.status == "waiting_confirm"
-                all = loadAll(api, id)
-                shownFrom = (all.size - PAGE).coerceAtLeast(0)
+                all = api.messagesBefore(id, Long.MAX_VALUE, PAGE)
+                hasMore = all.size >= PAGE
                 error = null
                 if (attached) push(bridge)
             } catch (e: Exception) {
@@ -185,18 +261,6 @@ class ChatController(
                 loading = false
             }
         }
-    }
-
-    private suspend fun loadAll(api: Api, id: String): List<Message> {
-        val out = ArrayList<Message>()
-        var after = 0L
-        while (true) {
-            val page = api.messages(id, after, 1000)
-            out += page
-            if (page.size < 1000) break
-            after = page.last().seq
-        }
-        return out
     }
 
     // ---------------- 事件 ----------------
@@ -263,11 +327,22 @@ class ChatController(
             }
             "retry" -> retry()
             "loadMore" -> {
-                if (shownFrom <= 0) return
-                val from = (shownFrom - PAGE).coerceAtLeast(0)
-                val older = all.subList(from, shownFrom)
-                shownFrom = from
-                bridge.run("prependMessages", JsonArray(older.map { it.raw }), JsonPrimitive(from > 0))
+                val sid = id ?: return
+                val first = all.firstOrNull() ?: return
+                if (!hasMore || loadingMore) return
+                loadingMore = true
+                app.scope.launch {
+                    runCatching { api.messagesBefore(sid, first.seq, PAGE) }
+                        .onSuccess { older ->
+                            val known = all.map { it.id }.toSet()
+                            val add = older.filter { it.id !in known }
+                            all = add + all
+                            hasMore = older.size >= PAGE
+                            bridge.run("prependMessages", JsonArray(add.map { it.raw }), JsonPrimitive(hasMore))
+                        }
+                        .onFailure { error = app.handle(it) }
+                    loadingMore = false
+                }
             }
             "copy" -> platform?.copy(o.str("text"))
             "openLink" -> {
@@ -293,6 +368,8 @@ class ChatController(
         val api = app.api ?: return
         val body = text.trim()
         val ids = attachments.mapNotNull { it.info?.id }
+        val refList = refs.toList()
+        val deliver = effectiveDeliver
         sending = true
         error = null
         app.scope.launch {
@@ -300,7 +377,10 @@ class ChatController(
                 var id = sessionId
                 if (id == null) {
                     val m = draftModel ?: run { error = "没有可用的模型，请联系管理员"; return@launch }
-                    val s = api.createSession(m, draftPermission, draftWorkers.toList(), draftDisabledMcp.toList())
+                    val s = api.createSession(
+                        m, draftPermission, draftWorkers.toList(), draftDisabledMcp.toList(),
+                        agentId = draftAgentId, useMemory = useMemory, contributeMemory = contributeMemory,
+                    )
                     id = s.id
                     session = s
                     sessionId = id
@@ -311,9 +391,11 @@ class ChatController(
                     }
                     bridge.run("setMessages", JsonArray(emptyList()), JsonPrimitive(false))
                 }
-                val msg = api.sendMessage(id, body, ids, null)
+                val msg = api.sendMessage(id, body, ids, null, refList, deliver)
                 text = ""
                 attachments.clear()
+                refs.clear()
+                deliverOn = false
                 upsertLocal(msg)
                 bridge.run("upsertMessage", msg.raw)
                 bridge.run("scrollToBottom")
@@ -352,14 +434,21 @@ class ChatController(
 
     fun addAttachment(name: String, mime: String, data: ByteArray) {
         val api = app.api ?: return
-        if (data.size > 10 * 1024 * 1024) {
-            error = "「$name」超过 10 MB"
+        // 单个上限由服务器决定（GET /api/me 的 max_upload_mb，默认 100 MB），先在这里提示
+        val maxMb = app.me.value?.maxUploadMb?.takeIf { it > 0 } ?: 100
+        if (data.size > maxMb * 1024 * 1024) {
+            error = "「$name」超过 $maxMb MB，不能上传"
             return
         }
-        val p = PendingAttachment(nextKey++, name, mime, if (mime.startsWith("image/")) data else null)
+        val p = PendingAttachment(nextKey++, name, mime, if (mime.startsWith("image/") && data.size < 20 * 1024 * 1024) data else null, data.size.toLong())
         attachments += p
         app.scope.launch {
-            runCatching { api.upload(name, mime, data) }
+            runCatching {
+                api.upload(name, mime, data) { sent, total ->
+                    val v = if (total > 0) sent.toFloat() / total else 0f
+                    app.scope.launch { p.progress = v.coerceIn(0f, 1f) }
+                }
+            }
                 .onSuccess { p.info = it }
                 .onFailure { p.error = app.handle(it) ?: "上传失败" }
         }

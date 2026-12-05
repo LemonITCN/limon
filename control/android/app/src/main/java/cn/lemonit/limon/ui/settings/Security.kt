@@ -114,13 +114,9 @@ fun SecurityScreen(app: AppModel, nav: Navigator, onBack: (() -> Unit)?) {
                 val keyId = api.addBiometricKey(pub, app.platform.deviceName)
                 app.store.update { it.copy(biometricKeyId = keyId) }
                 // 立刻验证一次：确认这台设备的生物识别能签名、服务器能验过
-                val tokenId = app.settings.value.tokenId.ifEmpty { api.tokens().firstOrNull { it.current }?.id.orEmpty() }
-                if (tokenId.isNotEmpty()) {
-                    app.store.update { it.copy(tokenId = tokenId) }
-                    val nonce = api.unlockChallenge()
-                    val sig = Biometric.sign(act, Core.unlockMessage(tokenId, nonce), title = "开启生物识别解锁")
-                    api.unlockBiometric(keyId, nonce, sig)
-                }
+                val (nonce, tokenId) = api.unlockChallenge()
+                val sig = Biometric.sign(act, Core.unlockMessage(tokenId.ifEmpty { cur.tokenId }, nonce), title = "开启生物识别解锁")
+                api.unlockBiometric(keyId, nonce, sig)
                 api.putSecurity(cur.security.twofaMode, "biometric", cur.security.lockAfterS)
                 app.refreshMe()
             } catch (e: Biometric.Cancelled) {

@@ -202,6 +202,92 @@ class ScreenshotTest {
         shot("15_mcp_plugins", app, nav) { nav.select(Tab.Settings); nav.push(Route.McpPlugins) }
     }
 
+    // ---------------- 智能体、Skills、记忆、文件（docs/ui.md 6） ----------------
+
+    @Test
+    fun newChatAgents() {
+        val (app, nav) = ready()
+        shot("30_chat_new_agent", app, nav) { nav.newChat(agentId = "a1") }
+    }
+
+    @Test
+    fun chatRefsAndFiles() {
+        val (app, nav) = ready()
+        shot("31_chat_refs_files", app, nav) {
+            nav.newChat()
+            val c = (nav.top as Route.Chat).controller
+            c.addRefs(listOf(cn.lemonit.limon.data.FileRef("w1", "/Users/amy/Documents", true), cn.lemonit.limon.data.FileRef("w1", "/Users/amy/notes.md", false)))
+            c.addAttachment("季度报告.pdf", "application/pdf", ByteArray(2048))
+            c.deliverOn = true
+            c.text = "把这些整理成一页摘要"
+            idle()
+        }
+    }
+
+    @Test
+    fun agentNoComputer() {
+        val (app, nav) = ready()
+        shot("32_chat_new_translator", app, nav) { nav.newChat(agentId = "a2") }
+    }
+
+    @Test
+    fun agents() {
+        val (app, nav) = ready()
+        shot("33_agents", app, nav) { nav.select(Tab.Settings); nav.push(Route.Agents) }
+    }
+
+    @Test
+    fun agentEdit() {
+        val (app, nav) = ready()
+        shot("34_agent_edit", app, nav) { nav.select(Tab.Settings); nav.push(Route.Agents); nav.push(Route.AgentEdit("a2")) }
+    }
+
+    @Test
+    fun skills() {
+        val (app, nav) = ready()
+        shot("35_skills", app, nav) { nav.select(Tab.Settings); nav.push(Route.Skills) }
+    }
+
+    @Test
+    fun skillEdit() {
+        val (app, nav) = ready()
+        shot("36_skill_edit", app, nav) { nav.select(Tab.Settings); nav.push(Route.Skills); nav.push(Route.SkillEdit("k1")) }
+    }
+
+    @Test
+    fun memory() {
+        val (app, nav) = ready()
+        shot("37_memory", app, nav) { nav.select(Tab.Settings); nav.push(Route.Memory) }
+    }
+
+    @Test
+    fun instructions() {
+        val (app, nav) = ready()
+        shot("38_instructions", app, nav) { nav.select(Tab.Settings); nav.push(Route.Instructions) }
+    }
+
+    @Test
+    fun settingsAi() {
+        val (app, nav) = ready()
+        shot("39_settings", app, nav) { nav.select(Tab.Settings) }
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun fileBrowser() {
+        val (app, _) = ready()
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            cn.lemonit.limon.ui.theme.LimonTheme(false) {
+                cn.lemonit.limon.ui.chat.FileBrowser(app, listOf("w1"), onPick = {}, onDismiss = {})
+            }
+        }
+        idle()
+        compose.mainClock.advanceTimeBy(1200)
+        idle()
+        captureScreenRoboImage("build/outputs/roborazzi/40_file_browser_drives.png")
+    }
+
     @Test
     @Config(qualifiers = TABLET)
     fun tabletChat() {

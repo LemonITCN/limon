@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -54,7 +56,10 @@ import androidx.core.content.FileProvider
 import cn.lemonit.limon.app.AppModel
 import cn.lemonit.limon.app.ChatController
 import cn.lemonit.limon.app.PendingAttachment
+import cn.lemonit.limon.data.FileRef
 import cn.lemonit.limon.data.Permission
+import cn.lemonit.limon.ui.components.LSwitch
+import cn.lemonit.limon.util.TimeFormat
 import cn.lemonit.limon.data.WorkerInfo
 import cn.lemonit.limon.ui.components.Chip
 import cn.lemonit.limon.ui.components.IconBtn
@@ -87,6 +92,8 @@ fun Composer(app: AppModel, c: ChatController, onSend: () -> Unit) {
     var mcpSheet by remember { mutableStateOf(false) }
     var permMenu by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
+    var browsing by remember { mutableStateOf(false) }
+    var deliverMenu by remember { mutableStateOf(false) }
     var cameraFile by remember { mutableStateOf<Pair<File, Uri>?>(null) }
 
     fun addUris(uris: List<Uri>) {
@@ -124,11 +131,38 @@ fun Composer(app: AppModel, c: ChatController, onSend: () -> Unit) {
             .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
     ) {
         // worker 标签行
-        WorkerTags(c.workers, workers, onRemove = { c.toggleWorker(it) }, onAdd = { workerPicker = true })
-        // 附件缩略图
+        // 关闭了「操作电脑」的智能体不显示 worker 标签行
+        if (c.canUseComputer) WorkerTags(c.workers, workers, onRemove = { c.toggleWorker(it) }, onAdd = { workerPicker = true })
+        // 引用的电脑文件
+        if (c.refs.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                c.refs.forEach { r -> RefTag(r, workers.firstOrNull { it.id == r.workerId }?.name ?: "电脑") { c.removeRef(r) } }
+            }
+        }
+        // 附件缩略图 +「同时存到 [电脑]」
         if (c.attachments.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 c.attachments.forEach { a -> AttachmentThumb(a) { c.removeAttachment(a) } }
+            }
+            if (c.workers.isNotEmpty() && c.canUseComputer) {
+                val target = c.deliverWorker?.takeIf { it in c.workers } ?: c.workers.first()
+                val targetName = workers.firstOrNull { it.id == target }?.name ?: "电脑"
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    LIcon(Lucide.Download, tint = Limon.colors.text2, size = 16.dp)
+                    Spacer(Modifier.width(6.dp))
+                    LText("同时存到", style = Limon.type.sub, color = Limon.colors.text2)
+                    Spacer(Modifier.width(4.dp))
+                    Box {
+                        LText(
+                            targetName + if (c.workers.size > 1) " ▾" else "",
+                            Modifier.clip(RoundedCornerShape(6.dp)).tap(c.workers.size > 1) { deliverMenu = true }.padding(horizontal = 4.dp, vertical = 2.dp),
+                            style = Limon.type.sub, color = Limon.colors.text, maxLines = 1,
+                        )
+                        LMenu(deliverMenu, { deliverMenu = false }, c.workers.map { id -> MenuItem(workers.firstOrNull { it.id == id }?.name ?: id) { c.deliverWorker = id } })
+                    }
+                    Spacer(Modifier.weight(1f))
+                    LSwitch(c.deliverOn, { c.deliverOn = it })
+                }
             }
         }
         // 输入框
@@ -146,12 +180,13 @@ fun Composer(app: AppModel, c: ChatController, onSend: () -> Unit) {
                 LMenu(
                     addMenu, { addMenu = false },
                     listOf(
+                        MenuItem("上传文件", Lucide.Paperclip) { pickFiles.launch(arrayOf("*/*")) },
+                    ) + (if (c.canUseComputer) listOf(MenuItem("从电脑选择", Lucide.Monitor) { browsing = true }) else emptyList()) + listOf(
                         MenuItem("相册", Lucide.Image) { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         MenuItem("拍照", Lucide.Camera) {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) launchCamera()
                             else cameraPermission.launch(Manifest.permission.CAMERA)
                         },
-                        MenuItem("文件", Lucide.Paperclip) { pickFiles.launch(arrayOf("*/*")) },
                     ),
                 )
             }
@@ -200,6 +235,7 @@ fun Composer(app: AppModel, c: ChatController, onSend: () -> Unit) {
         }
     }
 
+    if (browsing) FileBrowser(app, c.workers, onPick = { c.addRefs(it) }, onDismiss = { browsing = false })
     if (workerPicker) WorkerPickerSheet(workers, c.workers, onToggle = { c.toggleWorker(it) }, onDismiss = { workerPicker = false })
     if (modelPicker) ModelPickerSheet(models, c.model, onPick = { c.setModel(it); modelPicker = false }, onDismiss = { modelPicker = false })
     if (mcpSheet) McpSheet(c, onDismiss = { mcpSheet = false })
@@ -283,7 +319,16 @@ private fun AttachmentThumb(a: PendingAttachment, onRemove: () -> Unit) {
                     LText(a.name.substringAfterLast('.', "").uppercase().take(4), style = Limon.type.small, color = Limon.colors.text2, maxLines = 1)
                 }
             }
-            if (a.uploading) Box(Modifier.fillMaxSize().background(Limon.colors.scrim), contentAlignment = Alignment.Center) { Spinner(18.dp, androidx.compose.ui.graphics.Color.White) }
+            if (a.uploading) {
+                // 上传进度（内核 upload_with_progress 回调）
+                Column(Modifier.fillMaxSize().background(Limon.colors.scrim), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    LText("${(a.progress * 100).toInt()}%", style = Limon.type.small, color = androidx.compose.ui.graphics.Color.White, maxLines = 1)
+                    Spacer(Modifier.height(4.dp))
+                    Box(Modifier.width(40.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.3f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(a.progress.coerceIn(0.02f, 1f)).background(androidx.compose.ui.graphics.Color.White))
+                    }
+                }
+            }
         }
         Box(
             Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(Limon.colors.text).tap(onClick = onRemove),
@@ -301,3 +346,18 @@ fun readUri(context: Context, uri: Uri): Pair<String, ByteArray>? = runCatching 
     val data = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
     name to data
 }.getOrNull()
+
+/** 引用标签：文件 / 文件夹图标 + 电脑名 + 路径，可删除。 */
+@Composable
+fun RefTag(r: FileRef, workerName: String, onRemove: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(14.dp)).background(Limon.colors.bg2).padding(start = 10.dp, end = 2.dp).heightIn(min = 28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LIcon(if (r.isDir) Lucide.Folder else Lucide.File, tint = Limon.colors.accent, size = 14.dp)
+        Spacer(Modifier.width(5.dp))
+        LText("$workerName · ", style = Limon.type.sub, color = Limon.colors.text2, maxLines = 1)
+        LText(r.path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { r.path }, Modifier.widthIn(max = 180.dp), style = Limon.type.sub, maxLines = 1)
+        IconBtn(Lucide.X, "移除引用", onRemove, size = 26.dp, iconSize = 14.dp, tint = Limon.colors.text2)
+    }
+}

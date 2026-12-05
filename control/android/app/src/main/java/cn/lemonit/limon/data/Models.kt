@@ -62,6 +62,10 @@ data class Me(
     val security: SecurityInfo = SecurityInfo(),
     val locked: Boolean = false,
     @SerialName("must_change_password") val mustChangePassword: Boolean = false,
+    /** 当前令牌的 ID（生物识别解锁要签它） */
+    @SerialName("token_id") val tokenId: String = "",
+    /** 单个附件上限（MB，管理员设，默认 100） */
+    @SerialName("max_upload_mb") val maxUploadMb: Long = 100,
 )
 
 @Serializable
@@ -201,6 +205,10 @@ data class ConfirmInfo(
 @Serializable
 data class Session(
     val id: String = "",
+    /** 属于哪个智能体（空 = 默认智能体 Limon） */
+    @SerialName("agent_id") val agentId: String? = null,
+    @SerialName("use_memory") val useMemory: Boolean = true,
+    @SerialName("contribute_memory") val contributeMemory: Boolean = true,
     val title: String = "",
     val model: ModelRef = ModelRef(),
     val permission: String = "full",
@@ -355,5 +363,165 @@ enum class Permission(val wire: String, val label: String, val short: String) {
 
     companion object {
         fun of(s: String?): Permission = entries.firstOrNull { it.wire == s } ?: Full
+    }
+}
+
+// ---------------- 智能体、Skills、记忆、文件（docs/platform.md、docs/api.md 11–12） ----------------
+
+@Serializable
+data class Capabilities(
+    /** 操作电脑（worker 工具与 worker 上的 MCP） */
+    val computer: Boolean = true,
+    val web: Boolean = true,
+    val draw: Boolean = true,
+    val memory: Boolean = true,
+)
+
+/** 智能体（GET /api/agents 的一项，字段平铺）。 */
+@Serializable
+data class AgentDef(
+    val id: String = "",
+    /** global（系统）/ user（我的） */
+    val scope: String = "user",
+    val name: String = "",
+    val icon: String = "",
+    val color: String = "",
+    val description: String = "",
+    val prompt: String = "",
+    val model: ModelRef? = null,
+    val permission: String? = null,
+    val capabilities: Capabilities = Capabilities(),
+    /** null = 我能用的服务器 MCP 都可以 */
+    val mcp: List<String>? = null,
+    /** null = 我启用的 Skills 都可以 */
+    val skills: List<String>? = null,
+    val workers: List<String> = emptyList(),
+    val greeting: String = "",
+    val examples: List<String> = emptyList(),
+    @SerialName("created_at") val createdAt: Long = 0,
+    @SerialName("updated_at") val updatedAt: Long = 0,
+    val editable: Boolean = false,
+) {
+    val system: Boolean get() = scope == "global"
+}
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class AgentInput(
+    val name: String,
+    @EncodeDefault val icon: String = "",
+    @EncodeDefault val color: String = "",
+    @EncodeDefault val description: String = "",
+    @EncodeDefault val prompt: String = "",
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val model: ModelRef? = null,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val permission: String? = null,
+    @EncodeDefault val capabilities: Capabilities = Capabilities(),
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val mcp: List<String>? = null,
+    @EncodeDefault(EncodeDefault.Mode.ALWAYS) val skills: List<String>? = null,
+    @EncodeDefault val workers: List<String> = emptyList(),
+    @EncodeDefault val greeting: String = "",
+    @EncodeDefault val examples: List<String> = emptyList(),
+    @SerialName("all_users") @EncodeDefault val allUsers: Boolean = false,
+    @EncodeDefault val users: List<String> = emptyList(),
+)
+
+@Serializable
+data class SkillFile(val path: String = "", val size: Long = 0)
+
+@Serializable
+data class Skill(
+    val id: String = "",
+    /** global（系统）/ user（我的） */
+    val scope: String = "user",
+    val name: String = "",
+    val title: String = "",
+    val description: String = "",
+    val body: String = "",
+    val files: List<SkillFile> = emptyList(),
+    val enabled: Boolean = true,
+    val editable: Boolean = false,
+    @SerialName("created_at") val createdAt: Long = 0,
+    @SerialName("updated_at") val updatedAt: Long = 0,
+) {
+    val system: Boolean get() = scope == "global"
+    val shownName: String get() = title.ifBlank { name }
+}
+
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class SkillInput(
+    val name: String,
+    @EncodeDefault val title: String = "",
+    @EncodeDefault val description: String = "",
+    @EncodeDefault val body: String = "",
+    @SerialName("all_users") @EncodeDefault val allUsers: Boolean = false,
+    @EncodeDefault val users: List<String> = emptyList(),
+)
+
+/** 一条记忆。 */
+@Serializable
+data class Memory(
+    val id: String = "",
+    /** user / feedback / project / reference */
+    @SerialName("type") val kind: String = "user",
+    val title: String = "",
+    val content: String = "",
+    /** 空 = 共享 */
+    @SerialName("agent_id") val agentId: String? = null,
+    val pinned: Boolean = false,
+    /** user / model / background / manual */
+    val source: String = "",
+    @SerialName("session_id") val sessionId: String? = null,
+    @SerialName("created_at") val createdAt: Long = 0,
+    @SerialName("updated_at") val updatedAt: Long = 0,
+    @SerialName("last_used_at") val lastUsedAt: Long = 0,
+)
+
+@Serializable
+data class MemorySettings(
+    val auto: Boolean = true,
+    val background: Boolean = true,
+    @SerialName("server_enabled") val serverEnabled: Boolean = true,
+    @SerialName("server_background") val serverBackground: Boolean = true,
+)
+
+/** 引用的 worker 上的文件或文件夹（发消息时的 refs）。 */
+@Serializable
+data class FileRef(
+    @SerialName("worker_id") val workerId: String,
+    val path: String,
+    @SerialName("is_dir") val isDir: Boolean = false,
+)
+
+@Serializable
+data class FsEntry(
+    val name: String = "",
+    val path: String = "",
+    @SerialName("is_dir") val isDir: Boolean = false,
+    val size: Long = 0,
+    val modified: Long = 0,
+    @SerialName("is_drive") val isDrive: Boolean = false,
+)
+
+@Serializable
+data class FsListing(
+    /** 空表示列出的是驱动器 */
+    val path: String = "",
+    val parent: String? = null,
+    val entries: List<FsEntry> = emptyList(),
+    val truncated: Boolean = false,
+    val home: String = "",
+)
+
+/** 记忆类型与来源的中文。 */
+object MemoryText {
+    val TYPES = listOf("user" to "关于我", "feedback" to "做法与纠正", "project" to "进行中的事", "reference" to "资料位置")
+    fun type(k: String) = TYPES.firstOrNull { it.first == k }?.second ?: k
+    fun source(s: String) = when (s) {
+        "user" -> "你让它记的"
+        "model" -> "模型记的"
+        "background" -> "后台整理"
+        "manual" -> "手动添加"
+        else -> s
     }
 }

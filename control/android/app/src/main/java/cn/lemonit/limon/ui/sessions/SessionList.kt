@@ -47,7 +47,9 @@ import cn.lemonit.limon.app.AppModel
 import cn.lemonit.limon.app.Navigator
 import cn.lemonit.limon.app.Route
 import cn.lemonit.limon.app.Tab
+import cn.lemonit.limon.data.AgentDef
 import cn.lemonit.limon.data.Session
+import cn.lemonit.limon.ui.agents.AgentBadge
 import cn.lemonit.limon.data.WorkerInfo
 import cn.lemonit.limon.ui.components.ConfirmDialog
 import cn.lemonit.limon.ui.components.EmptyState
@@ -178,6 +180,7 @@ fun SessionLazyList(
     val atEnd by remember { derivedStateOf { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= state.layoutInfo.totalItemsCount - 3 } ?: false } }
     LaunchedEffect(atEnd, hasMore) { if (atEnd && hasMore) app.loadMoreSessions() }
     val groups = remember(sessions) { groupSessions(sessions) }
+    val agents by app.agents.collectAsState()
     LazyColumn(modifier.fillMaxSize(), state = state) {
         if (error != null) item { ErrorBar(error, Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
         groups.forEach { (label, list) ->
@@ -186,7 +189,7 @@ fun SessionLazyList(
             }
             items(list, key = { it.id }) { s ->
                 if (compact) {
-                    SidebarSessionRow(s, workers, s.id == selected, actions, onOpen)
+                    SidebarSessionRow(s, workers, s.id == selected, actions, onOpen, agents.agentOf(s))
                 } else {
                     SwipeRow(
                         actions = listOf(
@@ -194,7 +197,7 @@ fun SessionLazyList(
                             SwipeAction("重命名", Lucide.Pencil, Limon.colors.bg3, Limon.colors.text) { actions.renaming = s },
                             SwipeAction("删除", Lucide.Trash2, Limon.colors.danger, Color.White) { actions.deleting = s },
                         ),
-                    ) { SessionRow(s, workers, onClick = { onOpen(s) }, menu = actions.menu(s)) }
+                    ) { SessionRow(s, workers, onClick = { onOpen(s) }, menu = actions.menu(s), agent = agents.agentOf(s)) }
                 }
             }
         }
@@ -217,7 +220,7 @@ fun groupSessions(list: List<Session>, nowMs: Long = TimeFormat.now()): List<Pai
 /** 会话行：标题、预览（前面是引用的 worker）、时间、状态。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SessionRow(s: Session, workers: List<WorkerInfo>, onClick: () -> Unit, menu: List<MenuItem>) {
+fun SessionRow(s: Session, workers: List<WorkerInfo>, onClick: () -> Unit, menu: List<MenuItem>, agent: AgentDef? = null) {
     var menuOpen by remember { mutableStateOf(false) }
     Box {
         Row(
@@ -231,6 +234,7 @@ fun SessionRow(s: Session, workers: List<WorkerInfo>, onClick: () -> Unit, menu:
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusMark(s)
+                    if (agent != null) { AgentBadge(agent, 18.dp); Spacer(Modifier.width(6.dp)) }
                     LText(s.title.ifBlank { "新会话" }, Modifier.weight(1f), style = Limon.type.bodyStrong, maxLines = 1)
                     Spacer(Modifier.width(8.dp))
                     LText(TimeFormat.short(s.updatedAt), style = Limon.type.small, color = Limon.colors.text2, maxLines = 1)
@@ -330,7 +334,7 @@ fun SwipeRow(actions: List<SwipeAction>, content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SidebarSessionRow(s: Session, workers: List<WorkerInfo>, selected: Boolean, actions: SessionActions, onOpen: (Session) -> Unit) {
+private fun SidebarSessionRow(s: Session, workers: List<WorkerInfo>, selected: Boolean, actions: SessionActions, onOpen: (Session) -> Unit, agent: AgentDef?) {
     var menuOpen by remember { mutableStateOf(false) }
     Box(Modifier.padding(horizontal = 8.dp)) {
         Column(
@@ -343,6 +347,7 @@ private fun SidebarSessionRow(s: Session, workers: List<WorkerInfo>, selected: B
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusMark(s)
+                if (agent != null) { AgentBadge(agent, 16.dp); Spacer(Modifier.width(6.dp)) }
                 LText(s.title.ifBlank { "新会话" }, Modifier.weight(1f), style = Limon.type.body, maxLines = 1)
             }
             PreviewLine(s, workers)
@@ -422,3 +427,5 @@ fun Sidebar(app: AppModel, nav: Navigator, modifier: Modifier, onCollapse: () ->
 fun SidebarToggle(toggle: (() -> Unit)?) {
     if (toggle != null) IconBtn(Lucide.PanelLeft, "展开侧边栏", toggle)
 }
+
+private fun List<AgentDef>.agentOf(s: Session): AgentDef? = s.agentId?.let { id -> firstOrNull { it.id == id } }

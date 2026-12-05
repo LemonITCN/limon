@@ -114,7 +114,6 @@ class AndroidPlatform(private val context: Context) : Platform, ChatPlatform, Up
     // ---------------- 更新 ----------------
 
     override val currentVersion: String = BuildConfig.VERSION_NAME.removeSuffix("-debug")
-    override val publicKey: String = BuildConfig.CONTROL_PUB
 
     override fun updateDir(): File = File(context.cacheDir, "updates")
 

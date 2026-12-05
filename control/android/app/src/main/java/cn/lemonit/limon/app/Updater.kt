@@ -21,14 +21,13 @@ sealed class UpdateState {
 /** 平台部分：当前版本、公钥、存安装包的目录、交给系统安装器。 */
 interface UpdatePlatform {
     val currentVersion: String
-    val publicKey: String
     fun updateDir(): File
     fun install(apk: File)
 }
 
 /**
  * 检查更新（docs/spec.md 10）：`GET /api/update/latest?component=control&os=android`，
- * 有新版本时经服务器下载 APK，验发布签名清单（Ed25519，control 公钥）与 SHA-256 后交给系统安装器。
+ * 有新版本时经服务器下载 APK，用内核验发布签名清单（Ed25519，编进内核的 control 公钥）与 SHA-256 后交给系统安装器。
  */
 class Updater(private val app: AppModel) {
     var platform: UpdatePlatform? = null
@@ -80,14 +79,16 @@ class Updater(private val app: AppModel) {
         val p = platform ?: return
         _state.value = UpdateState.Downloading(a.version)
         try {
-            val sums = api.backend.download(a.sumsUrl)
+            val sums = String(api.backend.download(a.sumsUrl))
             val sig = String(api.backend.download(a.sigUrl)).trim()
-            if (!Release.verify(p.publicKey, sums, sig)) {
+            val verified = try {
+                app.core.verifyRelease("control", sums, sig)
+            } catch (e: Exception) {
                 _state.value = UpdateState.Failed("发布签名不对，已拒绝安装")
                 return
             }
             val data = api.backend.download(a.file.url)
-            Release.check(p.publicKey, sums, sig, a.file, a.version, data)?.let {
+            Release.check(verified, a.file, a.version, app.core.sha256Hex(data))?.let {
                 _state.value = UpdateState.Failed(it)
                 return
             }

@@ -38,13 +38,19 @@ sealed interface Route {
     data object About : Route
     data object Licenses : Route
     data object ChangePassword : Route
+    data object Agents : Route
+    data class AgentEdit(val id: String?) : Route
+    data object Skills : Route
+    data class SkillEdit(val id: String?) : Route
+    data object Memory : Route
+    data object Instructions : Route
 }
 
 /**
  * 每个入口一条导航栈。手机：底部标签切换栈，栈顶是当前页；
  * 平板：侧边栏常驻会话列表，「对话」入口的主区显示栈里的会话页（栈里只有列表时显示新会话）。
  */
-class Navigator(private val newChat: (sessionId: String?, presetWorker: String?) -> ChatController) {
+class Navigator(private val factory: (sessionId: String?, presetWorker: String?) -> ChatController) {
     var tab by mutableStateOf(Tab.Chats)
         private set
 
@@ -89,15 +95,17 @@ class Navigator(private val newChat: (sessionId: String?, presetWorker: String?)
         val cur = s.lastOrNull() as? Route.Chat
         if (cur != null && cur.controller.sessionId == id) return
         while (s.size > 1) s.removeAt(s.lastIndex)
-        s.add(Route.Chat(newChat(id, null)))
+        s.add(Route.Chat(factory(id, null)))
     }
 
-    /** 新会话（可带预选的 worker）。 */
-    fun newChat(presetWorker: String? = null) {
+    /** 新会话（可带预选的 worker 或智能体）。 */
+    fun newChat(presetWorker: String? = null, agentId: String? = null) {
         tab = Tab.Chats
         val s = stacks.getValue(Tab.Chats)
         while (s.size > 1) s.removeAt(s.lastIndex)
-        s.add(Route.Chat(newChat(null, presetWorker)))
+        val c = factory(null, presetWorker)
+        if (agentId != null) c.selectAgentById(agentId)
+        s.add(Route.Chat(c))
     }
 
     /** 当前显示的会话 ID（侧边栏高亮） */

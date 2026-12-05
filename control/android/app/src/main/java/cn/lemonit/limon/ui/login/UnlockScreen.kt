@@ -62,7 +62,7 @@ fun UnlockScreen(app: AppModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val keyId = settings.biometricKeyId.ifEmpty { me?.security?.biometricKeys?.firstOrNull { it.currentDevice }?.id.orEmpty() }
-    val bioReady = me?.security?.launchMethod == "biometric" && keyId.isNotEmpty() && settings.tokenId.isNotEmpty() &&
+    val bioReady = me?.security?.launchMethod == "biometric" && keyId.isNotEmpty() &&
         Biometric.hasKey() && app.platform.biometricAvailable()
     var useCode by remember { mutableStateOf(!bioReady) }
     var code by remember { mutableStateOf("") }
@@ -95,8 +95,9 @@ fun UnlockScreen(app: AppModel) {
         error = null
         scope.launch {
             try {
-                val nonce = api.unlockChallenge()
-                val sig = Biometric.sign(act, Core.unlockMessage(settings.tokenId, nonce))
+                // 挑战接口同时返回当前令牌 ID（锁定时也能取），签 limon-unlock-v1|令牌ID|挑战
+                val (nonce, tokenId) = api.unlockChallenge()
+                val sig = Biometric.sign(act, Core.unlockMessage(tokenId.ifEmpty { me?.tokenId.orEmpty() }, nonce))
                 api.unlockBiometric(keyId, nonce, sig)
                 app.unlocked()
             } catch (e: Biometric.Cancelled) {

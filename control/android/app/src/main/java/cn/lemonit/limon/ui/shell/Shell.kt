@@ -213,6 +213,12 @@ fun RouteContent(app: AppModel, nav: Navigator, r: Route) {
         Route.About -> AboutScreen(app, nav, onBack = back)
         Route.Licenses -> LicensesScreen(onBack = back)
         Route.ChangePassword -> ChangePasswordScreen(app, forced = false, onDone = { nav.pop() }, onBack = back)
+        Route.Agents -> cn.lemonit.limon.ui.agents.AgentsScreen(app, nav, onBack = back)
+        is Route.AgentEdit -> cn.lemonit.limon.ui.agents.AgentEditScreen(app, nav, r.id, onBack = back)
+        Route.Skills -> cn.lemonit.limon.ui.settings.SkillsScreen(app, nav, onBack = back)
+        is Route.SkillEdit -> cn.lemonit.limon.ui.settings.SkillEditScreen(app, nav, r.id, onBack = back)
+        Route.Memory -> cn.lemonit.limon.ui.settings.MemoryScreen(app, onBack = back)
+        Route.Instructions -> cn.lemonit.limon.ui.settings.InstructionsScreen(app, onBack = back)
     }
 }
 

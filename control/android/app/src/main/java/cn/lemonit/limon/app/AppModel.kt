@@ -5,6 +5,7 @@ import cn.lemonit.limon.backend.Backend
 import cn.lemonit.limon.backend.CoreFunctions
 import cn.lemonit.limon.backend.EventSink
 import cn.lemonit.limon.backend.userMessage
+import cn.lemonit.limon.data.AgentDef
 import cn.lemonit.limon.data.Api
 import cn.lemonit.limon.data.LimonJson
 import cn.lemonit.limon.data.LocalSettings
@@ -48,7 +49,7 @@ interface Platform {
  */
 class AppModel(
     val store: Store,
-    private val core: CoreFunctions,
+    val core: CoreFunctions,
     val platform: Platform,
     val scope: CoroutineScope,
 ) {
@@ -64,6 +65,8 @@ class AppModel(
     val sessionsLoading = MutableStateFlow(false)
     val workers = MutableStateFlow<List<WorkerInfo>>(emptyList())
     val models = MutableStateFlow<List<ModelInfo>>(emptyList())
+    /** 我能用的智能体（系统的 + 我的） */
+    val agents = MutableStateFlow<List<AgentDef>>(emptyList())
     val unread = MutableStateFlow(0L)
 
     /** 事件流状态：connecting / connected / disconnected / locked / unauthorized */
@@ -194,17 +197,11 @@ class AppModel(
         scope.launch { refreshSessions() }
         scope.launch { refreshWorkers() }
         scope.launch { refreshModels() }
+        scope.launch { refreshAgents() }
         scope.launch { refreshUnread() }
-        scope.launch { rememberTokenId() }
         scope.launch { updater.checkIfDue() }
     }
 
-    /** 记下当前令牌 ID（生物识别解锁要签它；锁定时 /api/me/tokens 不能调，所以提前记）。 */
-    private suspend fun rememberTokenId() {
-        val a = api ?: return
-        val id = runCatching { a.tokens().firstOrNull { it.current }?.id }.getOrNull() ?: return
-        if (id != store.settings.value.tokenId) store.update { it.copy(tokenId = id) }
-    }
 
     suspend fun refreshSessions() {
         val a = api ?: return
@@ -246,6 +243,11 @@ class AppModel(
     suspend fun refreshModels() {
         val a = api ?: return
         runCatching { a.models() }.onSuccess { models.value = it }.onFailure { handle(it) }
+    }
+
+    suspend fun refreshAgents() {
+        val a = api ?: return
+        runCatching { a.agents() }.onSuccess { agents.value = it }.onFailure { handle(it) }
     }
 
     suspend fun refreshUnread() {
@@ -301,6 +303,7 @@ class AppModel(
         sessions.value = emptyList()
         workers.value = emptyList()
         models.value = emptyList()
+        agents.value = emptyList()
         unread.value = 0
         connection.value = "disconnected"
         _phase.value = Phase.Login

@@ -28,6 +28,7 @@ import cn.lemonit.limon.ui.components.RowDivider
 import cn.lemonit.limon.ui.components.Section
 import cn.lemonit.limon.ui.components.Sheet
 import cn.lemonit.limon.ui.components.Spinner
+import cn.lemonit.limon.ui.components.SwitchRow
 import cn.lemonit.limon.ui.components.StatusDot
 import cn.lemonit.limon.ui.components.Tag
 import cn.lemonit.limon.ui.components.tap
@@ -133,9 +134,21 @@ fun SessionSettings(app: AppModel, c: ChatController) {
     val workers by app.workers.collectAsState()
     val models by app.models.collectAsState()
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        LText("引用的 Worker", Modifier.padding(start = 20.dp, top = 8.dp, bottom = 2.dp), style = Limon.type.sub, color = Limon.colors.text2)
-        if (workers.isEmpty()) LText("没有可用的 Worker", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Limon.colors.text2)
-        WorkerChecklist(workers, c.workers) { c.toggleWorker(it) }
+        if (c.canUseComputer) {
+            LText("引用的 Worker", Modifier.padding(start = 20.dp, top = 8.dp, bottom = 2.dp), style = Limon.type.sub, color = Limon.colors.text2)
+            if (workers.isEmpty()) LText("没有可用的 Worker", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Limon.colors.text2)
+            WorkerChecklist(workers, c.workers) { c.toggleWorker(it) }
+        }
+        // 会话级记忆开关（docs/platform.md 4.4）
+        Section(title = "记忆", footer = if (!c.memoryAllowed) "这个智能体关闭了记忆" else null) {
+            if (c.isNew) {
+                SwitchRow("无痕", c.draftIncognito || !c.memoryAllowed, { c.draftIncognito = it }, subtitle = "不使用、也不贡献记忆", enabled = c.memoryAllowed)
+            } else {
+                SwitchRow("使用记忆", c.useMemory, { c.setUseMemory(it) }, subtitle = "对话时参考已有的记忆", enabled = c.memoryAllowed)
+                RowDivider()
+                SwitchRow("贡献记忆", c.contributeMemory, { c.setContributeMemory(it) }, subtitle = "这个会话里的内容可以被记下", enabled = c.memoryAllowed)
+            }
+        }
         LText("MCP", Modifier.padding(start = 20.dp, top = 16.dp, bottom = 0.dp), style = Limon.type.sub, color = Limon.colors.text2)
         McpToggles(c)
         LText("模型", Modifier.padding(start = 20.dp, top = 16.dp), style = Limon.type.sub, color = Limon.colors.text2)

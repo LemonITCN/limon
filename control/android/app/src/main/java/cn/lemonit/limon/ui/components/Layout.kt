@@ -61,6 +61,7 @@ fun TopBar(
     leading: (@Composable () -> Unit)? = null,
     onTitleClick: (() -> Unit)? = null,
     subtitle: String? = null,
+    titleIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -71,6 +72,10 @@ fun TopBar(
             onBack != null -> IconBtn(Lucide.ChevronLeft, "返回", onBack, iconSize = 24.dp)
             leading != null -> leading()
             else -> Spacer(Modifier.width(10.dp))
+        }
+        if (titleIcon != null) {
+            Spacer(Modifier.width(4.dp))
+            titleIcon()
         }
         Column(
             Modifier
