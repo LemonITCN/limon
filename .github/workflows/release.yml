@@ -44,18 +44,19 @@ jobs:
           echo "版本 $V，发布 $P"
 
   web:
-    name: 管理后台与渲染器
+    name: 网页与渲染器
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: 管理后台
-        working-directory: server/web
-        run: npm ci --no-audit --no-fund && npm run build
+      # 先构建渲染器：网页聊天要把它打进 server/web/dist/renderer.html
       - name: 对话渲染器
         run: scripts/build-renderer.sh
+      - name: 网页聊天与管理后台
+        working-directory: server/web
+        run: npm ci --no-audit --no-fund && npm run build
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist

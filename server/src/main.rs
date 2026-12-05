@@ -613,7 +613,7 @@ async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: imp
         .with_state(st.clone());
 
     let listener = tls::TlsListener::new(tcp, st.keys.tls.clone())?;
-    let setup_url = setup_token.map(|t| format!("https://{}:{}/setup#{}", state::bracket_host(&st.public_host()), ctx.port, t));
+    let setup_url = setup_token.map(|t| format!("https://{}:{}/admin/setup#{}", state::bracket_host(&st.public_host()), ctx.port, t));
     tracing::info!("Limon 服务器 {} 已启动，端口 {}，数据目录 {}", limon_proto::version(), ctx.port, ctx.data_dir.display());
     tracing::info!("客户端填写的服务器地址：{}", st.client_address());
     if let Some(u) = &setup_url {
