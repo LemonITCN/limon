@@ -3,7 +3,7 @@ import { Session } from '../../model/Types';
 import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
 import { Icon, IconButton } from '../../components/Icon';
-import { CountBadge, Btn } from '../../components/Controls';
+import { CountBadge, Btn, EmptyState } from '../../components/Controls';
 import { SessionListPage, SessionRow, SessionGroup, groupSessions, sessionMenu } from './SessionList';
 import { SessionView } from '../session/SessionView';
 import { WorkerListPage, WorkerDetailPage } from '../workers/WorkerViews';
@@ -229,6 +229,11 @@ struct Sidebar {
       .width('100%')
       .padding({ left: 12, right: 8, top: 8, bottom: 8 })
       List({ space: 2 }) {
+        if (app.sessions.length === 0 && !app.sessionsLoading) {
+          ListItem() {
+            EmptyState({ title: '还没有会话' })
+          }
+        }
         ForEach(groupSessions(app.sessions), (g: SessionGroup) => {
           ListItemGroup({ header: this.groupHeader(g.title) }) {
             ForEach(g.items, (s: Session) => {

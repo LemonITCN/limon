@@ -1,7 +1,7 @@
 import { app } from '../model/AppModel';
 import { theme, Type } from '../theme/Theme';
 import { Lucide } from '../theme/Lucide';
-import { Icon } from '../components/Icon';
+import { Icon, Mascot } from '../components/Icon';
 import { PromptHost } from '../components/Dialogs';
 import { LoginView } from '../views/auth/LoginView';
 import { UnlockView, ChangePasswordView } from '../views/auth/UnlockView';
@@ -21,7 +21,14 @@ struct Index {
       } else if (app.phase === 'main') {
         MainView()
       } else {
-        Column().width('100%').height('100%').backgroundColor(theme.c.bg)
+        // 启动时读本机登录状态的片刻：居中放柠檬宝宝，接住系统启动页
+        Column() {
+          Mascot({ mascotSize: 88 })
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(theme.c.bg)
       }
       if (viewer.current !== null) {
         ImageViewer()

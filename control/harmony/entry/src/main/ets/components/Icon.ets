@@ -76,3 +76,19 @@ export struct AgentBadge {
     .backgroundColor(this.tint)
   }
 }
+
+/** 吉祥物柠檬宝宝（透明底 PNG，深浅色背景都直接放）。32 及以下用小图，免得列表里解码大图。 */
+@ComponentV2
+export struct Mascot {
+  @Param mascotSize: number = 24;
+
+  build() {
+    Image(this.mascotSize <= 32 ? $r('app.media.mascot_small') : $r('app.media.mascot'))
+      .width(this.mascotSize)
+      .height(this.mascotSize)
+      .objectFit(ImageFit.Contain)
+      .interpolation(ImageInterpolation.High)
+      .draggable(false)
+      .accessibilityText('Limon')
+  }
+}

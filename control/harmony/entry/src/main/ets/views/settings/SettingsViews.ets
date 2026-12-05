@@ -11,7 +11,7 @@ import { formatTime } from '../../core/Format';
 import { Notifier } from '../../core/Notifier';
 import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
-import { Icon } from '../../components/Icon';
+import { Icon, Mascot } from '../../components/Icon';
 import {
   Btn, ButtonKind, Card, Field, InfoButton, Label, NavRow, PageBody, SectionHeader, Segmented, ToggleRow, TopBar
 } from '../../components/Controls';
@@ -749,12 +749,12 @@ struct AboutPage {
   build() {
     Column() {
       Column({ space: 8 }) {
-        Image($r('app.media.startIcon')).width(64).height(64).borderRadius(14)
+        Mascot({ mascotSize: 80 })
         Text('Limon').fontSize(Type.title).fontWeight(FontWeight.Medium).fontColor(theme.c.text)
+        Text('版本 ' + app.appVersion).fontSize(Type.sub).fontColor(theme.c.text2)
       }
-      .padding({ top: 24, bottom: 8 })
+      .padding({ top: 24, bottom: 12 })
       Card() {
-        NavRow({ title: '版本', value: app.appVersion, chevron: false })
         NavRow({ title: '内核', value: coreVersion(), chevron: false })
         NavRow({ title: '服务器', value: prefs.server.split('#')[0], chevron: false })
         NavRow({ title: '服务器版本', value: app.serverVersion, chevron: false })

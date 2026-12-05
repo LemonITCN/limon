@@ -11,8 +11,8 @@ import { copyText, dataUrl, fileNameOf, mimeOf, openLink, pickFiles, pickPhotos,
 import { PERMISSIONS, PermissionOption, permissionOf, osIcon } from '../../core/Format';
 import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
-import { AgentBadge, Icon, IconButton } from '../../components/Icon';
-import { StatusDot, TopBar } from '../../components/Controls';
+import { AgentBadge, Icon, IconButton, Mascot } from '../../components/Icon';
+import { EmptyState, StatusDot, TopBar } from '../../components/Controls';
 import { agentColorHex, agentIconPath } from '../../theme/AgentStyle';
 import { FsBrowser } from './FsBrowser';
 import { askText, confirmDialog } from '../../components/Dialogs';
@@ -53,6 +53,17 @@ class ThemeArg {
   constructor(dark: boolean, compact: boolean) {
     this.dark = dark;
     this.compact = compact;
+  }
+}
+
+/** 渲染器 setAssistant 的参数：默认智能体只传名字（显示柠檬宝宝），自定义智能体带颜色名（显示首字色块）。 */
+class AssistantArg {
+  name: string;
+  color?: string;
+
+  constructor(name: string, color?: string) {
+    this.name = name;
+    this.color = color;
   }
 }
 
@@ -140,6 +151,9 @@ export struct SessionView {
   private messages: Message[] = [];
   private pendingSeq: number = 0;
   private loaded: boolean = false;
+  /** 上次交给渲染器的回复者（相同就不再调用，免得整页重绘） */
+  private assistantSent: string = '';
+  private agentsRequested: boolean = false;
 
   aboutToAppear(): void {
     this.sid = this.sessionId;
@@ -218,6 +232,7 @@ export struct SessionView {
     this.modelKey = s.model.provider_id + '|' + s.model.model_id;
     this.permission = s.permission;
     this.disabledMcp = s.disabled_mcp;
+    this.pushAssistant();
     const run = s.status === 'running' || s.status === 'waiting_confirm';
     if (run !== this.running) {
       this.running = run;
@@ -337,6 +352,29 @@ export struct SessionView {
     this.js('setTheme', [JSON.stringify(new ThemeArg(theme.dark, app.compact))]);
   }
 
+  /** 告诉渲染器回复者是谁（docs/renderer.md setAssistant）：打开会话、拿到会话或智能体信息、新会话换智能体时调用。 */
+  private pushAssistant(): void {
+    if (!this.webReady) {
+      return;
+    }
+    const a = this.currentAgent();
+    if (this.agentId.length > 0 && a === undefined) {
+      // 会话属于自定义智能体但列表还没取到：取到后再设；智能体已删除时渲染器保持默认
+      if (app.agents.length === 0 && !this.agentsRequested) {
+        this.agentsRequested = true;
+        app.loadAgents().then(() => { this.pushAssistant(); });
+      }
+      return;
+    }
+    const arg = a !== undefined ? new AssistantArg(a.name, a.color.length > 0 ? a.color : 'lemon') : new AssistantArg('Limon');
+    const json = JSON.stringify(arg);
+    if (json === this.assistantSent) {
+      return;
+    }
+    this.assistantSent = json;
+    this.js('setAssistant', [json]);
+  }
+
   private pushWorkers(): void {
     const map: Record<string, string> = {};
     for (const w of app.workers) {
@@ -352,6 +390,8 @@ export struct SessionView {
     }
     this.pushTheme();
     this.pushWorkers();
+    this.assistantSent = '';
+    this.pushAssistant();
     if (this.sid.length === 0) {
       this.js('clear', []);
       return;
@@ -723,6 +763,7 @@ export struct SessionView {
         this.contributeMemory = false;
       }
     }
+    this.pushAssistant();
     this.loadMcp();
   }
 
@@ -1143,7 +1184,7 @@ export struct SessionView {
     Column({ space: 6 }) {
       Row({ space: 6 }) {
         if (a === null) {
-          Image($r('app.media.startIcon')).width(24).height(24).borderRadius(6)
+          Mascot({ mascotSize: 24 })
         } else {
           AgentBadge({ d: agentIconPath(a.icon), tint: agentColorHex(a.color), badgeSize: 24 })
         }
@@ -1190,7 +1231,7 @@ export struct SessionView {
           AgentBadge({ d: agentIconPath(this.currentAgent()?.icon ?? ''), tint: agentColorHex(this.currentAgent()?.color ?? ''), badgeSize: 52 })
             .margin({ bottom: 4 })
         } else {
-          Image($r('app.media.startIcon')).width(56).height(56).borderRadius(13).margin({ bottom: 4 })
+          Mascot({ mascotSize: 96 })
         }
         if ((this.currentAgent()?.greeting ?? '').length > 0) {
           Text(this.currentAgent()?.greeting ?? '').fontSize(Type.body).fontColor(theme.c.text2)
@@ -1244,7 +1285,7 @@ export struct SessionView {
     Column() {
       this.sheetTitle('引用 Worker')
       if (app.workers.length === 0) {
-        Text('没有分配给你的 Worker').fontSize(Type.body).fontColor(theme.c.text2).padding(24)
+        EmptyState({ title: '没有分配给你的 Worker', message: '请联系管理员分配' })
       }
       List() {
         ForEach(app.workers, (w: WorkerInfo) => {

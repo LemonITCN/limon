@@ -68,7 +68,7 @@ export struct NotificationListPage {
       Refresh({ refreshing: this.refreshing }) {
         if (app.notifications.length === 0) {
           Scroll() {
-            EmptyState({ icon: Lucide.bell, title: '没有通知' })
+            EmptyState({ title: '没有通知' })
           }
           .width('100%')
           .height('100%')

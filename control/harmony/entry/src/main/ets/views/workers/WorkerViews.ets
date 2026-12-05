@@ -88,7 +88,7 @@ export struct WorkerListPage {
       Refresh({ refreshing: this.refreshing }) {
         if (app.workers.length === 0) {
           Scroll() {
-            EmptyState({ icon: Lucide.monitor, title: '没有分配给你的 Worker', message: '请联系管理员分配' })
+            EmptyState({ title: '没有分配给你的 Worker', message: '请联系管理员分配' })
           }
           .width('100%')
           .height('100%')

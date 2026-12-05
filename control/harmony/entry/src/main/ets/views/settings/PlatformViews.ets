@@ -1121,7 +1121,7 @@ export struct MemorySection {
       Blank().height(4)
       Card() {
         if (!this.loading && this.list.length === 0) {
-          EmptyState({ icon: Lucide.bookmark, title: '没有记忆' })
+          EmptyState({ title: '没有记忆' })
         }
         ForEach(this.list, (m: Memory, i: number) => {
           Column() {

@@ -4,7 +4,7 @@ import { app, Route, Tab } from '../model/AppModel';
 import { AgentDef, Me, ModelInfo, Notification, Session, WorkerInfo } from '../model/Types';
 import { theme } from '../theme/Theme';
 import { LoginView } from '../views/auth/LoginView';
-import { UnlockView } from '../views/auth/UnlockView';
+import { ChangePasswordView, UnlockView } from '../views/auth/UnlockView';
 import { MainView } from '../views/main/MainView';
 
 function sampleSession(id: string, title: string, preview: string, minutesAgo: number, status: string, workers: string[],
@@ -68,6 +68,9 @@ function seed(): void {
   app.unread = 2;
 }
 
+/** 场景数：0–8 主界面与设置页，9 起是柠檬宝宝出现的位置（登录、解锁、改密码、新会话、关于、空状态、深色）。 */
+const SCENES: number = 19;
+
 @Entry
 @ComponentV2
 struct Gallery {
@@ -78,7 +81,7 @@ struct Gallery {
     seed();
     this.apply();
     this.timer = setInterval(() => {
-      this.scene = (this.scene + 1) % 9;
+      this.scene = (this.scene + 1) % SCENES;
       this.apply();
     }, 2500);
   }
@@ -89,8 +92,45 @@ struct Gallery {
 
   private apply(): void {
     app.locked = false;
-    theme.mode = 'light';
+    theme.mode = this.scene >= 16 ? 'dark' : 'light';
     app.phase = 'main';
+    seed();
+    switch (this.scene) {
+      case 9:
+      case 16:
+        app.phase = 'login';
+        return;
+      case 10:
+        app.goRoot(Tab.CHAT);
+        app.locked = true;
+        return;
+      case 11:
+        app.phase = 'changePassword';
+        return;
+      case 12:
+      case 17:
+        app.resetNavigation();
+        app.goRoot(Tab.CHAT);
+        app.push(new Route('session'));
+        return;
+      case 13:
+        app.resetNavigation();
+        app.goRoot(Tab.CHAT);
+        app.push(new Route('session', '', '', 'a1'));
+        return;
+      case 14:
+        app.goRoot(Tab.SETTINGS);
+        app.push(new Route('settingsPage', '', 'about'));
+        return;
+      case 15:
+      case 18:
+        app.sessions = [];
+        app.resetNavigation();
+        app.goRoot(Tab.CHAT);
+        return;
+      default:
+        break;
+    }
     switch (this.scene) {
       case 0:
         app.resetNavigation();
@@ -134,6 +174,8 @@ struct Gallery {
     Stack() {
       if (app.phase === 'login') {
         LoginView()
+      } else if (app.phase === 'changePassword') {
+        ChangePasswordView()
       } else {
         MainView()
       }

@@ -5,7 +5,7 @@ import { errorText, unlockMessage } from '../../core/Api';
 import { biometricAvailable, biometricSign, hasBiometricKey } from '../../core/Secure';
 import { theme, Type } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
-import { Icon } from '../../components/Icon';
+import { Icon, Mascot } from '../../components/Icon';
 import { Btn, ButtonKind, Field, Label } from '../../components/Controls';
 import { confirmDialog } from '../../components/Dialogs';
 import { CodeInput } from './CodeInput';
@@ -97,7 +97,7 @@ export struct UnlockView {
 
   build() {
     Column({ space: 16 }) {
-      Image($r('app.media.startIcon')).width(72).height(72).borderRadius(16)
+      Mascot({ mascotSize: 88 })
       Text(app.me !== null ? (app.me.user.display_name.length > 0 ? app.me.user.display_name : app.me.user.username) : '')
         .fontSize(Type.title)
         .fontWeight(FontWeight.Medium)
@@ -202,11 +202,12 @@ export struct ChangePasswordView {
   build() {
     Scroll() {
       Column() {
+        Mascot({ mascotSize: 80 }).margin({ bottom: 20 })
         ChangePasswordForm({ forced: true, onDone: () => { app.afterSignIn(false); } })
       }
       .width('100%')
       .constraintSize({ maxWidth: 420 })
-      .padding({ left: 24, right: 24, top: 72, bottom: 40 })
+      .padding({ left: 24, right: 24, top: 56, bottom: 40 })
     }
     .width('100%')
     .height('100%')

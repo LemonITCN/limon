@@ -4,7 +4,7 @@ import { enc } from '../../core/Api';
 import { formatTime, dayGroup, osIcon, shortName } from '../../core/Format';
 import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
-import { AgentBadge, Icon, IconButton } from '../../components/Icon';
+import { AgentBadge, Icon, IconButton, Mascot } from '../../components/Icon';
 import { agentColorHex, agentIconPath } from '../../theme/AgentStyle';
 import { EmptyState, StatusDot, TopBar } from '../../components/Controls';
 import { askText, confirmDialog } from '../../components/Dialogs';
@@ -95,7 +95,10 @@ export struct SessionRow {
         if (this.s.source === 'task') {
           Icon({ d: Lucide.clock, iconSize: 13, color: theme.c.text3 })
         }
-        if (app.agentById(this.s.agent_id) !== undefined) {
+        if ((this.s.agent_id ?? '').length === 0) {
+          // 默认智能体 Limon：柠檬宝宝（透明底，比色块大一点才显得一样大）
+          Mascot({ mascotSize: 18 })
+        } else if (app.agentById(this.s.agent_id) !== undefined) {
           AgentBadge({ d: agentIconPath(app.agentById(this.s.agent_id)?.icon ?? ''), tint: agentColorHex(app.agentById(this.s.agent_id)?.color ?? ''), badgeSize: 16 })
         }
         Text(this.s.title.length > 0 ? this.s.title : '新会话')
@@ -184,7 +187,7 @@ export struct SessionListPage {
       Refresh({ refreshing: this.refreshing }) {
         if (app.sessions.length === 0 && !app.sessionsLoading) {
           Scroll() {
-            EmptyState({ icon: Lucide.messageSquare, title: '还没有会话' })
+            EmptyState({ title: '还没有会话' })
           }
           .width('100%')
           .height('100%')

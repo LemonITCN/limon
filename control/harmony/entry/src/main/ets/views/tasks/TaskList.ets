@@ -106,7 +106,7 @@ export struct TaskListPage {
       Refresh({ refreshing: this.refreshing }) {
         if (this.tasks.length === 0 && !this.loading) {
           Scroll() {
-            EmptyState({ icon: Lucide.calendarClock, title: '还没有定时任务' })
+            EmptyState({ title: '还没有定时任务' })
           }
           .width('100%')
           .height('100%')

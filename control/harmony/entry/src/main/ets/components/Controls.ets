@@ -1,6 +1,6 @@
 import { theme, Type, Metrics } from '../theme/Theme';
 import { Lucide } from '../theme/Lucide';
-import { Icon, IconButton } from './Icon';
+import { Icon, IconButton, Mascot } from './Icon';
 
 @Builder
 export function emptyBuilder() {
@@ -363,22 +363,21 @@ export struct CountBadge {
   }
 }
 
-/** 空状态：细线图标 + 标题。 */
+/** 空状态：小柠檬宝宝 + 一句话（可再带一行说明）。 */
 @ComponentV2
 export struct EmptyState {
-  @Param @Require icon: string;
   @Param @Require title: string;
   @Param message: string = '';
 
   build() {
-    Column({ space: 10 }) {
-      Icon({ d: this.icon, iconSize: 44, weight: 1.3, color: theme.c.text3 })
-      Text(this.title).fontSize(Type.title).fontColor(theme.c.text2).textAlign(TextAlign.Center)
+    Column({ space: 6 }) {
+      Mascot({ mascotSize: 64 }).margin({ bottom: 6 })
+      Text(this.title).fontSize(Type.body).fontColor(theme.c.text2).textAlign(TextAlign.Center)
       if (this.message.length > 0) {
         Text(this.message).fontSize(Type.sub).fontColor(theme.c.text3).textAlign(TextAlign.Center)
       }
     }
-    .padding(32)
+    .padding({ left: 32, right: 32, top: 48, bottom: 32 })
     .width('100%')
   }
 }

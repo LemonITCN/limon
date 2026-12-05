@@ -1,6 +1,6 @@
 #!/bin/bash
 # 用 DevEco 自带的预览器（Previewer）给界面截图：构建预览包（临时把 preview/Gallery 加进 main_pages），
-# 跑预览器显示 Gallery 页（示例数据，每 2.5 秒换一个场景），把推来的每一帧存到输出目录。
+# 跑预览器显示 Gallery 页（示例数据，每 2.5 秒换一个场景（共 19 个）），把推来的每一帧存到输出目录。
 #   scripts/preview.sh [phone|tablet] [输出目录]
 # 预览器里没有内核与网页组件，对话区是空白；只看原生界面的布局。
 set -euo pipefail
@@ -49,7 +49,7 @@ rm -rf "$OUT"
   -url preview/Gallery -pages main_pages -arp "$P/res/default" -pm Stage -hsp "$P/res/default" -l zh_CN -cm light \
   -o portrait -lws $PORT -ljPath "$P/loader/default/loader.json" >/tmp/limon-previewer.log 2>&1 ) &
 PREV=$!
-python3 scripts/preview-grab.py $PORT "$OUT" 26 || true
+python3 scripts/preview-grab.py $PORT "$OUT" 50 || true
 pkill -f "limonprev" 2>/dev/null || true
 wait $PREV 2>/dev/null || true
 ls "$OUT"

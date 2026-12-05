@@ -5,7 +5,7 @@ import { formatBytes, formatTime, osIcon } from '../../core/Format';
 import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
 import { Icon, IconButton } from '../../components/Icon';
-import { Btn, ButtonKind, StatusDot } from '../../components/Controls';
+import { Btn, ButtonKind, EmptyState, StatusDot } from '../../components/Controls';
 
 /**
  * worker 文件浏览器（docs/ui.md 6.2）：先选电脑（只列在线的，会话已引用的在前）→ 驱动器 → 逐级进入；
@@ -120,7 +120,7 @@ export struct FsBrowser {
       Text('选择电脑').fontSize(Type.title).fontWeight(FontWeight.Medium).fontColor(theme.c.text)
         .width('100%').padding({ left: 16, top: 4, bottom: 8 })
       if (this.onlineWorkers().length === 0) {
-        Text('没有在线的电脑').fontSize(Type.body).fontColor(theme.c.text2).padding(24)
+        EmptyState({ title: '没有在线的电脑' })
       }
       List() {
         ForEach(this.onlineWorkers(), (w: WorkerInfo) => {

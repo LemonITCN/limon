@@ -4,7 +4,7 @@ import { prefs } from '../../model/Prefs';
 import { normalizeServerAddress, errorText } from '../../core/Api';
 import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
-import { Icon, IconButton } from '../../components/Icon';
+import { Icon, IconButton, Mascot } from '../../components/Icon';
 import { Btn, ButtonKind, Field, Label } from '../../components/Controls';
 import { CodeInput } from './CodeInput';
 
@@ -86,7 +86,7 @@ export struct LoginView {
   @Builder
   brand() {
     Column({ space: 10 }) {
-      Image($r('app.media.startIcon')).width(72).height(72).borderRadius(16)
+      Mascot({ mascotSize: 88 })
       Text('Limon').fontSize(Type.largeTitle).fontWeight(FontWeight.Bold).fontColor(theme.c.text)
     }
     .margin({ bottom: 24 })
