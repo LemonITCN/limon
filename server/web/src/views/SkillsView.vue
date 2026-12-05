@@ -31,7 +31,7 @@ const columns = [
   { title: '附件', key: 'files', width: 90 },
   { title: '可用范围', key: 'grants', width: 140 },
   { title: '更新', key: 'updated', width: 150 },
-  { title: '', key: 'ops', width: 130, align: 'right' as const, fixed: (window.innerWidth >= 720 ? 'right' : undefined) as 'right' | undefined },
+  { title: '', key: 'ops', width: 170, align: 'right' as const, fixed: (window.innerWidth >= 720 ? 'right' : undefined) as 'right' | undefined },
 ]
 
 // ---------- 导入 zip ----------
@@ -178,6 +178,9 @@ const totalSize = computed(() => (drawer.editing?.files ?? []).reduce((s, f) => 
           <template v-else-if="column.key === 'ops'">
             <a-space :size="4">
               <a-button size="small" @click="openEdit(record as api.Skill)">编辑</a-button>
+              <a-tooltip title="导出为 zip">
+                <a-button size="small" :href="api.skillExportUrl(record.id)" :download="`${record.name}.zip`" aria-label="导出"><Download :size="14" /></a-button>
+              </a-tooltip>
               <a-button size="small" danger @click="remove(record as api.Skill)">删除</a-button>
             </a-space>
           </template>

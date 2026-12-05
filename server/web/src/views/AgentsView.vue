@@ -67,7 +67,7 @@ function blank(): api.AgentInput {
   return {
     name: '',
     icon: 'bot',
-    color: '#FFE73C',
+    color: 'lemon',
     description: '',
     prompt: '',
     model: null,
@@ -101,6 +101,8 @@ function openEdit(a: api.AgentDef) {
   const { id: _id, scope: _s, created_at: _c, updated_at: _u, ...input } = JSON.parse(JSON.stringify(a)) as api.AgentDef & { editable?: boolean }
   delete input.editable
   form.value = { ...blank(), ...input }
+  if (!AGENT_ICONS[form.value.icon]) form.value.icon = 'bot'
+  if (!AGENT_COLORS.some((c) => c.value === form.value.color)) form.value.color = 'lemon'
   modelSel.value = a.model ? modelKey(a.model) : undefined
   examplesText.value = (a.examples ?? []).join('\n')
   drawer.open = true
@@ -223,7 +225,7 @@ async function remove(a: api.AgentDef) {
         <a-form-item label="颜色">
           <div class="colors">
             <a-tooltip v-for="c in AGENT_COLORS" :key="c.value" :title="c.label">
-              <button type="button" class="color-opt" :class="{ on: form.color.toUpperCase() === c.value }" :style="{ background: c.value }" :aria-label="c.label" @click="form.color = c.value" />
+              <button type="button" class="color-opt" :class="{ on: form.color === c.value }" :style="{ background: c.hex }" :aria-label="c.label" @click="form.color = c.value" />
             </a-tooltip>
           </div>
         </a-form-item>
@@ -365,6 +367,7 @@ async function remove(a: api.AgentDef) {
 }
 .colors {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
 }
 .color-opt {

@@ -425,4 +425,5 @@ export const importSkill = (zip: Blob) => request<{ id: string }>('POST', '/admi
 const filePath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
 export const putSkillFile = (id: string, path: string, data: Blob) => request('PUT', `/admin/skills/${id}/files/${filePath(path)}`, { raw: data })
 export const deleteSkillFile = (id: string, path: string) => del(`/admin/skills/${id}/files/${filePath(path)}`)
+export const skillExportUrl = (id: string) => `/api/admin/skills/${id}/export`
 export const skillFileUrl = (id: string, path: string) => `/api/admin/skills/${id}/files/${filePath(path)}`
