@@ -16,6 +16,11 @@ limon-client = { path = "../../../../crates/limon-client" }
 napi-ohos = { version = "1.2", default-features = false, features = ["napi8", "async", "tokio_rt"] }
 napi-derive-ohos = "1.2"
 serde_json = "1"
+# 原始字节请求（Skill 附件、导入 zip）与带进度的上传：limon-client 没有这两种，适配层用同一套固定指纹的 HTTP 客户端自己发
+limon-net = { path = "../../../../crates/limon-net" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "stream", "multipart"] }
+futures = "0.3"
+bytes = "1"
 
 [build-dependencies]
 napi-build-ohos = "1.2"

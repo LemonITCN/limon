@@ -58,3 +58,21 @@ export struct IconButton {
     })
   }
 }
+
+/** 智能体的小图标：主题色圆角方块 + 白色线条图标。 */
+@ComponentV2
+export struct AgentBadge {
+  @Param @Require d: string;
+  @Param @Require tint: string;
+  @Param badgeSize: number = 20;
+
+  build() {
+    Stack() {
+      Icon({ d: this.d, iconSize: this.badgeSize * 0.62, color: Color.White, weight: 2 })
+    }
+    .width(this.badgeSize)
+    .height(this.badgeSize)
+    .borderRadius(this.badgeSize * 0.28)
+    .backgroundColor(this.tint)
+  }
+}

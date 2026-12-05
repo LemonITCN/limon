@@ -7,7 +7,7 @@ import { prefs } from './Prefs';
 import { theme } from '../theme/Theme';
 import { Notifier } from '../core/Notifier';
 import {
-  LoginReq, LoginResult, Me, ModelInfo, Notification, NotificationList, Session, TokenInfo, TotpLoginReq, WorkerInfo,
+  AgentDef, LoginReq, LoginResult, Me, ModelInfo, Notification, NotificationList, Session, TotpLoginReq, WorkerInfo,
   WsMessage, SessionEvent
 } from './Types';
 
@@ -17,12 +17,15 @@ export class Route {
   id: string;
   /** 附加参数（如 MCP 编辑页的 worker ID、设置子页名） */
   arg: string;
+  /** 新会话页：预选的智能体 ID */
+  extra: string;
   key: string;
 
-  constructor(kind: string, id: string = '', arg: string = '') {
+  constructor(kind: string, id: string = '', arg: string = '', extra: string = '') {
     this.kind = kind;
     this.id = id;
     this.arg = arg;
+    this.extra = extra;
     Route.seq++;
     this.key = kind + ':' + id + ':' + arg + ':' + Route.seq;
   }
@@ -76,6 +79,8 @@ export class AppModel {
   @Trace sessionsLoading: boolean = false;
   @Trace workers: WorkerInfo[] = [];
   @Trace models: ModelInfo[] = [];
+  /** 我能用的智能体（系统的 + 我的） */
+  @Trace agents: AgentDef[] = [];
   @Trace notifications: Notification[] = [];
   @Trace unread: number = 0;
   /** connecting / connected / disconnected / locked / unauthorized */
@@ -265,9 +270,6 @@ export class AppModel {
       return;
     }
     this.me = me;
-    if (!me.locked) {
-      await this.refreshTokenId();
-    }
     if (me.must_change_password === true) {
       this.phase = 'changePassword';
       return;
@@ -290,23 +292,6 @@ export class AppModel {
     this.loadAll();
     if (prefs.systemNotify) {
       Notifier.requestPermission();
-    }
-  }
-
-  /** 记下本机令牌 ID（锁定后 /api/me/tokens 不能调，生物识别签名要用）。 */
-  async refreshTokenId(): Promise<void> {
-    if (this.api === null) {
-      return;
-    }
-    try {
-      const list = await this.api.get<TokenInfo[]>('/api/me/tokens');
-      for (const t of list) {
-        if (t.current) {
-          prefs.setTokenId(t.id);
-        }
-      }
-    } catch (e) {
-      // 下次再取
     }
   }
 
@@ -345,7 +330,6 @@ export class AppModel {
     prefs.setTokenSealed(await sealString(token));
     prefs.setBio('', '');
     if (r.must_change_password === true) {
-      await this.refreshTokenId();
       this.phase = 'changePassword';
       return;
     }
@@ -370,7 +354,6 @@ export class AppModel {
       this.api.setToken('');
     }
     prefs.setTokenSealed('');
-    prefs.setTokenId('');
     if (prefs.bioAlias.length > 0) {
       deleteBiometricKey(prefs.bioAlias);
       prefs.setBio('', '');
@@ -379,6 +362,7 @@ export class AppModel {
     this.sessions = [];
     this.workers = [];
     this.models = [];
+    this.agents = [];
     this.notifications = [];
     this.unread = 0;
     this.locked = false;
@@ -403,7 +387,6 @@ export class AppModel {
 
   async onUnlocked(): Promise<void> {
     this.locked = false;
-    await this.refreshTokenId();
     this.connect();
     this.loadAll();
   }
@@ -444,6 +427,7 @@ export class AppModel {
     this.loadSessions(true);
     this.loadWorkers();
     this.loadModels();
+    this.loadAgents();
     this.loadNotifications(true);
     this.loadServerInfo();
   }
@@ -523,6 +507,24 @@ export class AppModel {
     } catch (e) {
       // 忽略
     }
+  }
+
+  async loadAgents(): Promise<void> {
+    if (this.api === null) {
+      return;
+    }
+    try {
+      this.agents = await this.api.get<AgentDef[]>('/api/agents');
+    } catch (e) {
+      // 老服务器没有智能体接口：当没有
+    }
+  }
+
+  agentById(id: string | null | undefined): AgentDef | undefined {
+    if (id === null || id === undefined || id.length === 0) {
+      return undefined;
+    }
+    return this.agents.find((a: AgentDef) => a.id === id);
   }
 
   workerById(id: string): WorkerInfo | undefined {
@@ -760,16 +762,16 @@ export class AppModel {
     }
   }
 
-  /** 新会话（可预先引用 worker）。 */
-  newSession(workers: string = ''): void {
+  /** 新会话（可预先引用 worker、选好智能体）。 */
+  newSession(workers: string = '', agentId: string = ''): void {
     if (this.compact) {
       const stacks = this.stacks.slice();
-      stacks[Tab.CHAT] = [stacks[Tab.CHAT][0], new Route('session', '', workers)];
+      stacks[Tab.CHAT] = [stacks[Tab.CHAT][0], new Route('session', '', workers, agentId)];
       this.stacks = stacks;
       this.tab = Tab.CHAT;
     } else {
       this.tab = Tab.CHAT;
-      this.mainStack = [new Route('session', '', workers)];
+      this.mainStack = [new Route('session', '', workers, agentId)];
       this.sidebarOverlay = false;
     }
   }

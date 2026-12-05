@@ -12,6 +12,7 @@ import { TaskListPage } from '../tasks/TaskList';
 import { TaskEditPage } from '../tasks/TaskEdit';
 import { NotificationListPage } from '../notifications/NotificationList';
 import { SettingsHomePage, SettingsSubPage } from '../settings/SettingsViews';
+import { AgentEditPage, MemoryEditPage, SkillEditPage } from '../settings/PlatformViews';
 
 class TabDef {
   label: string;
@@ -43,7 +44,7 @@ export struct RouteView {
     if (this.route.kind === 'sessions') {
       SessionListPage()
     } else if (this.route.kind === 'session') {
-      SessionView({ sessionId: this.route.id, presetWorkers: this.route.arg, isRoot: this.isRoot })
+      SessionView({ sessionId: this.route.id, presetWorkers: this.route.arg, presetAgent: this.route.extra, isRoot: this.isRoot })
     } else if (this.route.kind === 'workers') {
       WorkerListPage({ isRoot: this.isRoot })
     } else if (this.route.kind === 'worker') {
@@ -60,6 +61,12 @@ export struct RouteView {
       SettingsHomePage({ isRoot: this.isRoot })
     } else if (this.route.kind === 'settingsPage') {
       SettingsSubPage({ page: this.route.arg })
+    } else if (this.route.kind === 'agentEdit') {
+      AgentEditPage({ agentId: this.route.id })
+    } else if (this.route.kind === 'skillEdit') {
+      SkillEditPage({ skillId: this.route.id })
+    } else if (this.route.kind === 'memoryEdit') {
+      MemoryEditPage({ memoryId: this.route.id })
     }
   }
 }

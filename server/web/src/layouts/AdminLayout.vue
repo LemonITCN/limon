@@ -2,6 +2,8 @@
 import { computed, h, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  Bot,
+  BookOpen,
   CalendarClock,
   ChartColumn,
   Check,
@@ -44,6 +46,8 @@ const menuItems = [
       { key: '/users', icon: icon(Users), label: '用户' },
       { key: '/workers', icon: icon(Cpu), label: 'Worker' },
       { key: '/mcp', icon: icon(Plug), label: 'MCP 插件' },
+      { key: '/agents', icon: icon(Bot), label: '智能体' },
+      { key: '/skills', icon: icon(BookOpen), label: 'Skills' },
       { key: '/providers', icon: icon(Sparkles), label: '模型供应商' },
     ],
   },

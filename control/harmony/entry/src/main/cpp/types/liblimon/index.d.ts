@@ -18,6 +18,10 @@ export class Client {
   /** 返回 {id,name,mime,size} JSON */
   upload(fileName: string, mime: string, data: Uint8Array): Promise<string>;
   download(path: string): Promise<Uint8Array>;
+  /** 原始字节请求（Skill 附件、导入 zip），返回 JSON 文本 */
+  requestBytes(method: string, path: string, contentType: string, data: Uint8Array): Promise<string>;
+  /** 上传附件并报进度：onProgress 收已发送字节数（字符串） */
+  uploadWithProgress(fileName: string, mime: string, data: Uint8Array, onProgress: (sent: string) => void): Promise<string>;
   /** onEvent 收服务器推来的 JSON；onState 收 connecting / connected / disconnected / locked / unauthorized */
   connectEvents(onEvent: (json: string) => void, onState: (state: string) => void): void;
   disconnectEvents(): void;

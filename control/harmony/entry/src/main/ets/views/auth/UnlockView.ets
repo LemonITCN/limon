@@ -27,7 +27,7 @@ export struct UnlockView {
     const me = app.me;
     const wantBio = me !== null && me.security.launch_method === 'biometric';
     const keyId = this.currentKeyId();
-    const ok = wantBio && keyId.length > 0 && prefs.bioAlias.length > 0 && prefs.tokenId.length > 0 &&
+    const ok = wantBio && keyId.length > 0 && prefs.bioAlias.length > 0 &&
       biometricAvailable() && await hasBiometricKey(prefs.bioAlias);
     this.bioReady = ok;
     this.useCode = !ok;
@@ -57,7 +57,8 @@ export struct UnlockView {
     this.error = '';
     try {
       const c = await api.post<NonceResp>('/api/auth/unlock/challenge');
-      const msg = unlockMessage(prefs.tokenId, c.nonce);
+      // 挑战里带着本机令牌 ID（锁定时也能取到）
+      const msg = unlockMessage((c.token_id ?? '').length > 0 ? c.token_id : (app.me?.token_id ?? ''), c.nonce);
       const sig = await biometricSign(prefs.bioAlias, msg, '解锁 Limon');
       const req: BiometricUnlockReq = { key_id: this.currentKeyId(), nonce: c.nonce, signature: sig };
       await api.post<Object>('/api/auth/unlock/biometric', req);

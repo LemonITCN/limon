@@ -38,6 +38,8 @@ export interface Me {
   security: SecurityInfo;
   locked: boolean;
   must_change_password?: boolean;
+  /** 当前令牌 ID（生物识别解锁要签它） */
+  token_id: string;
 }
 
 export interface TokenInfo {
@@ -154,6 +156,10 @@ export interface ConfirmInfo {
 
 export interface Session {
   id: string;
+  /** 所属智能体（空 = 默认智能体 Limon） */
+  agent_id?: string | null;
+  use_memory?: boolean;
+  contribute_memory?: boolean;
   title: string;
   model: ModelRef;
   /** full / confirm / readonly */
@@ -202,6 +208,7 @@ export interface Message {
   attachments: AttachmentInfo[];
   created_at: number;
   queued?: boolean;
+  refs?: FileRef[];
 }
 
 /** 事件流里的 SessionEvent：原样交给渲染器，宿主只看 kind 与少数字段。 */
@@ -352,6 +359,7 @@ export interface BiometricUnlockReq {
 
 export interface NonceResp {
   nonce: string;
+  token_id: string;
 }
 
 export interface KeyIdResp {
@@ -374,6 +382,9 @@ export interface ProfileReq {
 
 export interface NewSessionReq {
   title?: string;
+  agent_id?: string;
+  use_memory: boolean;
+  contribute_memory: boolean;
   model: ModelRef;
   permission: string;
   workers: string[];
@@ -407,6 +418,13 @@ export interface PatchDisabledMcp {
 export interface SendMessageReq {
   text: string;
   attachments: string[];
+  refs: FileRef[];
+  deliver_worker?: string;
+}
+
+export interface PatchMemoryFlags {
+  use_memory: boolean;
+  contribute_memory: boolean;
 }
 
 export interface ConfirmReq {
@@ -428,4 +446,144 @@ export interface UploadResp {
   name: string;
   mime: string;
   size: number;
+}
+
+// ---------------- 智能体、Skills、记忆、指令（docs/api.md 11） ----------------
+
+export interface Capabilities {
+  computer: boolean;
+  web: boolean;
+  draw: boolean;
+  memory: boolean;
+}
+
+export interface AgentInput {
+  name: string;
+  icon: string;
+  color: string;
+  description: string;
+  prompt: string;
+  model?: ModelRef | null;
+  permission?: string | null;
+  capabilities: Capabilities;
+  /** null = 我能用的服务器 MCP 都可以 */
+  mcp: string[] | null;
+  /** null = 我启用的 Skills 都可以 */
+  skills: string[] | null;
+  workers: string[];
+  greeting: string;
+  examples: string[];
+  all_users: boolean;
+  users: string[];
+}
+
+export interface AgentDef extends AgentInput {
+  id: string;
+  /** global / user */
+  scope: string;
+  created_at: number;
+  updated_at: number;
+  editable: boolean;
+}
+
+export interface SkillFile {
+  path: string;
+  size: number;
+}
+
+export interface SkillInput {
+  name: string;
+  title: string;
+  description: string;
+  body: string;
+  all_users: boolean;
+  users: string[];
+}
+
+export interface Skill extends SkillInput {
+  id: string;
+  scope: string;
+  files: SkillFile[];
+  enabled: boolean;
+  editable: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface EnabledReq {
+  enabled: boolean;
+}
+
+export interface IdResp {
+  id: string;
+}
+
+export interface MemoryInput {
+  /** user / feedback / project / reference */
+  type: string;
+  title: string;
+  content: string;
+  /** 空 / null = 共享 */
+  agent_id?: string | null;
+  pinned: boolean;
+}
+
+export interface Memory extends MemoryInput {
+  id: string;
+  /** user / model / background / manual */
+  source: string;
+  session_id?: string | null;
+  created_at: number;
+  updated_at: number;
+  last_used_at: number;
+}
+
+export interface MemoryPatch {
+  type: string;
+  title: string;
+  content: string;
+  pinned: boolean;
+  /** "" = 改为共享 */
+  agent_id: string;
+}
+
+export interface MemorySettings {
+  auto: boolean;
+  background: boolean;
+  server_enabled?: boolean;
+  server_background?: boolean;
+}
+
+export interface MemorySettingsReq {
+  auto: boolean;
+  background: boolean;
+}
+
+export interface Instructions {
+  instructions: string;
+}
+
+// ---------------- 引用 worker 上的文件（docs/api.md 12） ----------------
+
+export interface FileRef {
+  worker_id: string;
+  path: string;
+  is_dir: boolean;
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  modified: number;
+  is_drive: boolean;
+}
+
+export interface FsListing {
+  path: string;
+  parent?: string | null;
+  entries: FsEntry[];
+  truncated: boolean;
+  home: string;
 }

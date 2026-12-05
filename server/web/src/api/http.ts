@@ -16,6 +16,8 @@ export class ApiError extends Error {
 export interface RequestOptions {
   query?: Record<string, unknown>
   body?: unknown
+  /** 原样发送的请求体（文件、zip） */
+  raw?: Blob
   /** 不自动弹出错误提示（调用方自己处理） */
   silent?: boolean
   /** 401 时不触发全局跳登录（登录、初始化等接口自己处理） */
@@ -57,6 +59,7 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (method !== 'GET') headers['X-Limon-CSRF'] = csrfToken
   if (hasBody) headers['Content-Type'] = 'application/json'
+  if (opts.raw) headers['Content-Type'] = 'application/octet-stream'
 
   let res: Response
   try {
@@ -64,7 +67,7 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
       method,
       credentials: 'same-origin',
       headers,
-      body: hasBody ? JSON.stringify(opts.body) : undefined,
+      body: opts.raw ?? (hasBody ? JSON.stringify(opts.body) : undefined),
     })
   } catch {
     const err = new ApiError(0, 'network', '连不上服务器，请检查网络')

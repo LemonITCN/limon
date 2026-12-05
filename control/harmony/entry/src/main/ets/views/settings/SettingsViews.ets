@@ -20,6 +20,7 @@ import { ChangePasswordForm } from '../auth/UnlockView';
 import { CodeInput } from '../auth/CodeInput';
 import { McpRow, mcpInputOf } from '../workers/WorkerViews';
 import { leadingIcon } from '../main/Nav';
+import { AgentListSection, InstructionsSection, MemorySection, SkillListSection } from './PlatformViews';
 
 function sub(page: string): void {
   app.push(new Route('settingsPage', '', page));
@@ -88,6 +89,13 @@ export struct SettingsHomePage {
           .padding(Metrics.margin)
           .onClick(() => sub('account'))
         }
+        SectionHeader({ text: 'AI' })
+        Card() {
+          NavRow({ title: '智能体', icon: Lucide.bot, onTap: () => sub('agents') })
+          NavRow({ title: 'Skills', icon: Lucide.scrollText, onTap: () => sub('skills') })
+          NavRow({ title: '记忆', icon: Lucide.bookmark, onTap: () => sub('memory') })
+          NavRow({ title: '指令', icon: Lucide.fileText, divider: false, onTap: () => sub('instructions') })
+        }
         SectionHeader({ text: '安全' })
         Card() {
           NavRow({ title: '两步验证', icon: Lucide.shieldCheck, value: app.me !== null ? (app.me.security.totp_enabled ? twofaText(app.me.security.twofa_mode) : '未启用') : '', onTap: () => sub('security') })
@@ -129,6 +137,10 @@ export struct SettingsSubPage {
       case 'appearance': return '外观';
       case 'about': return '关于';
       case 'licenses': return '开源许可';
+      case 'agents': return '智能体';
+      case 'skills': return 'Skills';
+      case 'memory': return '记忆';
+      case 'instructions': return '指令';
       default: return '';
     }
   }
@@ -158,6 +170,14 @@ export struct SettingsSubPage {
           AboutPage()
         } else if (this.page === 'licenses') {
           LicensesPage()
+        } else if (this.page === 'agents') {
+          AgentListSection()
+        } else if (this.page === 'skills') {
+          SkillListSection()
+        } else if (this.page === 'memory') {
+          MemorySection()
+        } else if (this.page === 'instructions') {
+          InstructionsSection()
         }
       }
     }
@@ -256,9 +276,6 @@ struct SecurityPage {
     if (api === null || me === null) {
       return false;
     }
-    if (prefs.tokenId.length === 0) {
-      await app.refreshTokenId();
-    }
     try {
       // 先清掉本机旧的
       const old = me.security.biometric_keys.find((k: BiometricKey) => k.current_device === true);
@@ -272,7 +289,7 @@ struct SecurityPage {
       if (prefs.bioAlias.length > 0) {
         await deleteBiometricKey(prefs.bioAlias);
       }
-      const alias = 'limon_bio_' + (prefs.tokenId.length > 0 ? prefs.tokenId : String(Date.now()));
+      const alias = 'limon_bio_' + (me.token_id.length > 0 ? me.token_id : String(Date.now()));
       const pub = await createBiometricKey(alias);
       const req: BiometricKeyReq = { public_key: pub, label: app.deviceName() };
       const r = await api.post<KeyIdResp>('/api/me/biometric-keys', req);

@@ -54,6 +54,15 @@ const ACTIONS: Record<string, string> = {
   provider_delete: '删除供应商',
   session_view: '查看会话',
   settings_update: '修改设置',
+  agent_create: '新建智能体',
+  agent_update: '修改智能体',
+  agent_delete: '删除智能体',
+  skill_create: '新建 Skill',
+  skill_update: '修改 Skill',
+  skill_delete: '删除 Skill',
+  skill_import: '导入 Skill',
+  memory_clear: '清空记忆',
+  enrollment_delete: '撤销注册码',
   server_update: '升级服务器',
 }
 const DANGER = new Set(['user_delete', 'worker_delete', 'provider_delete', 'provider_update_key', 'server_update', 'user_reset_2fa'])

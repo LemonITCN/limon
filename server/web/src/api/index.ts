@@ -1,5 +1,5 @@
 // 后台接口（权威定义见 server/src/admin.rs）。
-import { del, get, post, put } from './http'
+import { del, get, post, put, request } from './http'
 
 export * from './http'
 
@@ -168,6 +168,8 @@ export interface Message {
   model: ModelRef | null
   usage: { prompt: number; completion: number } | null
   created_at: number
+  refs?: { worker_id: string; path: string; is_dir: boolean }[]
+  delivered?: { attachment_id: string; worker_id: string; path: string; ok: boolean; error: string }[]
 }
 
 export type Schedule = { kind: 'cron'; expr: string; tz: string } | { kind: 'interval'; minutes: number } | { kind: 'once'; at: number }
@@ -222,6 +224,60 @@ export interface Settings {
   update_check_hours: number
   update_github_repo: string
   audit_retention_days: number
+  global_instructions: string
+  memory: { enabled: boolean; background: boolean; idle_minutes: number; model: ModelRef | null }
+  max_upload_mb: number
+}
+
+export interface Capabilities {
+  computer: boolean
+  web: boolean
+  draw: boolean
+  memory: boolean
+}
+
+export interface AgentInput {
+  name: string
+  icon: string
+  color: string
+  description: string
+  prompt: string
+  model: ModelRef | null
+  permission: Permission | null
+  capabilities: Capabilities
+  /** null = 用户能用的服务器 MCP 都可以 */
+  mcp: string[] | null
+  /** null = 用户启用的 Skills 都可以 */
+  skills: string[] | null
+  workers: string[]
+  greeting: string
+  examples: string[]
+  all_users: boolean
+  users: string[]
+}
+
+export interface AgentDef extends AgentInput {
+  id: string
+  scope: string
+  created_at: number
+  updated_at: number
+}
+
+export interface SkillInput {
+  name: string
+  title: string
+  description: string
+  body: string
+  all_users: boolean
+  users: string[]
+}
+
+export interface Skill extends SkillInput {
+  id: string
+  scope: string
+  files: { path: string; size: number }[]
+  created_at: number
+  updated_at: number
 }
 
 export interface Storage {
@@ -352,3 +408,21 @@ export const getSettings = () => get<Settings>('/admin/settings')
 export const putSettings = (s: Record<string, unknown>) => put<Settings>('/admin/settings', s)
 export const smtpTest = (to: string) => post('/admin/settings/smtp-test', { to })
 export const storage = () => get<Storage>('/admin/storage')
+
+// ---------------- 智能体、Skills ----------------
+
+export const agents = () => get<AgentDef[]>('/admin/agents')
+export const createAgent = (a: AgentInput) => post<{ id: string }>('/admin/agents', a)
+export const updateAgent = (id: string, a: AgentInput) => put('/admin/agents/' + id, a)
+export const deleteAgent = (id: string) => del('/admin/agents/' + id)
+
+export const skills = () => get<Skill[]>('/admin/skills')
+export const getSkill = (id: string) => get<Skill>('/admin/skills/' + id)
+export const createSkill = (s: SkillInput) => post<{ id: string }>('/admin/skills', s)
+export const updateSkill = (id: string, s: SkillInput) => put('/admin/skills/' + id, s)
+export const deleteSkill = (id: string) => del('/admin/skills/' + id)
+export const importSkill = (zip: Blob) => request<{ id: string }>('POST', '/admin/skills/import', { raw: zip })
+const filePath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
+export const putSkillFile = (id: string, path: string, data: Blob) => request('PUT', `/admin/skills/${id}/files/${filePath(path)}`, { raw: data })
+export const deleteSkillFile = (id: string, path: string) => del(`/admin/skills/${id}/files/${filePath(path)}`)
+export const skillFileUrl = (id: string, path: string) => `/api/admin/skills/${id}/files/${filePath(path)}`

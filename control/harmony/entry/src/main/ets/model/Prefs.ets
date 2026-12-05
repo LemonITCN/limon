@@ -14,8 +14,6 @@ export class Prefs {
   lastUsername: string = '';
   /** 令牌密文（base64），空表示没登录 */
   tokenSealed: string = '';
-  /** 本机令牌 ID（生物识别签名要用；令牌锁定后拿不到 /api/me/tokens，登录后就记下） */
-  tokenId: string = '';
   /** 生物识别密钥在服务器上的 ID 与 HUKS 别名 */
   bioKeyId: string = '';
   bioAlias: string = '';
@@ -34,7 +32,6 @@ export class Prefs {
     this.serverHistory = parseList(s.getSync('server_history', '[]') as string);
     this.lastUsername = s.getSync('last_username', '') as string;
     this.tokenSealed = s.getSync('token_sealed', '') as string;
-    this.tokenId = s.getSync('token_id', '') as string;
     this.bioKeyId = s.getSync('bio_key_id', '') as string;
     this.bioAlias = s.getSync('bio_alias', '') as string;
     this.themeMode = s.getSync('theme_mode', 'system') as string;
@@ -63,7 +60,6 @@ export class Prefs {
 
   setLastUsername(v: string): void { this.lastUsername = v; this.put('last_username', v); }
   setTokenSealed(v: string): void { this.tokenSealed = v; this.put('token_sealed', v); }
-  setTokenId(v: string): void { this.tokenId = v; this.put('token_id', v); }
   setBio(keyId: string, alias: string): void {
     this.bioKeyId = keyId;
     this.bioAlias = alias;

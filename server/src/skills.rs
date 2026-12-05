@@ -30,6 +30,7 @@ pub fn routes() -> Router<St> {
         .route("/admin/skills", get(admin_list).post(admin_create))
         .route("/admin/skills/import", post(admin_import).layer(DefaultBodyLimit::max(25 << 20)))
         .route("/admin/skills/{id}", get(admin_get).put(admin_update).delete(admin_remove))
+        .route("/admin/skills/{id}/export", get(admin_export))
         .route("/admin/skills/{id}/files/{*path}", get(admin_get_file).put(admin_put_file).delete(admin_del_file).layer(DefaultBodyLimit::max(MAX_FILE + 1024)))
 }
 
@@ -474,6 +475,12 @@ async fn admin_remove(State(st): State<St>, a: Admin, Path(id): Path<String>) ->
     st.db.call(move |c| c.execute("DELETE FROM skills WHERE id = ?1", params![id2])).await?;
     crate::audit::log(&st, &a.user.username, "skill_delete", &id, "", String::new()).await;
     Ok(Json(json!({})))
+}
+
+async fn admin_export(State(st): State<St>, _a: Admin, Path(id): Path<String>) -> ApiResult<Response> {
+    let r = admin_find(&st, &id).await?;
+    let files = all_files(&st, &id).await?;
+    file_response(&format!("{}.zip", r.name), "application/zip", pack(&r, files)?)
 }
 
 async fn admin_get_file(State(st): State<St>, _a: Admin, Path((id, path)): Path<(String, String)>) -> ApiResult<Response> {

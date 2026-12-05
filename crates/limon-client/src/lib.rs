@@ -101,6 +101,12 @@ pub fn sha256_hex(data: Vec<u8>) -> String {
     limon_crypto::sha256_hex(&data)
 }
 
+/// 上传进度回调。
+#[uniffi::export(with_foreign)]
+pub trait ProgressListener: Send + Sync {
+    fn on_progress(&self, sent: u64, total: u64);
+}
+
 /// 事件流回调。
 #[uniffi::export(with_foreign)]
 pub trait EventListener: Send + Sync {
@@ -186,6 +192,63 @@ impl LimonClient {
         let name = self.client_name.clone();
         run(async move {
             let part = reqwest::multipart::Part::bytes(data).file_name(file_name).mime_str(if mime.is_empty() { "application/octet-stream" } else { &mime }).map_err(|_| LimonError::Invalid { reason: "文件类型不对".into() })?;
+            let form = reqwest::multipart::Form::new().part("file", part);
+            let mut rb = http.post(&url).header("x-limon-client", name).multipart(form);
+            if let Some(t) = token {
+                rb = rb.bearer_auth(t);
+            }
+            let resp = rb.send().await.map_err(LimonError::net)?;
+            if !resp.status().is_success() {
+                return Err(api_err(resp).await);
+            }
+            resp.text().await.map_err(LimonError::net)
+        })
+        .await
+    }
+
+    /// 原始字节请求（Skill 附件 PUT、导入 zip 等）：请求体与返回都是字节。
+    pub async fn request_bytes(&self, method: String, path: String, body: Vec<u8>, content_type: String) -> Result<Vec<u8>, LimonError> {
+        let http = self.upload_http.clone();
+        let url = format!("{}{}", self.addr.base_url(), path);
+        let token = self.token();
+        let name = self.client_name.clone();
+        run(async move {
+            let m = reqwest::Method::from_bytes(method.to_uppercase().as_bytes()).map_err(|_| LimonError::Invalid { reason: "请求方法不对".into() })?;
+            let mut rb = http.request(m, &url).header("x-limon-client", name).header("content-type", if content_type.is_empty() { "application/octet-stream".to_string() } else { content_type }).body(body);
+            if let Some(t) = token {
+                rb = rb.bearer_auth(t);
+            }
+            let resp = rb.send().await.map_err(LimonError::net)?;
+            if !resp.status().is_success() {
+                return Err(api_err(resp).await);
+            }
+            resp.bytes().await.map(|b| b.to_vec()).map_err(LimonError::net)
+        })
+        .await
+    }
+
+    /// 带进度的上传附件（大文件用），进度回调在内核线程触发。
+    pub async fn upload_with_progress(&self, file_name: String, mime: String, data: Vec<u8>, progress: Arc<dyn ProgressListener>) -> Result<String, LimonError> {
+        let http = self.upload_http.clone();
+        let url = format!("{}/api/attachments", self.addr.base_url());
+        let token = self.token();
+        let name = self.client_name.clone();
+        run(async move {
+            let total = data.len() as u64;
+            let chunks: Vec<Result<bytes::Bytes, std::io::Error>> = data.chunks(256 * 1024).map(|c| Ok(bytes::Bytes::copy_from_slice(c))).collect();
+            let mut sent = 0u64;
+            let p2 = progress.clone();
+            let stream = futures::stream::iter(chunks).map(move |c| {
+                if let Ok(b) = &c {
+                    sent += b.len() as u64;
+                    p2.on_progress(sent, total);
+                }
+                c
+            });
+            let part = reqwest::multipart::Part::stream_with_length(reqwest::Body::wrap_stream(stream), total)
+                .file_name(file_name)
+                .mime_str(if mime.is_empty() { "application/octet-stream" } else { &mime })
+                .map_err(|_| LimonError::Invalid { reason: "文件类型不对".into() })?;
             let form = reqwest::multipart::Form::new().part("file", part);
             let mut rb = http.post(&url).header("x-limon-client", name).multipart(form);
             if let Some(t) = token {

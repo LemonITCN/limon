@@ -2,7 +2,7 @@ import { webview } from '@kit.ArkWeb';
 import { app, SessionSink } from '../../model/AppModel';
 import { prefs } from '../../model/Prefs';
 import {
-  AttachmentInfo, ConfirmReq, McpServer, Message, ModelInfo, ModelRef, NewSessionReq, PatchDisabledMcp, PatchModel, PatchPermission,
+  AgentDef, AttachmentInfo, ConfirmReq, FileRef, McpServer, PatchMemoryFlags, Message, ModelInfo, ModelRef, NewSessionReq, PatchDisabledMcp, PatchModel, PatchPermission,
   PatchTitle, PatchWorkers, SendMessageReq, Session, SessionEvent, UploadResp, WorkerInfo
 } from '../../model/Types';
 import { enc, errorText } from '../../core/Api';
@@ -11,8 +11,10 @@ import { copyText, dataUrl, fileNameOf, mimeOf, openLink, pickFiles, pickPhotos,
 import { PERMISSIONS, PermissionOption, permissionOf, osIcon } from '../../core/Format';
 import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
-import { Icon, IconButton } from '../../components/Icon';
+import { AgentBadge, Icon, IconButton } from '../../components/Icon';
 import { StatusDot, TopBar } from '../../components/Controls';
+import { agentColorHex, agentIconPath } from '../../theme/AgentStyle';
+import { FsBrowser } from './FsBrowser';
 import { askText, confirmDialog } from '../../components/Dialogs';
 import { leadingIcon } from '../main/Nav';
 import { viewer } from './ImageViewer';
@@ -63,6 +65,8 @@ class Pending {
   mime: string;
   @Trace id: string = '';
   @Trace failed: boolean = false;
+  /** 上传进度 0–1 */
+  @Trace progress: number = 0;
 
   constructor(key: string, uri: string, name: string, mime: string) {
     this.key = key;
@@ -92,7 +96,9 @@ class ModelGroup {
   }
 }
 
-const MAX_ATTACHMENT: number = 10 * 1024 * 1024;
+/** 客户端只挡明显过大的（服务器上限默认 100 MB、最大 1024 MB，超了由服务器报错） */
+const MAX_ATTACHMENT: number = 1024 * 1024 * 1024;
+const PAGE: number = 100;
 
 /**
  * 会话页（docs/ui.md 3.6）：顶栏、对话区（ArkWeb 加载 rawfile/renderer.html）、原生输入区。
@@ -103,7 +109,16 @@ export struct SessionView {
   @Param sessionId: string = '';
   /** 新会话预先引用的 worker（逗号分隔） */
   @Param presetWorkers: string = '';
+  /** 新会话预选的智能体 */
+  @Param presetAgent: string = '';
   @Param isRoot: boolean = false;
+  @Local agentId: string = '';
+  @Local useMemory: boolean = true;
+  @Local contributeMemory: boolean = true;
+  @Local refs: FileRef[] = [];
+  @Local deliverOn: boolean = false;
+  @Local deliverWorker: string = '';
+  @Local hasMore: boolean = false;
 
   @Local sid: string = '';
   @Local session: Session | null = null;
@@ -132,7 +147,17 @@ export struct SessionView {
       this.workers = this.presetWorkers.length > 0 ? this.presetWorkers.split(',') : prefs.lastWorkers.filter((id: string) => app.workerById(id) !== undefined);
       this.permission = prefs.lastPermission;
       this.modelKey = this.defaultModelKey();
+      if (this.presetAgent.length > 0) {
+        this.applyAgent(app.agentById(this.presetAgent) ?? null);
+      }
       this.loadMcp();
+      if (app.agents.length === 0) {
+        app.loadAgents().then(() => {
+          if (this.presetAgent.length > 0 && this.agentId.length === 0) {
+            this.applyAgent(app.agentById(this.presetAgent) ?? null);
+          }
+        });
+      }
       if (app.models.length === 0) {
         app.loadModels().then(() => {
           if (this.modelKey.length === 0) {
@@ -186,6 +211,9 @@ export struct SessionView {
 
   private applySession(s: Session): void {
     this.session = s;
+    this.agentId = s.agent_id ?? '';
+    this.useMemory = s.use_memory !== false;
+    this.contributeMemory = s.contribute_memory !== false;
     this.workers = s.workers;
     this.modelKey = s.model.provider_id + '|' + s.model.model_id;
     this.permission = s.permission;
@@ -216,17 +244,9 @@ export struct SessionView {
       const s = await api.get<Session>('/api/sessions/' + enc(this.sid));
       this.applySession(s);
       app.upsertSession(s);
-      // 没有「取最新 N 条」的接口：从头按 1000 条一页取完
-      let all: Message[] = [];
-      let after = 0;
-      for (let i = 0; i < 50; i++) {
-        const page = await api.get<Message[]>('/api/sessions/' + enc(this.sid) + '/messages?after_seq=' + after + '&limit=1000');
-        all = all.concat(page);
-        if (page.length < 1000) {
-          break;
-        }
-        after = page[page.length - 1].seq;
-      }
+      // 先取最新一页，往上滚到顶再按 before_seq 往前翻
+      const all = await api.get<Message[]>('/api/sessions/' + enc(this.sid) + '/messages?before_seq=9007199254740991&limit=' + PAGE);
+      this.hasMore = all.length >= PAGE;
       this.messages = all;
       this.hasMessages = all.length > 0;
       this.loaded = true;
@@ -339,7 +359,7 @@ export struct SessionView {
     if (!this.loaded) {
       return;
     }
-    this.js('setMessages', [JSON.stringify(this.messages), 'false']);
+    this.js('setMessages', [JSON.stringify(this.messages), JSON.stringify(this.hasMore)]);
     const pc = this.session !== null ? (this.session.pending_confirm ?? null) : null;
     this.js('setPendingConfirm', [JSON.stringify(pc)]);
     this.js('setBusy', [JSON.stringify(this.running)]);
@@ -407,9 +427,32 @@ export struct SessionView {
       case 'download':
         this.download(m.id ?? '', m.name ?? '');
         break;
-      default:
-        // loadMore：已一次取完全部消息；scrolled：网页自己有「回到底部」
+      case 'loadMore':
+        this.loadMore();
         break;
+      default:
+        // scrolled：网页自己有「回到底部」
+        break;
+    }
+  }
+
+  private loadingMore: boolean = false;
+
+  private async loadMore(): Promise<void> {
+    const api = app.api;
+    if (api === null || this.sid.length === 0 || !this.hasMore || this.loadingMore || this.messages.length === 0) {
+      return;
+    }
+    this.loadingMore = true;
+    try {
+      const list = await api.get<Message[]>('/api/sessions/' + enc(this.sid) + '/messages?before_seq=' + this.messages[0].seq + '&limit=' + PAGE);
+      this.hasMore = list.length >= PAGE;
+      this.messages = list.concat(this.messages);
+      this.js('prependMessages', [JSON.stringify(list), JSON.stringify(this.hasMore)]);
+    } catch (e) {
+      app.showError(e as Object);
+    } finally {
+      this.loadingMore = false;
     }
   }
 
@@ -472,7 +515,7 @@ export struct SessionView {
     for (let i = this.messages.length - 1; i >= 0; i--) {
       const m = this.messages[i];
       if (m.role === 'user') {
-        await this.postMessage(m.text, m.attachments.map((a: AttachmentInfo) => a.id));
+        await this.postMessage(m.text, m.attachments.map((a: AttachmentInfo) => a.id), m.refs ?? [], '');
         return;
       }
     }
@@ -498,9 +541,14 @@ export struct SessionView {
     const req: NewSessionReq = {
       model: this.modelRef(),
       permission: this.permission,
-      workers: this.workers,
-      disabled_mcp: this.disabledMcp
+      workers: this.computerAllowed() ? this.workers : [],
+      disabled_mcp: this.disabledMcp,
+      use_memory: this.useMemory,
+      contribute_memory: this.contributeMemory
     };
+    if (this.agentId.length > 0) {
+      req.agent_id = this.agentId;
+    }
     const s = await api.post<Session>('/api/sessions', req);
     this.sid = s.id;
     this.loaded = true;
@@ -523,13 +571,17 @@ export struct SessionView {
     this.sending = true;
     const text = this.text.trim();
     const ids = this.pending.filter((p: Pending) => p.id.length > 0).map((p: Pending) => p.id);
+    const refs = this.refs;
+    const deliver = this.deliverOn && ids.length > 0 && this.deliverTarget().length > 0 ? this.deliverTarget() : '';
     try {
       if (!(await this.ensureSession())) {
         return;
       }
       this.text = '';
       this.pending = [];
-      await this.postMessage(text, ids);
+      this.refs = [];
+      this.deliverOn = false;
+      await this.postMessage(text, ids, refs, deliver);
     } catch (e) {
       app.showError(e as Object);
     } finally {
@@ -537,13 +589,16 @@ export struct SessionView {
     }
   }
 
-  private async postMessage(text: string, attachments: string[]): Promise<void> {
+  private async postMessage(text: string, attachments: string[], refs: FileRef[], deliver: string): Promise<void> {
     const api = app.api;
     if (api === null || this.sid.length === 0) {
       return;
     }
     try {
-      const req: SendMessageReq = { text: text, attachments: attachments };
+      const req: SendMessageReq = { text: text, attachments: attachments, refs: refs };
+      if (deliver.length > 0) {
+        req.deliver_worker = deliver;
+      }
       const m = await api.post<Message>('/api/sessions/' + enc(this.sid) + '/messages', req);
       this.upsertLocal(m);
       this.js('upsertMessage', [JSON.stringify(m)]);
@@ -606,10 +661,13 @@ export struct SessionView {
     this.pending = this.pending.concat([p]);
     try {
       if (uriSize(uri) > MAX_ATTACHMENT) {
-        throw new Error('附件不能超过 10 MB');
+        throw new Error('文件太大');
       }
       const data = readUri(uri);
-      const r = JSON.parse(await api.upload(name, p.mime, data)) as UploadResp;
+      const total = Math.max(1, data.length);
+      const r = JSON.parse(await api.uploadProgress(name, p.mime, data, (sent: number) => {
+        p.progress = Math.min(1, sent / total);
+      })) as UploadResp;
       p.id = r.id;
     } catch (e) {
       p.failed = true;
@@ -619,6 +677,99 @@ export struct SessionView {
 
   private removePending(key: string): void {
     this.pending = this.pending.filter((p: Pending) => p.key !== key);
+  }
+
+  // ---------------- 智能体、记忆、引用 ----------------
+
+  private currentAgent(): AgentDef | undefined {
+    return app.agentById(this.agentId);
+  }
+
+  /** 智能体关闭了「操作电脑」：不显示 worker 标签行、不引用 worker。 */
+  private computerAllowed(): boolean {
+    const a = this.currentAgent();
+    return a === undefined || a.capabilities.computer;
+  }
+
+  private memoryAllowed(): boolean {
+    const a = this.currentAgent();
+    return a === undefined || a.capabilities.memory;
+  }
+
+  /** 新会话选智能体：模型、worker、档位换成它的默认值（没设的沿用上次）。 */
+  private applyAgent(a: AgentDef | null): void {
+    this.agentId = a !== null ? a.id : '';
+    if (a === null) {
+      this.modelKey = this.defaultModelKey();
+      this.permission = prefs.lastPermission;
+      this.workers = prefs.lastWorkers.filter((id: string) => app.workerById(id) !== undefined);
+      this.useMemory = true;
+      this.contributeMemory = true;
+    } else {
+      const m = a.model;
+      if (m !== undefined && m !== null && app.modelOf(m.provider_id, m.model_id) !== undefined) {
+        this.modelKey = m.provider_id + '|' + m.model_id;
+      } else {
+        this.modelKey = this.defaultModelKey();
+      }
+      this.permission = (a.permission ?? '').length > 0 ? (a.permission ?? 'confirm') : prefs.lastPermission;
+      if (!a.capabilities.computer) {
+        this.workers = [];
+      } else if (a.workers.length > 0) {
+        this.workers = a.workers.filter((id: string) => app.workerById(id) !== undefined);
+      }
+      if (!a.capabilities.memory) {
+        this.useMemory = false;
+        this.contributeMemory = false;
+      }
+    }
+    this.loadMcp();
+  }
+
+  private examplesList(): string[] {
+    const a = this.currentAgent();
+    if (a !== undefined && a.examples.length > 0) {
+      return a.examples.slice(0, 6);
+    }
+    return this.workers.length > 0 ? ['看看这台电脑的磁盘空间', '截个屏告诉我屏幕上有什么', '整理下载文件夹'] :
+      ['解释一下什么是零知识证明', '帮我写一封请假邮件', '把这段话翻译成英文：'];
+  }
+
+  private async setMemoryFlags(use: boolean, contribute: boolean): Promise<void> {
+    const oldU = this.useMemory;
+    const oldC = this.contributeMemory;
+    this.useMemory = use;
+    this.contributeMemory = contribute;
+    const api = app.api;
+    if (this.sid.length > 0 && api !== null) {
+      try {
+        const body: PatchMemoryFlags = { use_memory: use, contribute_memory: contribute };
+        await api.patch<Object>('/api/sessions/' + enc(this.sid), body);
+      } catch (e) {
+        this.useMemory = oldU;
+        this.contributeMemory = oldC;
+        app.showError(e as Object);
+      }
+    }
+  }
+
+  private addRefs(list: FileRef[]): void {
+    let cur = this.refs;
+    for (const r of list) {
+      if (!cur.some((x: FileRef) => x.worker_id === r.worker_id && x.path === r.path)) {
+        cur = cur.concat([r]);
+      }
+    }
+    this.refs = cur;
+    this.sheet = '';
+  }
+
+  /** 「同时存到」的目标电脑（默认会话引用的第一台）。 */
+  private deliverTarget(): string {
+    if (this.deliverWorker.length > 0 && this.workers.includes(this.deliverWorker)) {
+      return this.deliverWorker;
+    }
+    return this.workers.length > 0 ? this.workers[0] : '';
   }
 
   // ---------------- 会话设置 ----------------
@@ -789,10 +940,26 @@ export struct SessionView {
     .onClick(onTap)
   }
 
+  /** 「+」菜单：上传文件、从电脑选择；手机另有相册、拍照。 */
+  private plusMenu(): MenuElement[] {
+    const items: MenuElement[] = [
+      { value: '上传文件', action: () => { this.attach('file'); } }
+    ];
+    if (this.computerAllowed()) {
+      items.push({ value: '从电脑选择', action: () => { this.sheet = 'fs'; } });
+    }
+    if (app.compact) {
+      items.push({ value: '相册', action: () => { this.attach('photo'); } });
+      items.push({ value: '拍照', action: () => { this.attach('camera'); } });
+    }
+    return items;
+  }
+
   @Builder
   inputArea() {
     Column({ space: 6 }) {
-      // worker 标签
+      // worker 标签（智能体关闭了「操作电脑」时不显示）
+      if (this.computerAllowed()) {
       Scroll() {
         Row({ space: 6 }) {
           ForEach(this.workers, (id: string) => {
@@ -812,6 +979,30 @@ export struct SessionView {
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .width('100%')
+      }
+      // 引用的电脑上的文件 / 文件夹
+      if (this.refs.length > 0) {
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(this.refs, (r: FileRef) => {
+              Row({ space: 4 }) {
+                Icon({ d: r.is_dir ? Lucide.folder : Lucide.file, iconSize: 14, color: theme.c.accent })
+                Text(app.workerName(r.worker_id) + ' · ' + r.path).fontSize(Type.sub).fontColor(theme.c.text).maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 220 })
+                Icon({ d: Lucide.x, iconSize: 14, color: theme.c.text3 })
+                  .onClick(() => { this.refs = this.refs.filter((x: FileRef) => !(x.worker_id === r.worker_id && x.path === r.path)); })
+              }
+              .height(28)
+              .padding({ left: 8, right: 8 })
+              .borderRadius(14)
+              .backgroundColor(theme.c.bg2)
+            }, (r: FileRef) => r.worker_id + ':' + r.path)
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+      }
       // 附件缩略图
       if (this.pending.length > 0) {
         Scroll() {
@@ -829,7 +1020,12 @@ export struct SessionView {
                   .width(56).height(56).justifyContent(FlexAlign.Center).borderRadius(8).backgroundColor(theme.c.bg2)
                 }
                 if (p.id.length === 0 && !p.failed) {
-                  LoadingProgress().width(20).height(20).color(Color.White).position({ x: 18, y: 18 })
+                  Stack() {
+                    Progress({ value: p.progress * 100, total: 100, type: ProgressType.Ring })
+                      .width(28).height(28).color(Color.White)
+                      .style({ strokeWidth: 3 })
+                  }
+                  .width(56).height(56).borderRadius(8).backgroundColor('#66000000')
                 }
                 Stack() {
                   Icon({ d: Lucide.x, iconSize: 12, color: Color.White, weight: 2.4 })
@@ -847,14 +1043,32 @@ export struct SessionView {
         .scrollBar(BarState.Off)
         .width('100%')
       }
+      // 同时存到电脑
+      if (this.pending.length > 0 && this.workers.length > 0 && this.computerAllowed()) {
+        Row({ space: 6 }) {
+          Toggle({ type: ToggleType.Checkbox, isOn: this.deliverOn })
+            .selectedColor(theme.c.accent)
+            .width(18).height(18)
+            .onChange((v: boolean) => { this.deliverOn = v; })
+          Text('同时存到').fontSize(Type.sub).fontColor(theme.c.text2)
+          Row({ space: 2 }) {
+            Text(app.workerName(this.deliverTarget())).fontSize(Type.sub).fontColor(theme.c.text)
+            if (this.workers.length > 1) {
+              Icon({ d: Lucide.chevronDown, iconSize: 14, color: theme.c.text3 })
+            }
+          }
+          .bindMenu(this.workers.map((id: string) => {
+            const item: MenuElement = { value: app.workerName(id), action: () => { this.deliverWorker = id; this.deliverOn = true; } };
+            return item;
+          }))
+        }
+        .width('100%')
+        .padding({ left: 4 })
+      }
       // 输入框 + 发送
       Row({ space: 6 }) {
         IconButton({ d: Lucide.plus, btnSize: 38, bg: theme.c.bg2 })
-          .bindMenu([
-            { value: '相册', action: () => { this.attach('photo'); } },
-            { value: '拍照', action: () => { this.attach('camera'); } },
-            { value: '文件', action: () => { this.attach('file'); } }
-          ])
+          .bindMenu(this.plusMenu())
         TextArea({ text: this.text, placeholder: '给 Limon 发消息' })
           .fontSize(Type.body)
           .fontColor(theme.c.text)
@@ -925,24 +1139,96 @@ export struct SessionView {
   }
 
   @Builder
-  examples() {
-    Column({ space: 10 }) {
-      Image($r('app.media.startIcon')).width(56).height(56).borderRadius(13).margin({ bottom: 8 })
-      ForEach(this.workers.length > 0 ? ['看看这台电脑的磁盘空间', '截个屏告诉我屏幕上有什么', '整理下载文件夹'] :
-        ['解释一下什么是零知识证明', '帮我写一封请假邮件', '把这段话翻译成英文：'], (t: string) => {
-        Text(t)
-          .fontSize(Type.body)
-          .fontColor(theme.c.text)
-          .padding({ left: 16, right: 16, top: 10, bottom: 10 })
-          .borderRadius(Metrics.cardRadius)
-          .border({ width: 1, color: theme.c.separator })
-          .onClick(() => { this.text = t; })
-      }, (t: string) => t)
+  agentCard(a: AgentDef | null) {
+    Column({ space: 6 }) {
+      Row({ space: 6 }) {
+        if (a === null) {
+          Image($r('app.media.startIcon')).width(24).height(24).borderRadius(6)
+        } else {
+          AgentBadge({ d: agentIconPath(a.icon), tint: agentColorHex(a.color), badgeSize: 24 })
+        }
+        Text(a === null ? 'Limon' : a.name).fontSize(Type.body).fontWeight(FontWeight.Medium).fontColor(theme.c.text)
+          .maxLines(1).layoutWeight(1)
+        if (a !== null && a.scope === 'global') {
+          Text('系统').fontSize(10).fontColor(theme.c.text2)
+            .padding({ left: 4, right: 4, top: 1, bottom: 1 }).borderRadius(4).backgroundColor(theme.c.bg2)
+        }
+      }
+      .width('100%')
+      Text(a === null ? '默认助手' : (a.description.length > 0 ? a.description : ' '))
+        .fontSize(Type.small).fontColor(theme.c.text2).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+    }
+    .width(160)
+    .padding(10)
+    .borderRadius(Metrics.cardRadius)
+    .border({ width: (a === null ? this.agentId.length === 0 : this.agentId === a.id) ? 1.5 : 1,
+      color: (a === null ? this.agentId.length === 0 : this.agentId === a.id) ? theme.c.accent : theme.c.separator })
+    .backgroundColor(theme.c.bg)
+    .onClick(() => this.applyAgent(a))
+  }
+
+  /** 新会话空白页：顶部选智能体，中间开场白与示例问题，「无痕」开关。 */
+  @Builder
+  newSessionPane() {
+    Column() {
+      Scroll() {
+        Row({ space: 8 }) {
+          this.agentCard(null)
+          ForEach(app.agents, (a: AgentDef) => {
+            this.agentCard(a)
+          }, (a: AgentDef) => a.id + (this.agentId === a.id))
+        }
+        .padding({ left: 12, right: 12, top: 10, bottom: 6 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .width('100%')
+      .backgroundColor(theme.c.bg)
+      Column({ space: 10 }) {
+        if (this.currentAgent() !== undefined) {
+          AgentBadge({ d: agentIconPath(this.currentAgent()?.icon ?? ''), tint: agentColorHex(this.currentAgent()?.color ?? ''), badgeSize: 52 })
+            .margin({ bottom: 4 })
+        } else {
+          Image($r('app.media.startIcon')).width(56).height(56).borderRadius(13).margin({ bottom: 4 })
+        }
+        if ((this.currentAgent()?.greeting ?? '').length > 0) {
+          Text(this.currentAgent()?.greeting ?? '').fontSize(Type.body).fontColor(theme.c.text2)
+            .textAlign(TextAlign.Center).constraintSize({ maxWidth: 420 }).padding({ left: 24, right: 24 })
+        }
+        if (this.text.length === 0) {
+          ForEach(this.examplesList(), (t: string) => {
+            Text(t)
+              .fontSize(Type.body)
+              .fontColor(theme.c.text)
+              .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+              .borderRadius(Metrics.cardRadius)
+              .border({ width: 1, color: theme.c.separator })
+              .constraintSize({ maxWidth: 420 })
+              .onClick(() => { this.text = t; })
+          }, (t: string) => t)
+        }
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      Row({ space: 8 }) {
+        Icon({ d: Lucide.eyeOff, iconSize: 16, color: theme.c.text2 })
+        Text('无痕').fontSize(Type.sub).fontColor(theme.c.text2)
+        Toggle({ type: ToggleType.Switch, isOn: !this.useMemory && !this.contributeMemory })
+          .selectedColor(theme.c.green)
+          .enabled(this.memoryAllowed())
+          .onChange((v: boolean) => {
+            if (v !== (!this.useMemory && !this.contributeMemory)) {
+              this.setMemoryFlags(!v, !v);
+            }
+          })
+      }
+      .padding({ bottom: 8 })
     }
     .width('100%')
     .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .hitTestBehavior(HitTestMode.Transparent)
+    .backgroundColor(theme.c.bg)
   }
 
   // ---------------- 选择面板 ----------------
@@ -1117,6 +1403,31 @@ export struct SessionView {
           .width('100%').height(40)
           .onClick(() => { this.setPermission(p.key); })
         }, (p: PermissionOption) => p.key + (p.key === this.permission))
+        Text('记忆').fontSize(Type.sub).fontColor(theme.c.text2).width('100%').padding({ top: 12 })
+        Row({ space: 10 }) {
+          Text('使用记忆').fontSize(Type.body).fontColor(theme.c.text).layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.useMemory })
+            .selectedColor(theme.c.green)
+            .enabled(this.memoryAllowed())
+            .onChange((v: boolean) => {
+              if (v !== this.useMemory) {
+                this.setMemoryFlags(v, this.contributeMemory);
+              }
+            })
+        }
+        .width('100%').height(40)
+        Row({ space: 10 }) {
+          Text('贡献记忆').fontSize(Type.body).fontColor(theme.c.text).layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.contributeMemory })
+            .selectedColor(theme.c.green)
+            .enabled(this.memoryAllowed())
+            .onChange((v: boolean) => {
+              if (v !== this.contributeMemory) {
+                this.setMemoryFlags(this.useMemory, v);
+              }
+            })
+        }
+        .width('100%').height(40)
         Text('MCP').fontSize(Type.sub).fontColor(theme.c.text2).width('100%').padding({ top: 12 })
         ForEach(this.mcpGroups(), (g: McpGroup) => {
           Text(g.title).fontSize(Type.small).fontColor(theme.c.text3).width('100%').padding({ top: 6 })
@@ -1157,6 +1468,12 @@ export struct SessionView {
       } else if (this.sheet === 'settings') {
         this.sheetTitle('会话设置')
         this.settingsPanel()
+      } else if (this.sheet === 'fs') {
+        FsBrowser({
+          preferred: this.workers,
+          onPick: (refs: FileRef[]) => { this.addRefs(refs); },
+          onClose: () => { this.sheet = ''; }
+        })
       }
     }
     .width('100%')
@@ -1170,6 +1487,8 @@ export struct SessionView {
         title: this.session !== null ? (this.session.title.length > 0 ? this.session.title : '新会话') : '新会话',
         showBack: app.compact,
         leadingIcon: leadingIcon(this.isRoot),
+        badgeD: this.currentAgent() !== undefined ? agentIconPath(this.currentAgent()?.icon ?? '') : '',
+        badgeColor: agentColorHex(this.currentAgent()?.color ?? ''),
         actions: () => { this.topActions(); },
         onBack: () => { app.pop(); },
         onLeading: () => { app.toggleSidebar(); },
@@ -1200,8 +1519,8 @@ export struct SessionView {
               .onOverrideUrlLoading((req: WebResourceRequest) => {
                 return !allowedUrl(req.getRequestUrl());
               })
-            if (this.sid.length === 0 && !this.hasMessages && this.text.length === 0) {
-              this.examples()
+            if (this.sid.length === 0 && !this.hasMessages) {
+              this.newSessionPane()
             }
           }
           .layoutWeight(1)
@@ -1229,7 +1548,7 @@ export struct SessionView {
     .height('100%')
     .backgroundColor(theme.c.bg)
     .bindSheet(this.sheet.length > 0, this.sheetContent(), {
-      height: SheetSize.MEDIUM,
+      height: this.sheet === 'fs' ? SheetSize.LARGE : SheetSize.MEDIUM,
       dragBar: true,
       showClose: false,
       backgroundColor: theme.c.bg,

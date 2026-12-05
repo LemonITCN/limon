@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { ChevronRight, RefreshCw, Wrench } from 'lucide-vue-next'
+import { ChevronRight, Download, File, Folder, RefreshCw, Wrench } from 'lucide-vue-next'
 import * as api from '@/api'
 import InfoTip from '@/components/InfoTip.vue'
 import { dateTime, permissionLabel } from '@/utils/format'
@@ -71,6 +71,10 @@ async function open(s: api.Session) {
   }
 }
 
+function attName(m: api.Message, id: string) {
+  return m.attachments.find((a) => a.id === id)?.name ?? id.slice(0, 8)
+}
+
 function prettyArgs(a: string) {
   try {
     return JSON.stringify(JSON.parse(a), null, 2)
@@ -127,6 +131,20 @@ const customRow = (r: api.Session) => ({ onClick: () => open(r), style: 'cursor:
               <div class="bubble md" v-html="renderMarkdown(m.text)" />
               <div v-if="m.attachments.length" class="atts">
                 <span v-for="a in m.attachments" :key="a.id" class="att">{{ a.name }}</span>
+              </div>
+              <div v-if="m.refs?.length" class="atts">
+                <a-tooltip v-for="r in m.refs" :key="r.worker_id + r.path" :title="`${workerName(r.worker_id)}：${r.path}`">
+                  <span class="att ref"><Folder v-if="r.is_dir" :size="12" /><File v-else :size="12" />{{ r.path.split(/[\\/]/).filter(Boolean).pop() || r.path }}<span class="muted">@{{ workerName(r.worker_id) }}</span></span>
+                </a-tooltip>
+              </div>
+              <div v-if="m.delivered?.length" class="delivered">
+                <div v-for="d in m.delivered" :key="d.attachment_id + d.worker_id" class="dv" :class="{ fail: !d.ok }">
+                  <Download :size="12" />
+                  <span>{{ attName(m, d.attachment_id) }}</span>
+                  <span class="muted">→ {{ workerName(d.worker_id) }}</span>
+                  <span v-if="d.ok" class="mono muted">{{ d.path }}</span>
+                  <span v-else>{{ d.error || '保存失败' }}</span>
+                </div>
               </div>
             </div>
             <div v-else-if="m.role === 'assistant'" class="msg assistant">
@@ -223,6 +241,27 @@ const customRow = (r: api.Session) => ({ onClick: () => open(r), style: 'cursor:
   background: var(--lm-neutral-bg);
   border-radius: 6px;
   padding: 1px 8px;
+}
+.att.ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.delivered {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--lm-text-2);
+}
+.dv {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.dv.fail {
+  color: var(--lm-danger);
 }
 .msg.assistant {
   display: flex;

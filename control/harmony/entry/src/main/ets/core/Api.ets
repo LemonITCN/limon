@@ -96,6 +96,23 @@ export class Api {
     }
   }
 
+  async uploadProgress(name: string, mime: string, data: Uint8Array, onProgress: (sent: number) => void): Promise<string> {
+    try {
+      return await this.client.uploadWithProgress(name, mime, data, (s: string) => onProgress(Number(s)));
+    } catch (e) {
+      throw apiError(e as Object);
+    }
+  }
+
+  async putBytes<T>(method: string, path: string, contentType: string, data: Uint8Array): Promise<T> {
+    try {
+      const s = await this.client.requestBytes(method, path, contentType, data);
+      return (s.length > 0 ? JSON.parse(s) : new EmptyBody()) as T;
+    } catch (e) {
+      throw apiError(e as Object);
+    }
+  }
+
   async download(path: string): Promise<Uint8Array> {
     try {
       return await this.client.download(path);

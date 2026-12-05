@@ -4,7 +4,8 @@ import { enc } from '../../core/Api';
 import { formatTime, dayGroup, osIcon, shortName } from '../../core/Format';
 import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
-import { Icon, IconButton } from '../../components/Icon';
+import { AgentBadge, Icon, IconButton } from '../../components/Icon';
+import { agentColorHex, agentIconPath } from '../../theme/AgentStyle';
 import { EmptyState, StatusDot, TopBar } from '../../components/Controls';
 import { askText, confirmDialog } from '../../components/Dialogs';
 
@@ -93,6 +94,9 @@ export struct SessionRow {
         }
         if (this.s.source === 'task') {
           Icon({ d: Lucide.clock, iconSize: 13, color: theme.c.text3 })
+        }
+        if (app.agentById(this.s.agent_id) !== undefined) {
+          AgentBadge({ d: agentIconPath(app.agentById(this.s.agent_id)?.icon ?? ''), tint: agentColorHex(app.agentById(this.s.agent_id)?.color ?? ''), badgeSize: 16 })
         }
         Text(this.s.title.length > 0 ? this.s.title : '新会话')
           .fontSize(Type.body)

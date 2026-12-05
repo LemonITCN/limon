@@ -529,6 +529,7 @@ pub async fn me_value(st: &St, user: &UserRow, token_id: &str, locked: bool) -> 
         locked,
         must_change_password: user.must_change_password,
         token_id: token_id.to_string(),
+        max_upload_mb: st.settings.read().max_upload_mb,
     })
 }
 

@@ -19,6 +19,13 @@ pub fn routes() -> Router<St> {
         .route("/admin/agents/{id}", put(admin_update).delete(admin_remove))
 }
 
+/// docs/platform.md 1.1
+pub const AGENT_ICONS: [&str; 40] = [
+    "bot", "sparkles", "code", "terminal", "languages", "book-open", "pen-line", "file-text", "search", "globe", "brain", "lightbulb", "calculator", "chart-line", "database", "server", "monitor", "cpu", "shield", "wrench",
+    "palette", "image", "camera", "music", "mail", "calendar", "clock", "briefcase", "graduation-cap", "heart", "star", "rocket", "map", "shopping-cart", "messages-square", "list-checks", "folder", "user", "flask-conical", "scale",
+];
+pub const AGENT_COLORS: [&str; 10] = ["lemon", "green", "teal", "blue", "indigo", "purple", "pink", "red", "orange", "gray"];
+
 struct Row {
     id: String,
     scope: String,
@@ -88,7 +95,13 @@ fn validate(i: &mut AgentInput) -> ApiResult<()> {
     i.description = crate::auth::clip(&i.description, 200);
     ensure(i.prompt.len() <= 32 * 1024, "提示词最长 32 KB")?;
     i.icon = crate::auth::clip(&i.icon, 40);
+    if !AGENT_ICONS.contains(&i.icon.as_str()) {
+        i.icon = "bot".into();
+    }
     i.color = crate::auth::clip(&i.color, 20);
+    if !AGENT_COLORS.contains(&i.color.as_str()) {
+        i.color = "lemon".into();
+    }
     i.greeting = i.greeting.chars().take(1000).collect();
     i.examples = i.examples.iter().map(|e| crate::auth::clip(e, 200)).filter(|e| !e.is_empty()).take(6).collect();
     Ok(())

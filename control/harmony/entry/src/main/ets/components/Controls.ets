@@ -14,6 +14,9 @@ export struct TopBar {
   /** 返回位置换成别的图标（如宽屏的侧边栏按钮），空串表示没有 */
   @Param leadingIcon: string = '';
   @Param subtitle: string = '';
+  /** 标题前的智能体小图标 */
+  @Param badgeD: string = '';
+  @Param badgeColor: string = '';
   @BuilderParam actions: () => void = emptyBuilder;
   @Event onBack: () => void = () => {};
   @Event onLeading: () => void = () => {};
@@ -25,6 +28,13 @@ export struct TopBar {
         IconButton({ d: Lucide.chevronLeft, onTap: () => this.onBack() })
       } else if (this.leadingIcon.length > 0) {
         IconButton({ d: this.leadingIcon, onTap: () => this.onLeading() })
+      }
+      if (this.badgeD.length > 0) {
+        Stack() {
+          Icon({ d: this.badgeD, iconSize: 13, color: Color.White, weight: 2 })
+        }
+        .width(22).height(22).borderRadius(6).backgroundColor(this.badgeColor)
+        .margin({ left: this.showBack || this.leadingIcon.length > 0 ? 0 : 12, right: 6 })
       }
       Column() {
         Text(this.title)
@@ -147,6 +157,7 @@ export struct Field {
       .backgroundColor(theme.c.bg2)
       .caretColor(theme.c.accent)
       .borderRadius(Metrics.controlRadius)
+      .border({ width: 0.5, color: theme.c.separator })
       .maxLength(this.maxLength)
       .height(46)
       .width('100%')
@@ -175,6 +186,7 @@ export struct Area {
       .backgroundColor(theme.c.bg2)
       .caretColor(theme.c.accent)
       .borderRadius(Metrics.controlRadius)
+      .border({ width: 0.5, color: theme.c.separator })
       .constraintSize({ minHeight: this.minHeight })
       .width('100%')
       .onChange((v: string) => this.onChange(v))

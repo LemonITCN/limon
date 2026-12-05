@@ -8,7 +8,7 @@ Limon 的 AI 平台能力。设计参考了 Claude Code（CLAUDE.md + 自动记�
 
 | 字段 | 说明 |
 |---|---|
-| 名字、图标、颜色、简介 | 图标取 Lucide 名字（如 `languages`、`code`），颜色为主题色之一 |
+| 名字、图标、颜色、简介 | 图标、颜色都存名字，取值见 1.1 |
 | 提示词 | 一大段系统提示，最长 32 KB，拼在系统提示里 |
 | 默认模型 | 可空（用户上次用的） |
 | 默认权限档位 | 新会话的档位 |
@@ -17,6 +17,31 @@ Limon 的 AI 平台能力。设计参考了 Claude Code（CLAUDE.md + 自动记�
 | Skills | 空表示「我启用的 Skills 都可以」，否则只列出这些 |
 | 默认引用的 worker | 只有个人智能体能设（worker 是分给个人的） |
 | 开场白、示例问题 | 新会话空白页显示 |
+
+### 1.1 图标与颜色
+
+各端与管理后台用同一张表（存名字；名字不认识时用 `bot` 与 `lemon`）。
+
+**图标**（40 个 Lucide 图标名，形状取 Lucide 官方路径）：`bot` `sparkles` `code` `terminal` `languages` `book-open` `pen-line` `file-text` `search` `globe` `brain` `lightbulb` `calculator` `chart-line` `database` `server` `monitor` `cpu` `shield` `wrench` `palette` `image` `camera` `music` `mail` `calendar` `clock` `briefcase` `graduation-cap` `heart` `star` `rocket` `map` `shopping-cart` `messages-square` `list-checks` `folder` `user` `flask-conical` `scale`。参考实现：control/harmony/entry/src/main/ets/theme/AgentStyle.ets。
+
+**颜色**：
+
+| 名字 | 显示 | 色值 |
+|---|---|---|
+| `lemon` | 柠檬黄 | #E0C200 |
+| `green` | 绿 | #3DB83A |
+| `teal` | 青 | #14A3A3 |
+| `blue` | 蓝 | #2A62D6 |
+| `indigo` | 靛 | #5B5BD6 |
+| `purple` | 紫 | #9B51E0 |
+| `pink` | 粉 | #E5488A |
+| `red` | 红 | #E5484D |
+| `orange` | 橙 | #F08C00 |
+| `gray` | 灰 | #6B7280 |
+
+图标画在这个颜色的圆角方块上（白色线条），深色模式同样的色值。
+
+### 1.2 归属
 
 - 系统智能体：管理员在后台建，可设「所有用户」或指定用户；用户只能用、不能改。
 - 个人智能体：用户自己建，只有自己能看到。

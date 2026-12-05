@@ -22,6 +22,7 @@ declare module 'vue' {
     AEmpty: typeof import('antdv-next')['Empty']
     AForm: typeof import('antdv-next')['Form']
     AFormItem: typeof import('antdv-next')['FormItem']
+    AgentBadge: typeof import('./components/AgentBadge.vue')['default']
     AInput: typeof import('antdv-next')['Input']
     AInputNumber: typeof import('antdv-next')['InputNumber']
     AInputPassword: typeof import('antdv-next')['InputPassword']

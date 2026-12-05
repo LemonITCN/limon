@@ -103,6 +103,9 @@ pub struct Me {
     /// 当前令牌的 ID（生物识别解锁要签它）
     #[serde(default)]
     pub token_id: String,
+    /// 单个附件上限（MB）
+    #[serde(default)]
+    pub max_upload_mb: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

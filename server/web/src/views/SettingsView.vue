@@ -16,6 +16,10 @@ const smtp = reactive({ host: '', port: 587, security: 'starttls' as 'starttls' 
 const retention = reactive<api.Retention>({ mode: 'forever', days: 365, count: 1000, size_gb: 5 })
 const imageModel = ref<string | undefined>(undefined)
 const misc = reactive({ update_check_hours: 1, audit_retention_days: 180 })
+const instructions = ref('')
+const memory = reactive({ enabled: true, background: true, idle_minutes: 30 })
+const memoryModel = ref<string | undefined>(undefined)
+const maxUpload = ref(100)
 
 function fill(v: api.Settings) {
   s.value = v
@@ -24,6 +28,10 @@ function fill(v: api.Settings) {
   Object.assign(retention, v.retention)
   imageModel.value = v.default_image_model ? `${v.default_image_model.provider_id}::${v.default_image_model.model_id}` : undefined
   Object.assign(misc, { update_check_hours: v.update_check_hours, audit_retention_days: v.audit_retention_days })
+  instructions.value = v.global_instructions ?? ''
+  Object.assign(memory, { enabled: v.memory?.enabled ?? true, background: v.memory?.background ?? true, idle_minutes: v.memory?.idle_minutes ?? 30 })
+  memoryModel.value = v.memory?.model ? `${v.memory.model.provider_id}::${v.memory.model.model_id}` : undefined
+  maxUpload.value = v.max_upload_mb ?? 100
 }
 
 async function load() {
@@ -87,6 +95,20 @@ const imageOptions = computed(() =>
 function saveImage() {
   const k = imageModel.value
   save('image', { default_image_model: k ? { provider_id: k.split('::')[0], model_id: k.slice(k.indexOf('::') + 2) } : null })
+}
+
+const chatOptions = computed(() =>
+  providers.value
+    .map((p) => ({
+      label: p.name,
+      options: p.models.filter((m) => m.enabled && m.kind === 'chat').map((m) => ({ value: `${p.id}::${m.model_id}`, label: m.name || m.model_id })),
+    }))
+    .filter((g) => g.options.length),
+)
+const toRef = (k?: string) => (k ? { provider_id: k.split('::')[0], model_id: k.slice(k.indexOf('::') + 2) } : null)
+const instructionsKB = computed(() => new Blob([instructions.value]).size / 1024)
+function saveMemory() {
+  save('memory', { memory: { ...memory, idle_minutes: Math.floor(memory.idle_minutes || 30), model: toRef(memoryModel.value) } })
 }
 
 const totalBytes = computed(() => (storage.value ? storage.value.database_bytes + storage.value.attachments_bytes : 0))
@@ -199,6 +221,54 @@ const storageColumns = [
         </section>
 
         <section class="panel">
+          <div class="panel-head">全局指令 <InfoTip text="对所有用户、所有会话生效，拼在系统提示里（在智能体提示词与个人指令之前）。" /></div>
+          <a-textarea v-model:value="instructions" :auto-size="{ minRows: 6, maxRows: 20 }" placeholder="例如：回答用中文；涉及删除文件前先列出清单并确认" :status="instructionsKB > 20 ? 'error' : undefined" />
+          <div class="row-end">
+            <span class="muted small" :class="{ over: instructionsKB > 20 }">{{ bytes(Math.round(instructionsKB * 1024)) }} / 20 KB</span>
+            <a-button type="primary" :loading="saving === 'instructions'" :disabled="instructionsKB > 20 || instructions.trim() === s.global_instructions" @click="save('instructions', { global_instructions: instructions })">保存</a-button>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">记忆 <InfoTip text="关闭后所有用户都不再读写记忆。后台整理：会话闲置一段时间后，由模型把值得记住的内容整理进记忆。" /></div>
+          <div class="rows">
+            <div class="row">
+              <label>启用记忆</label>
+              <a-switch v-model:checked="memory.enabled" />
+            </div>
+            <div class="row">
+              <label>后台整理</label>
+              <a-switch v-model:checked="memory.background" :disabled="!memory.enabled" />
+            </div>
+            <div class="row">
+              <label>闲置多久后整理</label>
+              <a-input-number v-model:value="memory.idle_minutes" :min="5" :max="1440" :disabled="!memory.enabled || !memory.background" style="width: 120px" />
+              <span class="secondary">分钟</span>
+            </div>
+            <div class="row">
+              <label>整理用的模型 <InfoTip text="留空则用会话当时的模型。" /></label>
+              <a-select v-model:value="memoryModel" :options="chatOptions" allow-clear placeholder="会话当时的模型" style="width: 320px" :disabled="!memory.enabled || !memory.background" not-found-content="没有已启用的对话模型" />
+            </div>
+            <div class="row">
+              <label />
+              <a-button type="primary" :loading="saving === 'memory'" @click="saveMemory">保存</a-button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">附件</div>
+          <div class="rows">
+            <div class="row">
+              <label>单个附件上限 <InfoTip text="用户在对话里上传的单个文件最大多少，1 到 1024 MB。" /></label>
+              <a-input-number v-model:value="maxUpload" :min="1" :max="1024" style="width: 120px" />
+              <span class="secondary">MB</span>
+              <a-button type="primary" :loading="saving === 'upload'" :disabled="maxUpload === s.max_upload_mb" @click="save('upload', { max_upload_mb: Math.floor(maxUpload || 100) })">保存</a-button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
           <div class="panel-head">画图</div>
           <div class="rows">
             <div class="row">
@@ -250,5 +320,18 @@ const storageColumns = [
 }
 .stable {
   max-width: 560px;
+}
+.row-end {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 10px;
+}
+.small {
+  font-size: 12px;
+}
+.over {
+  color: var(--lm-danger);
 }
 </style>

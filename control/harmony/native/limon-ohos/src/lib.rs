@@ -26,6 +26,28 @@ fn to_js_err(e: LimonError) -> Error {
     Error::new(Status::GenericFailure, v.to_string())
 }
 
+fn invalid(m: impl Into<String>) -> Error {
+    to_js_err(LimonError::Invalid { reason: m.into() })
+}
+
+fn network(m: impl Into<String>) -> Error {
+    to_js_err(LimonError::Network { reason: format!("网络错误：{}", m.into()) })
+}
+
+/// 服务器返回非 2xx 时解开 `{"error":{"code","message"}}`。
+async fn finish(resp: reqwest::Response) -> Result<String> {
+    let status = resp.status().as_u16();
+    let ok = resp.status().is_success();
+    let text = resp.text().await.map_err(|e| network(e.to_string()))?;
+    if ok {
+        return Ok(text);
+    }
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+    let code = v["error"]["code"].as_str().unwrap_or("http").to_string();
+    let message = v["error"]["message"].as_str().map(|s| s.to_string()).unwrap_or_else(|| format!("服务器返回 {status}"));
+    Err(to_js_err(LimonError::Api { status, code, reason: message }))
+}
+
 /// 解析并规范化服务器地址（`host:port#sha256-…`），格式不对抛错。
 #[napi]
 pub fn normalize_server_address(address: String) -> Result<String> {
@@ -61,6 +83,9 @@ impl EventListener for Listener {
 #[napi]
 pub struct Client {
     inner: Arc<LimonClient>,
+    base: String,
+    name: String,
+    raw: reqwest::Client,
 }
 
 #[napi]
@@ -68,8 +93,10 @@ impl Client {
     /// `server` 形如 `host:8443#sha256-…`；`client_name` 形如 `harmony/0.1.0`（请求头 X-Limon-Client）。
     #[napi(constructor)]
     pub fn new(server: String, client_name: String) -> Result<Self> {
-        let inner = LimonClient::new(server, client_name).map_err(to_js_err)?;
-        Ok(Self { inner })
+        let addr = limon_net::ServerAddr::parse(&server).map_err(|e| invalid(e.to_string()))?;
+        let inner = LimonClient::new(server, client_name.clone()).map_err(to_js_err)?;
+        let raw = addr.http_client(Some(std::time::Duration::from_secs(1800))).map_err(|e| network(e.to_string()))?;
+        Ok(Self { inner, base: addr.base_url(), name: client_name, raw })
     }
 
     #[napi]
@@ -99,6 +126,45 @@ impl Client {
     pub async fn upload(&self, file_name: String, mime: String, data: Uint8Array) -> Result<String> {
         let bytes = data.to_vec();
         self.inner.upload(file_name, mime, bytes).await.map_err(to_js_err)
+    }
+
+    /// 原始字节请求（Skill 附件 PUT、导入 zip）：请求体是 `data`，返回 JSON 文本。
+    #[napi]
+    pub async fn request_bytes(&self, method: String, path: String, content_type: String, data: Uint8Array) -> Result<String> {
+        let m = reqwest::Method::from_bytes(method.to_uppercase().as_bytes()).map_err(|_| invalid("请求方法不对"))?;
+        let mut rb = self.raw.request(m, format!("{}{}", self.base, path)).header("x-limon-client", self.name.clone());
+        if let Some(t) = self.inner.token() {
+            rb = rb.bearer_auth(t);
+        }
+        let ct = if content_type.is_empty() { "application/octet-stream".to_string() } else { content_type };
+        let resp = rb.header("content-type", ct).body(data.to_vec()).send().await.map_err(|e| network(e.to_string()))?;
+        finish(resp).await
+    }
+
+    /// 上传附件并报进度：`on_progress` 收已发送的字节数（字符串）。返回 `{id, name, mime, size}` JSON。
+    #[napi]
+    pub async fn upload_with_progress(&self, file_name: String, mime: String, data: Uint8Array, on_progress: JsCallback) -> Result<String> {
+        let bytes = bytes::Bytes::from(data.to_vec());
+        let total = bytes.len() as u64;
+        let chunks: Vec<bytes::Bytes> = (0..bytes.len()).step_by(256 * 1024).map(|i| bytes.slice(i..(i + 256 * 1024).min(bytes.len()))).collect();
+        let mut sent = 0u64;
+        let stream = futures::stream::iter(chunks.into_iter().map(move |c| {
+            sent += c.len() as u64;
+            on_progress.call(sent.to_string(), ThreadsafeFunctionCallMode::NonBlocking);
+            Ok::<bytes::Bytes, std::io::Error>(c)
+        }));
+        let mime = if mime.is_empty() { "application/octet-stream".to_string() } else { mime };
+        let part = reqwest::multipart::Part::stream_with_length(reqwest::Body::wrap_stream(stream), total)
+            .file_name(file_name)
+            .mime_str(&mime)
+            .map_err(|_| invalid("文件类型不对"))?;
+        let form = reqwest::multipart::Form::new().part("file", part);
+        let mut rb = self.raw.post(format!("{}/api/attachments", self.base)).header("x-limon-client", self.name.clone()).multipart(form);
+        if let Some(t) = self.inner.token() {
+            rb = rb.bearer_auth(t);
+        }
+        let resp = rb.send().await.map_err(|e| network(e.to_string()))?;
+        finish(resp).await
     }
 
     /// 下载（附件、缩略图），返回字节。
