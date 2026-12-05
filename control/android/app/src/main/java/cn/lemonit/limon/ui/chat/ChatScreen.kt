@@ -47,7 +47,7 @@ import cn.lemonit.limon.ui.components.Spinner
 import cn.lemonit.limon.ui.components.TopBar
 import cn.lemonit.limon.ui.components.tap
 import cn.lemonit.limon.ui.icons.Lucide
-import cn.lemonit.limon.ui.login.LimonLogo
+import cn.lemonit.limon.ui.components.LimonMascot
 import cn.lemonit.limon.ui.shell.LocalShell
 import cn.lemonit.limon.ui.theme.Limon
 
@@ -73,6 +73,9 @@ fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> 
             c.attach(host.bridge)
             onDispose { c.detach(host.bridge) }
         }
+        // 回复者的头像与名字：打开 / 切换会话、新会话换智能体、智能体列表取到后都重新告诉渲染器
+        val assistant = c.assistant(agents)
+        LaunchedEffect(c, host, assistant) { host.bridge.run("setAssistant", assistant) }
     }
     LaunchedEffect(models) { if (c.isNew && (c.draftModel == null || models.none { it.ref == c.draftModel })) models.firstOrNull { it.kind == "chat" }?.let { c.setModel(it.ref) } }
 
@@ -85,7 +88,11 @@ fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> 
                 leading = shell.toggleSidebar?.let { t -> { IconBtn(Lucide.PanelLeft, "展开侧边栏", t) } },
                 onTitleClick = if (c.isNew) null else ({ renaming = true }),
                 subtitle = c.modelInfo(models)?.shownName,
-                titleIcon = { cn.lemonit.limon.ui.agents.AgentBadge(c.agent(agents), 26.dp) },
+                titleIcon = {
+                    // 智能体还没取到（或已删除）时不显示，免得误显示成默认的柠檬宝宝
+                    val a = c.agent(agents)
+                    if (a != null || c.agentId.isNullOrEmpty()) cn.lemonit.limon.ui.agents.AgentBadge(a, 26.dp)
+                },
             ) {
                 IconBtn(Lucide.SlidersHorizontal, "会话设置", { if (shell.wide) panelOpen = !panelOpen else sheet = true })
                 if (!c.isNew) {
@@ -150,8 +157,8 @@ private fun NewChatEmpty(c: ChatController, agents: List<cn.lemonit.limon.data.A
         }
         Box(Modifier.fillMaxWidth().weight(1f, fill = false).padding(top = 24.dp), contentAlignment = Alignment.Center) {
             Column(Modifier.widthIn(max = 460.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (a == null) LimonLogo(52.dp) else cn.lemonit.limon.ui.agents.AgentBadge(a, 52.dp)
-                Spacer(Modifier.height(14.dp))
+                if (a == null) LimonMascot(if (LocalShell.current.phone) 96.dp else 112.dp) else cn.lemonit.limon.ui.agents.AgentBadge(a, 52.dp)
+                Spacer(Modifier.height(if (a == null) 10.dp else 14.dp))
                 val greeting = a?.greeting?.ifBlank { null } ?: if (hasWorkers) "要在这台电脑上做什么？" else "有什么可以帮你？"
                 LText(greeting, style = Limon.type.title, align = TextAlign.Center)
                 Spacer(Modifier.height(20.dp))

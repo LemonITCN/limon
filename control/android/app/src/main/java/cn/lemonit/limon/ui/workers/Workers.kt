@@ -105,7 +105,7 @@ fun WorkerListScreen(app: AppModel, nav: Navigator) {
         RootTitle("Worker")
         PullToRefreshBox(refreshing, { refreshing = true; scope.launch { app.refreshWorkers(); refreshing = false } }, Modifier.fillMaxSize()) {
             if (workers.isEmpty()) {
-                EmptyState(Lucide.Monitor, "管理员还没有给你分配 Worker")
+                EmptyState("管理员还没有给你分配 Worker")
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(workers.sortedWith(compareByDescending<WorkerInfo> { it.online }.thenBy { it.name }), key = { it.id }) { w ->

@@ -58,6 +58,7 @@ import cn.lemonit.limon.ui.components.FieldLabel
 import cn.lemonit.limon.ui.components.IconBtn
 import cn.lemonit.limon.ui.components.LIcon
 import cn.lemonit.limon.ui.components.LText
+import cn.lemonit.limon.ui.components.LimonMascot
 import cn.lemonit.limon.ui.components.ListRow
 import cn.lemonit.limon.ui.components.LoadingBox
 import cn.lemonit.limon.ui.components.PrimaryButton
@@ -93,11 +94,15 @@ val AGENT_COLORS = listOf(
 
 fun agentColor(name: String?): Color = (AGENT_COLORS.firstOrNull { it.name == name } ?: AGENT_COLORS.first()).color
 
-/** 智能体小图标：颜色圆角方块 + 白色线条图标。默认智能体 Limon 用 lemon + sparkles。 */
+/** 智能体小图标：颜色圆角方块 + 白色线条图标。默认智能体 Limon（[a] 为空）显示柠檬宝宝。 */
 @Composable
 fun AgentBadge(a: AgentDef?, size: Dp = 28.dp) {
+    if (a == null) {
+        LimonMascot(size)
+        return
+    }
     Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(agentColor(a?.color)), contentAlignment = Alignment.Center) {
-        LIcon(if (a == null) Lucide.Sparkles else AgentIcons.byName(a.icon), tint = Color.White, size = size * 0.6f)
+        LIcon(AgentIcons.byName(a.icon), tint = Color.White, size = size * 0.6f)
     }
 }
 

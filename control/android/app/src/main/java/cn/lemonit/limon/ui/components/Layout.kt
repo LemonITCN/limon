@@ -186,9 +186,9 @@ fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, subt
 
 /** 空白态。 */
 @Composable
-fun EmptyState(icon: ImageVector, title: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+fun EmptyState(title: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
     Column(modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        LIcon(icon, tint = Limon.colors.text2.copy(alpha = 0.6f), size = 40.dp)
+        LimonMascot(64.dp)
         Spacer(Modifier.height(12.dp))
         LText(title, style = Limon.type.body, color = Limon.colors.text2, align = TextAlign.Center)
         if (action != null) {

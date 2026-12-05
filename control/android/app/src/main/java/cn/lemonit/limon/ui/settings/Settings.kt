@@ -65,6 +65,7 @@ import cn.lemonit.limon.ui.components.TextLink
 import cn.lemonit.limon.ui.components.TopBar
 import cn.lemonit.limon.ui.icons.Lucide
 import cn.lemonit.limon.ui.login.LimonLogo
+import cn.lemonit.limon.ui.components.LimonMascot
 import cn.lemonit.limon.ui.shell.RootTitle
 import cn.lemonit.limon.ui.theme.Limon
 import cn.lemonit.limon.ui.workers.McpRow
@@ -357,8 +358,8 @@ fun AboutScreen(app: AppModel, nav: Navigator, onBack: (() -> Unit)?) {
         TopBar("关于", onBack = onBack)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                LimonLogo(64.dp)
-                Spacer(Modifier.height(10.dp))
+                LimonMascot(96.dp)
+                Spacer(Modifier.height(8.dp))
                 LText("Limon", style = Limon.type.title)
                 LText("版本 ${BuildConfig.VERSION_NAME}", style = Limon.type.sub, color = Limon.colors.text2)
             }

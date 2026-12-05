@@ -30,13 +30,13 @@ import cn.lemonit.limon.ui.chat.LocalRendererHost
 import cn.lemonit.limon.ui.chat.RendererHost
 import cn.lemonit.limon.ui.components.LDialog
 import cn.lemonit.limon.ui.components.LText
+import cn.lemonit.limon.ui.components.LimonMascot
 import cn.lemonit.limon.ui.components.LocalToaster
 import cn.lemonit.limon.ui.components.PrimaryButton
 import cn.lemonit.limon.ui.components.SecondaryButton
 import cn.lemonit.limon.ui.components.Spinner
 import cn.lemonit.limon.ui.components.Toaster
 import cn.lemonit.limon.ui.login.ChangePasswordScreen
-import cn.lemonit.limon.ui.login.LimonLogo
 import cn.lemonit.limon.ui.login.LoginScreen
 import cn.lemonit.limon.ui.login.UnlockScreen
 import cn.lemonit.limon.ui.theme.Limon
@@ -58,7 +58,7 @@ fun LimonRoot(app: AppModel, nav: Navigator, rendererHost: RendererHost?, toaste
         CompositionLocalProvider(LocalToaster provides toaster, LocalRendererHost provides rendererHost) {
             Box(Modifier.fillMaxSize().background(Limon.colors.bg)) {
                 when (phase) {
-                    Phase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LimonLogo() }
+                    Phase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LimonMascot(96.dp) }
                     Phase.Login -> LoginScreen(app)
                     Phase.ChangePassword -> ChangePasswordScreen(app, forced = true, onDone = { app.passwordChanged() })
                     Phase.Locked -> UnlockScreen(app)

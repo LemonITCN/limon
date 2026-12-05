@@ -3,6 +3,7 @@ package cn.lemonit.limon.screenshots
 import android.os.Looper
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
 import cn.lemonit.limon.app.AppModel
 import cn.lemonit.limon.app.ChatController
 import cn.lemonit.limon.app.Navigator
@@ -314,5 +315,82 @@ class ScreenshotTest {
     fun foldTasks() {
         val (app, nav) = ready()
         shot("23_fold_tasks", app, nav) { nav.select(Tab.Tasks) }
+    }
+
+    // ---------------- 柠檬宝宝（默认智能体形象） ----------------
+
+    @Test
+    @Config(qualifiers = PHONE_NIGHT)
+    fun mascotUnlockDark() {
+        val (app, nav) = ready(Fixtures(twofaMode = "launch"))
+        shot("50_mascot_unlock_dark", app, nav)
+    }
+
+    @Test
+    fun mascotForcedPassword() {
+        val (app, nav) = ready(Fixtures(mustChange = true))
+        assertEquals(Phase.ChangePassword, app.phase.value)
+        shot("51_mascot_change_password", app, nav)
+    }
+
+    @Test
+    fun mascotAlone() {
+        // 启动时（Phase.Loading）只有居中的宝宝，这里单独渲染浅色版核对描边
+        compose.setContent { cn.lemonit.limon.ui.theme.LimonTheme(false) { cn.lemonit.limon.ui.components.LimonMascot(96.dp) } }
+        idle()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/52_mascot_only.png")
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_NIGHT)
+    fun mascotNewChatDark() {
+        val (app, nav) = ready()
+        shot("53_mascot_new_chat_dark", app, nav) { nav.newChat() }
+    }
+
+    @Test
+    fun mascotEmptySessions() {
+        val (app, nav) = ready(Fixtures(empty = true))
+        shot("54_mascot_empty_sessions", app, nav)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_NIGHT)
+    fun mascotEmptyTasksDark() {
+        val (app, nav) = ready(Fixtures(empty = true))
+        shot("55_mascot_empty_tasks_dark", app, nav) { nav.select(Tab.Tasks) }
+    }
+
+    @Test
+    fun mascotEmptyNotifications() {
+        val (app, nav) = ready(Fixtures(empty = true))
+        shot("56_mascot_empty_notifications", app, nav) { nav.select(Tab.Notifications) }
+    }
+
+    @Test
+    fun mascotAbout() {
+        val (app, nav) = ready()
+        shot("57_mascot_about", app, nav) { nav.select(Tab.Settings); nav.push(Route.About) }
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_NIGHT)
+    fun mascotAboutDark() {
+        val (app, nav) = ready()
+        shot("58_mascot_about_dark", app, nav) { nav.select(Tab.Settings); nav.push(Route.About) }
+    }
+
+    @Test
+    @Config(qualifiers = TABLET)
+    fun mascotTabletNewChat() {
+        val (app, nav) = ready()
+        shot("59_mascot_tablet_new_chat", app, nav) { nav.newChat() }
+    }
+
+    @Test
+    @Config(qualifiers = TABLET)
+    fun mascotTabletEmptyWorkers() {
+        val (app, nav) = ready(Fixtures(empty = true))
+        shot("60_mascot_tablet_empty_workers", app, nav) { nav.select(Tab.Workers) }
     }
 }

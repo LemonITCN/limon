@@ -46,6 +46,7 @@ import cn.lemonit.limon.ui.components.FieldLabel
 import cn.lemonit.limon.ui.components.IconBtn
 import cn.lemonit.limon.ui.components.LMenu
 import cn.lemonit.limon.ui.components.LText
+import cn.lemonit.limon.ui.components.LimonMascot
 import cn.lemonit.limon.ui.components.MenuItem
 import cn.lemonit.limon.ui.components.PrimaryButton
 import cn.lemonit.limon.ui.components.TextLink
@@ -149,9 +150,9 @@ fun LoginContent(st: LoginState, history: List<String>, onLogin: () -> Unit, onC
                 .padding(horizontal = 24.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(24.dp))
-            LimonLogo()
             Spacer(Modifier.height(16.dp))
+            LimonMascot(88.dp)
+            Spacer(Modifier.height(12.dp))
             LText("Limon", style = Limon.type.largeTitle)
             Spacer(Modifier.height(28.dp))
             when (st.step) {

@@ -125,6 +125,12 @@ class ChatController(
 
     fun agent(agents: List<AgentDef> = app.agents.value): AgentDef? = agentId?.let { id -> agents.firstOrNull { it.id == id } }
 
+    /**
+     * 渲染器的回复者（`setAssistant`，docs/renderer.md）：默认智能体 `{name: "Limon"}`（显示柠檬宝宝），
+     * 自定义智能体 `{name, color}`（首字色块）；智能体还没取到或已删除时用「智能体」+ 默认颜色。
+     */
+    fun assistant(agents: List<AgentDef> = app.agents.value): JsonObject = assistantJson(agentId, agent(agents))
+
     /** 这个智能体能不能操作电脑（关了就不显示 worker 标签行） */
     val canUseComputer: Boolean get() = agent()?.capabilities?.computer ?: true
     val memoryAllowed: Boolean get() = agent()?.capabilities?.memory ?: true
@@ -225,6 +231,7 @@ class ChatController(
     /** 把当前状态整体灌进渲染器。 */
     private fun push(bridge: RendererBridge) {
         bridge.run("setWorkers", buildJsonObject { app.workers.value.forEach { put(it.id, it.name) } })
+        bridge.run("setAssistant", assistant())
         if (sessionId == null) {
             bridge.run("clear")
             return
@@ -586,6 +593,21 @@ class ChatController(
     companion object {
         const val PAGE = 200
         private var nextKey = 1L
+
+        /** [assistant] 的纯函数部分（单元测试用）。 */
+        fun assistantJson(agentId: String?, agent: AgentDef?): JsonObject = buildJsonObject {
+            when {
+                agentId.isNullOrEmpty() -> put("name", "Limon")
+                agent != null -> {
+                    put("name", agent.name.ifBlank { "智能体" })
+                    put("color", agent.color.ifBlank { "lemon" })
+                }
+                else -> {
+                    put("name", "智能体")
+                    put("color", "lemon")
+                }
+            }
+        }
 
         private fun group(scope: String, workerId: String?, names: Map<String, String>): String =
             if (scope == "worker") names[workerId] ?: "Worker" else "服务器"

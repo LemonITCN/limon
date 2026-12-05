@@ -38,6 +38,7 @@ import cn.lemonit.limon.ui.components.ErrorBar
 import cn.lemonit.limon.ui.components.Field
 import cn.lemonit.limon.ui.components.FieldLabel
 import cn.lemonit.limon.ui.components.LText
+import cn.lemonit.limon.ui.components.LimonMascot
 import cn.lemonit.limon.ui.components.PrimaryButton
 import cn.lemonit.limon.ui.components.SecondaryButton
 import cn.lemonit.limon.ui.components.TextLink
@@ -121,8 +122,8 @@ fun UnlockScreen(app: AppModel) {
             Modifier.widthIn(max = 420.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            LimonLogo()
-            Spacer(Modifier.height(16.dp))
+            LimonMascot(80.dp)
+            Spacer(Modifier.height(14.dp))
             LText(me?.user?.shownName ?: settings.username, style = Limon.type.title)
             Spacer(Modifier.height(4.dp))
             LText("Limon 已锁定", style = Limon.type.sub, color = Limon.colors.text2)
@@ -189,8 +190,8 @@ fun ChangePasswordScreen(app: AppModel, forced: Boolean, onDone: () -> Unit, onB
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (forced) {
-                    LimonLogo(56.dp)
-                    Spacer(Modifier.height(14.dp))
+                    LimonMascot(72.dp)
+                    Spacer(Modifier.height(12.dp))
                     LText("请先修改密码", style = Limon.type.title)
                     Spacer(Modifier.height(4.dp))
                     LText("管理员要求你登录后修改初始密码", style = Limon.type.sub, color = Limon.colors.text2)

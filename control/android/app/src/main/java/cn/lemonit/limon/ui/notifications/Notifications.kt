@@ -123,7 +123,7 @@ fun NotificationsScreen(app: AppModel, nav: Navigator) {
         PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(); refreshing = false } }, Modifier.fillMaxSize()) {
             when {
                 loading -> LoadingBox()
-                items.isEmpty() -> EmptyState(Lucide.Bell, "没有通知")
+                items.isEmpty() -> EmptyState("没有通知")
                 else -> {
                     val state = rememberLazyListState()
                     val atEnd by remember { derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= state.layoutInfo.totalItemsCount - 3 } }

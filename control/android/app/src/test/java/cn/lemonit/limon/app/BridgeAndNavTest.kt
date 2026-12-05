@@ -81,4 +81,18 @@ class BridgeAndNavTest {
         assertEquals(3, ChatController.examples(true).size)
         assertEquals("看看这台电脑的磁盘空间", ChatController.examples(true)[0])
     }
+
+    @Test
+    fun assistantForRenderer() {
+        assertEquals("""{"name":"Limon"}""", ChatController.assistantJson(null, null).toString())
+        assertEquals("""{"name":"Limon"}""", ChatController.assistantJson("", null).toString())
+        val a = cn.lemonit.limon.data.AgentDef(id = "a2", name = "翻译官", color = "blue")
+        assertEquals("""{"name":"翻译官","color":"blue"}""", ChatController.assistantJson("a2", a).toString())
+        // 智能体没取到：不能误显示成柠檬宝宝
+        assertEquals("""{"name":"智能体","color":"lemon"}""", ChatController.assistantJson("gone", null).toString())
+        assertEquals(
+            """window.limon&&window.limon.setAssistant({"name":"Limon"});""",
+            RendererBridge.script("setAssistant", ChatController.assistantJson(null, null)),
+        )
+    }
 }

@@ -103,14 +103,15 @@ object PlainBox : SecureBox {
 }
 
 /** 截图用的示例数据。时间都相对「现在」= 2026-12-05 15:30（上海）。 */
-class Fixtures(twofaMode: String = "login", launchMethod: String = "totp") {
+/** [empty]：没有会话、电脑、通知、定时任务（看空状态）；[mustChange]：管理员要求改初始密码。 */
+class Fixtures(twofaMode: String = "login", launchMethod: String = "totp", private val empty: Boolean = false, mustChange: Boolean = false) {
     val zone: ZoneId = ZoneId.of("Asia/Shanghai")
     val now: Long = ZonedDateTime.of(2026, 12, 5, 15, 30, 0, 0, zone).toInstant().toEpochMilli()
     private fun ago(min: Long) = now - min * 60_000
 
     val me = """{"user":{"id":"u1","username":"amy","display_name":"林艾米","email":"amy@example.com","role":"user","disabled":false},
         "security":{"totp_enabled":true,"twofa_mode":"$twofaMode","launch_method":"$launchMethod","lock_after_s":300,"biometric_keys":[]},
-        "locked":false,"must_change_password":false,"token_id":"t1"}"""
+        "locked":false,"must_change_password":$mustChange,"token_id":"t1"}"""
 
     val tokens = """[{"id":"t1","device_name":"Pixel 9","platform":"android/0.1.42","last_ip":"10.0.0.8","last_seen":$now,"created_at":1,"current":true},
         {"id":"t2","device_name":"MacBook Pro","platform":"macos/0.1.42","last_ip":"10.0.0.3","last_seen":${ago(90)},"created_at":1,"current":false}]"""
@@ -120,7 +121,7 @@ class Fixtures(twofaMode: String = "login", launchMethod: String = "totp") {
         {"provider_id":"ark","provider_name":"方舟","model_id":"doubao-seed","name":"豆包 Seed 1.6","vision":true,"context":262144,"reasoning":true,"kind":"chat"},
         {"provider_id":"ark","provider_name":"方舟","model_id":"seedream","name":"Seedream 4","vision":false,"context":0,"reasoning":false,"kind":"image"}]"""
 
-    val workers = """[{"id":"w1","name":"办公室 Mac","online":true,"hostname":"amy-mbp","os":"macos","arch":"aarch64","version":"0.1.42","has_gui":true,"max_permission":"full","last_seen":$now,"mcp_count":2},
+    val workers = if (empty) "[]" else """[{"id":"w1","name":"办公室 Mac","online":true,"hostname":"amy-mbp","os":"macos","arch":"aarch64","version":"0.1.42","has_gui":true,"max_permission":"full","last_seen":$now,"mcp_count":2},
         {"id":"w2","name":"家里台式机","online":false,"hostname":"DESKTOP-7Q2","os":"windows","arch":"x86_64","version":"0.1.40","has_gui":true,"max_permission":"confirm","last_seen":${ago(60 * 26)},"mcp_count":0},
         {"id":"w3","name":"构建服务器","online":true,"hostname":"build-01","os":"linux","arch":"x86_64","version":"0.1.42","has_gui":false,"max_permission":"readonly","last_seen":$now,"mcp_count":1}]"""
 
@@ -148,10 +149,10 @@ class Fixtures(twofaMode: String = "login", launchMethod: String = "totp") {
         """{"id":"$id","agent_id":${agent?.let { "\"$it\"" } ?: "null"},"title":"$title","model":{"provider_id":"go","model_id":"kimi-k2"},"permission":"confirm","workers":${workers.joinToString(",", "[", "]") { "\"$it\"" }},
         "disabled_mcp":["m2"],"status":"$status","source":"$source","pinned":$pinned,"created_at":$updated,"updated_at":$updated,"last_message_preview":"$preview"}"""
 
-    val sessions = sessionList.joinToString(",", "[", "]")
+    val sessions = if (empty) "[]" else sessionList.joinToString(",", "[", "]")
     fun sessionJson(id: String) = sessionList.firstOrNull { it.contains("\"id\":\"$id\"") } ?: throw ApiException(404, "not_found", "会话不存在")
 
-    val notifications = """{"items":[
+    val notifications = if (empty) """{"items":[],"unread":0}""" else """{"items":[
         {"id":"n1","kind":"confirm","title":"需要确认：清理构建缓存","body":"构建服务器 上要删除 /var/cache/build（12.4 GB）","session_id":"s2","read":false,"created_at":${ago(40)}},
         {"id":"n2","kind":"task_done","title":"每日磁盘检查 已完成","body":"三台电脑的磁盘空间都正常","session_id":"s3","task_id":"t1","read":false,"created_at":${ago(390)}},
         {"id":"n3","kind":"session_error","title":"会话出错","body":"家里台式机 不在线","session_id":"s5","read":true,"created_at":${ago(60 * 24 * 3)}},
@@ -170,7 +171,7 @@ class Fixtures(twofaMode: String = "login", launchMethod: String = "totp") {
         "notify":{"on_success":false,"on_failure":true},"enabled":$enabled,"next_run_at":${next ?: "null"},
         "last_run":${if (last == null) "null" else """{"id":"r","task_id":"$id","session_id":"s3","started_at":$lastAt,"finished_at":$lastAt,"status":"$last","summary":"","error":""}"""},"created_at":1}"""
 
-    val tasks = taskList.joinToString(",", "[", "]")
+    val tasks = if (empty) "[]" else taskList.joinToString(",", "[", "]")
     fun taskJson(id: String) = taskList.firstOrNull { it.contains("\"id\":\"$id\"") } ?: throw ApiException(404, "not_found", "任务不存在")
 
     val runs = """[{"id":"r1","task_id":"t1","session_id":"s3","started_at":${ago(390)},"finished_at":${ago(388)},"status":"success","summary":"三台电脑的磁盘空间都正常","error":""},

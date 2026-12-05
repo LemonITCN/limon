@@ -152,7 +152,7 @@ fun SessionListScreen(app: AppModel, nav: Navigator) {
             if (sessions.isEmpty() && !loading) {
                 Column(Modifier.fillMaxSize()) {
                     error?.let { ErrorBar(it, Modifier.padding(16.dp)) }
-                    EmptyState(Lucide.MessageSquare, "还没有会话")
+                    EmptyState("还没有会话")
                 }
             } else {
                 SessionLazyList(app, sessions, workers, hasMore, loading, error, selected = null, compact = false, actions = actions, onOpen = { nav.openSession(it.id) })
@@ -234,7 +234,7 @@ fun SessionRow(s: Session, workers: List<WorkerInfo>, onClick: () -> Unit, menu:
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusMark(s)
-                    if (agent != null) { AgentBadge(agent, 18.dp); Spacer(Modifier.width(6.dp)) }
+                    if (agent != null || s.agentId.isNullOrEmpty()) { AgentBadge(agent, 18.dp); Spacer(Modifier.width(6.dp)) }
                     LText(s.title.ifBlank { "新会话" }, Modifier.weight(1f), style = Limon.type.bodyStrong, maxLines = 1)
                     Spacer(Modifier.width(8.dp))
                     LText(TimeFormat.short(s.updatedAt), style = Limon.type.small, color = Limon.colors.text2, maxLines = 1)
@@ -347,7 +347,7 @@ private fun SidebarSessionRow(s: Session, workers: List<WorkerInfo>, selected: B
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusMark(s)
-                if (agent != null) { AgentBadge(agent, 16.dp); Spacer(Modifier.width(6.dp)) }
+                if (agent != null || s.agentId.isNullOrEmpty()) { AgentBadge(agent, 16.dp); Spacer(Modifier.width(6.dp)) }
                 LText(s.title.ifBlank { "新会话" }, Modifier.weight(1f), style = Limon.type.body, maxLines = 1)
             }
             PreviewLine(s, workers)

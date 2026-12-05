@@ -108,7 +108,7 @@ fun FileBrowser(app: AppModel, referenced: List<String>, onPick: (List<FileRef>)
             }
             if (w == null) {
                 if (online.isEmpty()) {
-                    EmptyState(Lucide.Monitor, "没有在线的电脑")
+                    EmptyState("没有在线的电脑")
                 } else {
                     LText("选择电脑", Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp), style = Limon.type.sub, color = Limon.colors.text2)
                     online.forEach { o ->

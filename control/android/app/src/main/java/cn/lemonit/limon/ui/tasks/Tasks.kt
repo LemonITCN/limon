@@ -113,7 +113,7 @@ fun TaskListScreen(app: AppModel, nav: Navigator) {
         PullToRefreshBox(refreshing, { refreshing = true; scope.launch { load(); refreshing = false } }, Modifier.fillMaxSize()) {
             when {
                 loading -> LoadingBox()
-                tasks.isEmpty() -> EmptyState(Lucide.CalendarClock, "还没有定时任务") {
+                tasks.isEmpty() -> EmptyState("还没有定时任务") {
                     PrimaryButton("新建任务", { nav.push(Route.TaskEdit(null)) })
                 }
                 else -> LazyColumn(Modifier.fillMaxSize()) {
