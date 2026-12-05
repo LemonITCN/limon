@@ -26,7 +26,7 @@ pub fn make_join_code(address: &str, token: &str) -> String {
 }
 
 async fn enroll(State(st): State<St>, ConnectInfo(PeerAddr(addr)): ConnectInfo<PeerAddr>, Json(req): Json<EnrollReq>) -> ApiResult<Json<EnrollResp>> {
-    let ip = addr.ip().to_string();
+    let ip = crate::auth::ip_string(addr.ip());
     if !st.rate.check(&format!("enroll:{ip}"), 10, Duration::from_secs(60)) {
         return Err(ApiErr::rate_limited());
     }
@@ -66,7 +66,7 @@ async fn enroll(State(st): State<St>, ConnectInfo(PeerAddr(addr)): ConnectInfo<P
 
 async fn ws_handler(State(st): State<St>, ConnectInfo(PeerAddr(addr)): ConnectInfo<PeerAddr>, ws: WebSocketUpgrade) -> Response {
     ws.max_message_size(48 << 20).on_upgrade(move |sock| async move {
-        if let Err(e) = worker_conn(st, sock, addr.ip().to_string()).await {
+        if let Err(e) = worker_conn(st, sock, crate::auth::ip_string(addr.ip())).await {
             tracing::debug!("worker 连接结束：{e:#}");
         }
     })

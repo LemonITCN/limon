@@ -173,11 +173,19 @@ pub fn mode_str(m: TwofaMode) -> &'static str {
 
 pub struct ClientIp(pub String);
 
+/// IPv4 映射的 IPv6 地址显示成 IPv4。
+pub fn ip_string(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V6(v) => v.to_ipv4_mapped().map(|x| x.to_string()).unwrap_or_else(|| v.to_string()),
+        v => v.to_string(),
+    }
+}
+
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = ApiErr;
     async fn from_request_parts(parts: &mut Parts, _s: &S) -> Result<Self, ApiErr> {
-        let ip = parts.extensions.get::<ConnectInfo<PeerAddr>>().map(|c| c.0 .0.ip().to_string()).unwrap_or_default();
-        Ok(ClientIp(ip.trim_start_matches("::ffff:").to_string()))
+        let ip = parts.extensions.get::<ConnectInfo<PeerAddr>>().map(|c| ip_string(c.0 .0.ip())).unwrap_or_default();
+        Ok(ClientIp(ip))
     }
 }
 

@@ -99,6 +99,13 @@ impl FromRequestParts<St> for Admin {
         if !user.is_admin() || user.disabled {
             return Err(ApiErr::unauthorized());
         }
+        // 被重置过密码的管理员：只能看自己、改密码、退出
+        if user.must_change_password {
+            let p = parts.uri.path();
+            if !(p.ends_with("/admin/me") || p.ends_with("/admin/me/password") || p.ends_with("/admin/logout")) {
+                return Err(ApiErr::forbidden("请先修改密码").with_code("password_change_required"));
+            }
+        }
         if now - last > 15_000 {
             st.db.call(move |c| c.execute("UPDATE admin_sessions SET last_seen = ?1 WHERE token_hash = ?2", params![now, h])).await?;
         }
@@ -117,7 +124,7 @@ async fn start_session(st: &St, user: &UserRow, ip: &str) -> ApiResult<Response>
     st.db.call(move |c| c.execute("INSERT INTO admin_sessions(token_hash, user_id, csrf, ip, created_at, last_seen) VALUES(?1,?2,?3,?4,?5,?5)", params![h, uid, c2, ip2, now])).await?;
     auth::reset_failures(st, &user.id).await;
     crate::audit::log(st, &user.username, "admin_login", "", "", ip.to_string()).await;
-    let mut r = Json(json!({"csrf": csrf, "user": user.public()})).into_response();
+    let mut r = Json(json!({"csrf": csrf, "user": user.public(), "must_change_password": user.must_change_password})).into_response();
     r.headers_mut().insert(header::SET_COOKIE, set_cookie(&token, MAX_MS / 1000));
     Ok(r)
 }
@@ -255,7 +262,7 @@ async fn me(State(st): State<St>, a: Admin, headers: HeaderMap) -> ApiResult<Jso
     let t = cookie_token(&headers).unwrap_or_default();
     let h = auth::token_hash(&t);
     let csrf: String = st.db.call(move |c| c.query_row("SELECT csrf FROM admin_sessions WHERE token_hash = ?1", params![h], |r| r.get(0))).await?;
-    Ok(Json(json!({"user": a.user.public(), "csrf": csrf})))
+    Ok(Json(json!({"user": a.user.public(), "csrf": csrf, "must_change_password": a.user.must_change_password})))
 }
 
 async fn new_recovery_codes(State(st): State<St>, a: Admin) -> ApiResult<Json<Value>> {
@@ -634,8 +641,10 @@ async fn create_enrollment(State(st): State<St>, a: Admin, Json(e): Json<EnrollI
     Ok(Json(json!({"id": id, "code": code, "expires_at": exp, "command": format!("limon-worker join '{code}'")})))
 }
 
-async fn delete_enrollment(State(st): State<St>, _a: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    st.db.call(move |c| c.execute("DELETE FROM enrollments WHERE id = ?1", params![id])).await?;
+async fn delete_enrollment(State(st): State<St>, a: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    let id2 = id.clone();
+    st.db.call(move |c| c.execute("DELETE FROM enrollments WHERE id = ?1", params![id2])).await?;
+    crate::audit::log(&st, &a.user.username, "enrollment_delete", &id, "", String::new()).await;
     Ok(Json(json!({})))
 }
 
@@ -803,11 +812,12 @@ async fn refresh_provider(State(st): State<St>, _a: Admin, Path(id): Path<String
 
 #[derive(Deserialize)]
 struct ModelInput {
+    #[serde(default)]
     model_id: String,
     #[serde(default)]
     name: String,
     #[serde(default)]
-    vision: bool,
+    vision: Option<bool>,
     #[serde(default)]
     context: Option<i64>,
     /// chat / image
@@ -828,7 +838,7 @@ async fn add_model(State(st): State<St>, _a: Admin, Path(id): Path<String>, Json
         .call(move |c| {
             c.execute(
                 "INSERT INTO provider_models(provider_id, model_id, name, vision, context, supported, enabled, mtype, manual, sort) VALUES(?1,?2,?3,?4,?5,1,1,?6,1,1000)",
-                params![id2, mid, name, m.vision as i64, ctx, kind],
+                params![id2, mid, name, m.vision.unwrap_or(false) as i64, ctx, kind],
             )
         })
         .await;
@@ -847,13 +857,17 @@ async fn update_model(State(st): State<St>, _a: Admin, Path((id, model_id)): Pat
                 n += c.execute("UPDATE provider_models SET enabled = ?1 WHERE provider_id = ?2 AND model_id = ?3 AND (supported = 1 OR ?1 = 0)", params![e as i64, id2, mid])?;
             }
             if !m.name.trim().is_empty() {
-                n += c.execute("UPDATE provider_models SET name = ?1, vision = ?2 WHERE provider_id = ?3 AND model_id = ?4", params![m.name.trim(), m.vision as i64, id2, mid])?;
+                n += c.execute("UPDATE provider_models SET name = ?1 WHERE provider_id = ?2 AND model_id = ?3", params![m.name.trim(), id2, mid])?;
+            }
+            // 管理员改过看图 / 类型 / 上下文后，刷新模型列表不再覆盖（manual_edit）
+            if let Some(v) = m.vision {
+                n += c.execute("UPDATE provider_models SET vision = ?1, manual_edit = 1 WHERE provider_id = ?2 AND model_id = ?3", params![v as i64, id2, mid])?;
             }
             if let Some(k) = kind {
-                n += c.execute("UPDATE provider_models SET mtype = ?1 WHERE provider_id = ?2 AND model_id = ?3", params![k, id2, mid])?;
+                n += c.execute("UPDATE provider_models SET mtype = ?1, manual_edit = 1 WHERE provider_id = ?2 AND model_id = ?3", params![k, id2, mid])?;
             }
             if let Some(x) = m.context {
-                n += c.execute("UPDATE provider_models SET context = ?1 WHERE provider_id = ?2 AND model_id = ?3", params![x.clamp(1000, 10_000_000), id2, mid])?;
+                n += c.execute("UPDATE provider_models SET context = ?1, manual_edit = 1 WHERE provider_id = ?2 AND model_id = ?3", params![x.clamp(1000, 10_000_000), id2, mid])?;
             }
             Ok(n)
         })
@@ -922,7 +936,7 @@ async fn usage(State(st): State<St>, _a: Admin, Query(q): Query<UsageQ>) -> ApiR
     let from = q.from.unwrap_or(now_ms() - 30 * 86_400_000);
     let to = q.to.unwrap_or(i64::MAX);
     let key = match q.group.as_deref() {
-        Some("model") => "provider_id || ' / ' || model_id",
+        Some("model") => "COALESCE((SELECT p.name FROM providers p WHERE p.id = usage.provider_id), provider_id) || ' / ' || model_id",
         Some("day") => "strftime('%Y-%m-%d', at / 1000, 'unixepoch', 'localtime')",
         _ => "(SELECT username FROM users u WHERE u.id = usage.user_id)",
     };
@@ -1004,9 +1018,20 @@ struct SettingsIn {
     public_host: Option<String>,
     smtp: Option<SmtpIn>,
     retention: Option<crate::state::Retention>,
+    #[serde(default, deserialize_with = "double_option")]
     default_image_model: Option<Option<ModelRef>>,
     update_check_hours: Option<u32>,
     audit_retention_days: Option<u32>,
+}
+
+/// 区分「没传」（None）与「传了 null」（Some(None)）。
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    use serde::Deserialize as _;
+    Option::<T>::deserialize(d).map(Some)
 }
 
 async fn put_settings(State(st): State<St>, a: Admin, Json(i): Json<SettingsIn>) -> ApiResult<Json<Value>> {

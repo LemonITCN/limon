@@ -118,10 +118,10 @@ pub async fn refresh(st: &St, provider_id: &str) -> ApiResult<usize> {
                             "INSERT INTO provider_models(provider_id, model_id, name, base_url, vision, context, reasoning, supported, enabled, mtype, sort) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?10)
                              ON CONFLICT(provider_id, model_id) DO UPDATE SET name = CASE WHEN provider_models.manual = 1 THEN provider_models.name ELSE excluded.name END,
                                base_url = excluded.base_url, supported = excluded.supported, sort = excluded.sort,
-                               vision = CASE WHEN provider_models.manual = 1 THEN provider_models.vision ELSE excluded.vision END,
-                               context = CASE WHEN provider_models.manual = 1 THEN provider_models.context ELSE excluded.context END,
+                               vision = CASE WHEN provider_models.manual = 1 OR provider_models.manual_edit = 1 THEN provider_models.vision ELSE excluded.vision END,
+                               context = CASE WHEN provider_models.manual = 1 OR provider_models.manual_edit = 1 THEN provider_models.context ELSE excluded.context END,
                                reasoning = excluded.reasoning,
-                               mtype = CASE WHEN provider_models.manual = 1 THEN provider_models.mtype ELSE excluded.mtype END,
+                               mtype = CASE WHEN provider_models.manual = 1 OR provider_models.manual_edit = 1 THEN provider_models.mtype ELSE excluded.mtype END,
                                enabled = CASE WHEN excluded.supported = 0 THEN 0 ELSE provider_models.enabled END",
                             params![pid, m.id, m.name, m.base_url, m.vision as i64, m.context, m.reasoning as i64, m.supported as i64, m.mtype, i as i64],
                         )?;

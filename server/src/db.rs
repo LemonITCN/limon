@@ -107,6 +107,8 @@ CREATE TABLE IF NOT EXISTS provider_models (
   mtype TEXT NOT NULL DEFAULT 'chat',
   -- 管理员手动添加的（刷新时不删）
   manual INTEGER NOT NULL DEFAULT 0,
+  -- 管理员改过看图 / 类型 / 上下文
+  manual_edit INTEGER NOT NULL DEFAULT 0,
   sort INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (provider_id, model_id)
 );
@@ -270,9 +272,13 @@ CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
 
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        let mgr = SqliteConnectionManager::file(path).with_init(|c| {
-            c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")
-        });
+        // 先用单个连接切成 WAL 并建表，连接池里的连接只设会话级参数（并发切 WAL 会报 database is locked）
+        {
+            let c = Connection::open(path)?;
+            c.execute_batch("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;")?;
+            c.execute_batch(SCHEMA)?;
+        }
+        let mgr = SqliteConnectionManager::file(path).with_init(|c| c.execute_batch("PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;"));
         let pool = r2d2::Pool::builder().max_size(8).build(mgr)?;
         {
             let c = pool.get()?;
