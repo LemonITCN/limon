@@ -19,7 +19,7 @@
 
 | 方法 | 路径 | 请求 → 响应 |
 |---|---|---|
-| POST | `/api/auth/login` | `{username, password, device_name, platform}` → `LoginResult` |
+| POST | `/api/auth/login` | `{username, password, device_name, platform}` → `LoginResult`。网页聊天加请求头 `X-Limon-Web: 1`：令牌改放 Cookie，`LoginResult` 里是 `csrf` 而没有 `token`（docs/security.md 2.5） |
 | POST | `/api/auth/login/totp` | `{ticket, code}`（`code` 也可以是恢复码）→ `LoginResult` |
 | POST | `/api/auth/logout` | 注销当前令牌 |
 | POST | `/api/auth/lock` | 当前令牌进入锁定态（`launch` 模式冷启动时调；其他模式无效果） |

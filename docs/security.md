@@ -45,6 +45,16 @@
 - 响应头：`Content-Security-Policy: default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Strict-Transport-Security`。不开 CORS。
 - 管理员敏感操作（删用户、删 worker、改供应商 Key、改 SMTP、升级服务器）记审计日志。
 
+### 2.5 网页聊天
+
+服务器自带的网页根路径 `/` 是网页聊天，所有用户都能用自己的账号登录；管理后台在 `/admin`，两边登录互不相通。
+
+- 用普通用户的登录接口，请求头带 `X-Limon-Web: 1`：令牌放进 Cookie `limon_web`（`HttpOnly; Secure; SameSite=Strict; Path=/`，30 天），响应里不出现令牌，只给 CSRF 值。两步验证、锁定、「每次进入都验证」与客户端完全一样（同一套令牌，设置里「登录设备」能看到并注销）。
+- 用 Cookie 认证时，所有非 GET 请求必须带 `X-Limon-CSRF`。CSRF 值由令牌派生（`sha256("limon-web-csrf|" + 令牌)` 前 32 位），刷新页面后 `GET /api/me` 返回 `csrf` 字段取回。
+- WebSocket `/api/ws` 用 Cookie 时必须带本站的 `Origin`，否则拒绝（防跨站 WebSocket 劫持）。
+- 对话区用共用渲染器 `/renderer.html` 以同源 iframe 嵌入。这一页单独的安全头：脚本只允许内联（单文件页面）、`connect-src 'none'` 不能联网、`frame-ancestors 'self'`、`X-Frame-Options: SAMEORIGIN`；模型生成的 HTML 在它里面的 `sandbox="allow-scripts"` 框架里预览，是不透明源，拿不到本站的 Cookie 与接口。其余页面仍是 2.4 的那套（`frame-ancestors 'none'`）。
+- 退出登录时清除 Cookie 并作废令牌。
+
 ## 3. 传输
 
 - 默认自签证书。客户端填写的服务器地址形如 `limon.example.com:8443#sha256-<64 位十六进制指纹>`（指纹是证书 DER 的 SHA-256），后台「服务器信息」和 `limon-server status` 直接给出。客户端固定这个指纹：只认这张证书，不看 CA 与主机名。

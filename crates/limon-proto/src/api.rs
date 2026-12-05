@@ -73,6 +73,9 @@ pub struct LoginResult {
     pub need_totp: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket: Option<String>,
+    /// 网页聊天登录（请求头 `X-Limon-Web: 1`）：令牌放进 HttpOnly Cookie，不出现在 `token` 里；之后的写请求带 `X-Limon-CSRF: <csrf>`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csrf: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,6 +109,9 @@ pub struct Me {
     /// 单个附件上限（MB）
     #[serde(default)]
     pub max_upload_mb: i64,
+    /// 用网页 Cookie 登录时给出 CSRF 值（刷新页面后用它恢复）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csrf: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

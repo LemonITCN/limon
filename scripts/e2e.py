@@ -272,6 +272,51 @@ try:
     assert any(a["action"] == "worker_enroll" for a in audit)
     print("✓ 用量统计与审计日志")
 
+    # ---------- 网页聊天：Cookie 登录 + CSRF + 同源 WebSocket ----------
+    wjar = http.cookiejar.CookieJar()
+    wop = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), urllib.request.HTTPCookieProcessor(wjar))
+    def wreq(method, path, body=None, csrf_v=None, headers=None):
+        r = urllib.request.Request(BASE + path, data=json.dumps(body).encode() if body is not None else None, method=method)
+        r.add_header("content-type", "application/json")
+        for k, v in (headers or {}).items():
+            r.add_header(k, v)
+        if csrf_v:
+            r.add_header("x-limon-csrf", csrf_v)
+        try:
+            with wop.open(r, timeout=30) as resp:
+                return resp.status, {k.lower(): v for k, v in resp.headers.items()}, json.loads(resp.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, {k.lower(): v for k, v in e.headers.items()}, json.loads(e.read() or b"{}")
+    code, hdr, body = wreq("POST", "/api/auth/login", {"username": "alice", "password": "alice-password-2", "device_name": "浏览器", "platform": "web"}, headers={"X-Limon-Web": "1"})
+    assert code == 200 and "token" not in body and body.get("csrf"), body
+    sc = hdr.get("set-cookie", "")
+    assert "limon_web=lmn_" in sc and "HttpOnly" in sc and "Secure" in sc and "SameSite=Strict" in sc, (sc, hdr)
+    wcsrf = body["csrf"]
+    code, _, me = wreq("GET", "/api/me")
+    assert code == 200 and me["csrf"] == wcsrf and me["user"]["username"] == "alice", me
+    code, _, _ = wreq("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}})
+    assert code == 403, "Cookie 登录的写请求没带 CSRF 应当被拒绝"
+    code, _, ws_s = wreq("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}}, csrf_v=wcsrf)
+    assert code == 200 and ws_s["id"], ws_s
+    import socket
+    def ws_status(origin):
+        cookie = "; ".join(f"{c.name}={c.value}" for c in wjar)
+        raw = socket.create_connection(("127.0.0.1", PORT), timeout=10)
+        s2 = ctx.wrap_socket(raw, server_hostname="127.0.0.1")
+        hs = f"GET /api/ws HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nCookie: {cookie}\r\n" + (f"Origin: {origin}\r\n" if origin else "") + "\r\n"
+        s2.sendall(hs.encode())
+        line = s2.recv(200).decode(errors="replace").split("\r\n")[0]
+        s2.close()
+        return line
+    assert " 101 " in ws_status(f"https://127.0.0.1:{PORT}"), "同源网页应当能用 Cookie 连 WebSocket"
+    assert " 401 " in ws_status("https://evil.example"), "跨站的 WebSocket 应当被拒绝"
+    assert " 401 " in ws_status(None), "没有 Origin 时不能只凭 Cookie 连 WebSocket"
+    code, hdr, _ = wreq("POST", "/api/auth/logout", {}, csrf_v=wcsrf)
+    assert code == 200 and "Max-Age=0" in hdr.get("set-cookie", ""), hdr
+    code, _, _ = wreq("GET", "/api/me")
+    assert code == 401, "退出后 Cookie 应当失效"
+    print("✓ 网页聊天：Cookie 登录、CSRF、同源 WebSocket、退出")
+
     req("PUT", "/api/admin/settings", {"retention": {"mode": "count", "count": 1, "days": 365, "size_gb": 5}}, csrf=csrf)
     print("✓ 设置存储时长（每人最多 1 个会话）")
     print("全部通过")

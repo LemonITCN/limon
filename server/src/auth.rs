@@ -202,12 +202,46 @@ pub struct AuthAny {
     pub user: UserRow,
     pub token_id: String,
     pub locked: bool,
+    /// 用网页 Cookie 登录时的 CSRF 值
+    pub web_csrf: Option<String>,
 }
 
 fn bearer(parts: &Parts) -> Option<String> {
     let h = parts.headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
     let t = h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer "))?.trim();
     t.starts_with("lmn_").then(|| t.to_string())
+}
+
+// ---------------- 网页聊天的 Cookie 登录（docs/security.md 2.5） ----------------
+
+/// 网页聊天的会话 Cookie（与管理后台的 Cookie 分开）。
+pub const WEB_COOKIE: &str = "limon_web";
+const WEB_COOKIE_DAYS: i64 = 30;
+
+/// 请求是不是网页聊天发起的登录（要把令牌放进 Cookie）。
+pub fn is_web_login(h: &axum::http::HeaderMap) -> bool {
+    h.get("x-limon-web").and_then(|v| v.to_str().ok()) == Some("1")
+}
+
+pub fn web_cookie_token(h: &axum::http::HeaderMap) -> Option<String> {
+    let c = h.get(axum::http::header::COOKIE)?.to_str().ok()?;
+    c.split(';').map(|x| x.trim()).find_map(|x| x.strip_prefix(&format!("{WEB_COOKIE}="))).filter(|v| v.starts_with("lmn_")).map(|v| v.to_string())
+}
+
+/// CSRF 值由令牌派生：不用另存，刷新页面后 GET /api/me 能拿回来（跨站读不到响应，SameSite=Strict 也不会带 Cookie）。
+pub fn web_csrf(token: &str) -> String {
+    limon_crypto::sha256_hex(format!("limon-web-csrf|{token}").as_bytes())[..32].to_string()
+}
+
+pub fn web_cookie_header(token: &str, max_age_s: i64) -> axum::http::HeaderValue {
+    axum::http::HeaderValue::from_str(&format!("{WEB_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={max_age_s}")).expect("cookie")
+}
+
+/// 浏览器请求的 Origin 必须是本站（WebSocket 不受 SameSite 以外的同源保护）。
+pub fn same_origin(h: &axum::http::HeaderMap) -> bool {
+    let Some(origin) = h.get(axum::http::header::ORIGIN).and_then(|v| v.to_str().ok()) else { return false };
+    let Some(host) = h.get(axum::http::header::HOST).and_then(|v| v.to_str().ok()) else { return false };
+    origin.strip_prefix("https://").map(|o| o.eq_ignore_ascii_case(host)).unwrap_or(false)
 }
 
 pub fn token_hash(token: &str) -> String {
@@ -255,10 +289,23 @@ pub async fn resolve_token(st: &St, token: &str, ip: &str) -> ApiResult<(UserRow
 impl FromRequestParts<St> for AuthAny {
     type Rejection = ApiErr;
     async fn from_request_parts(parts: &mut Parts, st: &St) -> Result<Self, ApiErr> {
-        let token = bearer(parts).ok_or_else(ApiErr::unauthorized)?;
+        let (token, web) = match bearer(parts) {
+            Some(t) => (t, false),
+            None => (web_cookie_token(&parts.headers).ok_or_else(ApiErr::unauthorized)?, true),
+        };
+        let web_csrf = web.then(|| web_csrf(&token));
+        // Cookie 登录：写操作必须带 CSRF 头
+        if let Some(csrf) = &web_csrf {
+            if !matches!(parts.method, axum::http::Method::GET | axum::http::Method::HEAD) {
+                let given = parts.headers.get("x-limon-csrf").and_then(|v| v.to_str().ok()).unwrap_or("");
+                if !limon_crypto::ct_eq(given.as_bytes(), csrf.as_bytes()) {
+                    return Err(ApiErr::forbidden("请求校验失败，请刷新页面"));
+                }
+            }
+        }
         let ClientIp(ip) = ClientIp::from_request_parts(parts, st).await?;
         let (user, token_id, locked) = resolve_token(st, &token, &ip).await?;
-        Ok(AuthAny { user, token_id, locked })
+        Ok(AuthAny { user, token_id, locked, web_csrf })
     }
 }
 
@@ -384,20 +431,35 @@ async fn issue_token(st: &St, user: &UserRow, device: &str, platform: &str, ip: 
         .await?;
     reset_failures(st, &user.id).await;
     crate::audit::log(st, &user.username, "login", "", platform, ip.to_string()).await;
-    Ok(LoginResult { token: Some(token), user: Some(user.public()), must_change_password: user.must_change_password, need_totp: false, ticket: None })
+    Ok(LoginResult { token: Some(token), user: Some(user.public()), must_change_password: user.must_change_password, need_totp: false, ticket: None, csrf: None })
 }
 
 pub fn clip(s: &str, n: usize) -> String {
     s.trim().chars().filter(|c| !c.is_control()).take(n).collect()
 }
 
-async fn login(State(st): State<St>, ClientIp(ip): ClientIp, Json(req): Json<LoginReq>) -> ApiResult<Json<LoginResult>> {
+/// 网页登录：令牌改放 HttpOnly Cookie，响应里只给 CSRF 值。
+fn login_response(r: LoginResult, web: bool) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match (web, r.token.clone()) {
+        (true, Some(token)) => {
+            let body = LoginResult { token: None, csrf: Some(web_csrf(&token)), ..r };
+            let mut resp = Json(body).into_response();
+            resp.headers_mut().insert(axum::http::header::SET_COOKIE, web_cookie_header(&token, WEB_COOKIE_DAYS * 86400));
+            resp
+        }
+        _ => Json(r).into_response(),
+    }
+}
+
+async fn login(State(st): State<St>, ClientIp(ip): ClientIp, headers: axum::http::HeaderMap, Json(req): Json<LoginReq>) -> ApiResult<axum::response::Response> {
+    let web = is_web_login(&headers);
     let user = check_password(&st, &ip, &req.username, &req.password).await?;
     if user.totp_enabled() && user.twofa_mode != TwofaMode::Off {
         let ticket = new_ticket(&st, LoginTicket { user_id: user.id.clone(), device_name: req.device_name.clone(), platform: req.platform.clone(), admin: false, created: Instant::now(), attempts: 0 });
-        return Ok(Json(LoginResult { need_totp: true, ticket: Some(ticket), ..Default::default() }));
+        return Ok(login_response(LoginResult { need_totp: true, ticket: Some(ticket), ..Default::default() }, web));
     }
-    Ok(Json(issue_token(&st, &user, &req.device_name, &req.platform, &ip).await?))
+    Ok(login_response(issue_token(&st, &user, &req.device_name, &req.platform, &ip).await?, web))
 }
 
 #[derive(Deserialize)]
@@ -406,7 +468,8 @@ struct TotpReq {
     code: String,
 }
 
-async fn login_totp(State(st): State<St>, ClientIp(ip): ClientIp, Json(req): Json<TotpReq>) -> ApiResult<Json<LoginResult>> {
+async fn login_totp(State(st): State<St>, ClientIp(ip): ClientIp, headers: axum::http::HeaderMap, Json(req): Json<TotpReq>) -> ApiResult<axum::response::Response> {
+    let web = is_web_login(&headers);
     let t = take_ticket(&st, &req.ticket, false)?;
     let uid = t.user_id.clone();
     let user = st.db.call(move |c| load_user(c, &uid)).await?.ok_or_else(ApiErr::unauthorized)?;
@@ -414,14 +477,19 @@ async fn login_totp(State(st): State<St>, ClientIp(ip): ClientIp, Json(req): Jso
         return Err(ApiErr::invalid("验证码不对"));
     }
     st.tickets.lock().remove(&req.ticket);
-    Ok(Json(issue_token(&st, &user, &t.device_name, &t.platform, &ip).await?))
+    Ok(login_response(issue_token(&st, &user, &t.device_name, &t.platform, &ip).await?, web))
 }
 
-async fn logout(State(st): State<St>, a: AuthAny) -> ApiResult<Json<Value>> {
+async fn logout(State(st): State<St>, a: AuthAny) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
     let tid = a.token_id.clone();
     st.db.call(move |c| c.execute("DELETE FROM tokens WHERE id = ?1", params![tid])).await?;
     kick_token(&st, &a.token_id);
-    Ok(Json(json!({})))
+    let mut r = Json(json!({})).into_response();
+    if a.web_csrf.is_some() {
+        r.headers_mut().insert(axum::http::header::SET_COOKIE, web_cookie_header("", 0));
+    }
+    Ok(r)
 }
 
 /// 断开某令牌的事件流。
@@ -530,11 +598,14 @@ pub async fn me_value(st: &St, user: &UserRow, token_id: &str, locked: bool) -> 
         must_change_password: user.must_change_password,
         token_id: token_id.to_string(),
         max_upload_mb: st.settings.read().max_upload_mb,
+        csrf: None,
     })
 }
 
 async fn me(State(st): State<St>, a: AuthAny) -> ApiResult<Json<Me>> {
-    Ok(Json(me_value(&st, &a.user, &a.token_id, a.locked).await?))
+    let mut m = me_value(&st, &a.user, &a.token_id, a.locked).await?;
+    m.csrf = a.web_csrf.clone();
+    Ok(Json(m))
 }
 
 #[derive(Deserialize)]

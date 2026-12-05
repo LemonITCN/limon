@@ -22,6 +22,8 @@ pub async fn handler(State(st): State<St>, ClientIp(ip): ClientIp, headers: Head
         .map(|s| s.trim().to_string())
         // 浏览器的 WebSocket 不能带头：允许放在子协议里（limon.<令牌>）
         .or_else(|| headers.get("sec-websocket-protocol").and_then(|h| h.to_str().ok()).and_then(|p| p.split(',').map(|x| x.trim()).find_map(|x| x.strip_prefix("limon.").map(|t| t.to_string()))));
+    // 网页聊天：同源的 Cookie（必须核对 Origin，防跨站 WebSocket 劫持）
+    let token = token.or_else(|| if crate::auth::same_origin(&headers) { crate::auth::web_cookie_token(&headers) } else { None });
     let Some(token) = token else { return ApiErr::unauthorized().into_response() };
     let (user, token_id, locked) = match resolve_token(&st, &token, &ip).await {
         Ok(v) => v,

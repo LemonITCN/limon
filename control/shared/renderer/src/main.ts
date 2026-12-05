@@ -43,6 +43,8 @@ function post(obj: unknown) {
     if (w.chrome?.webview) return w.chrome.webview.postMessage(s)
     if (w.LimonAndroid) return w.LimonAndroid.postMessage(s)
     if (w.limonHarmony) return w.limonHarmony.postMessage(s)
+    // 网页聊天：渲染器在同源的 iframe 里
+    if (window.parent !== window) return window.parent.postMessage({ limonRenderer: s }, location.origin)
   } catch (e) { /* 宿主不在 */ }
   console.log('post', s)
 }

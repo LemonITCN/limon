@@ -35,6 +35,7 @@
 | Windows（WebView2） | `window.chrome.webview.postMessage(JSON 字符串)` |
 | 安卓（WebView） | `window.LimonAndroid.postMessage(JSON 字符串)`（`addJavascriptInterface`） |
 | 鸿蒙（ArkWeb） | `window.limonHarmony.postMessage(JSON 字符串)`（`javaScriptProxy`） |
+| 网页聊天（服务器自带的网页） | 渲染器以同源 iframe 嵌入（`/renderer.html`），`window.parent.postMessage({limonRenderer: JSON 字符串}, 本站源)`；宿主监听 `message` 并核对 `event.origin` 与 `event.source`，调用方法用 `iframe.contentWindow.limon.<方法>()` |
 
 消息（都是 JSON 字符串）：
 
