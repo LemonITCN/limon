@@ -236,9 +236,71 @@ jobs:
             target/release/limon-worker.exe
           if-no-files-found: error
 
+  android:
+    name: 安卓客户端
+    needs: meta
+    runs-on: ubuntu-24.04
+    env:
+      LIMON_VERSION: ${{ needs.meta.outputs.version }}
+      LIMON_VERSION_CODE: ${{ github.run_number }}
+      LIMON_ANDROID_KEYSTORE_BASE64: ${{ secrets.LIMON_ANDROID_KEYSTORE_BASE64 }}
+      LIMON_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.LIMON_ANDROID_KEYSTORE_PASSWORD }}
+      LIMON_ANDROID_KEY_ALIAS: ${{ secrets.LIMON_ANDROID_KEY_ALIAS }}
+      LIMON_ANDROID_KEY_PASSWORD: ${{ secrets.LIMON_ANDROID_KEY_PASSWORD }}
+      LIMON_ANDROID_CERT_SHA256: '5A:CE:B1:33:70:EF:0E:A7:F4:EF:1A:0D:D3:18:85:1D:0E:2C:17:4F:7B:A2:61:A4:F6:EB:23:66:68:C5:EA:7D'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: 工具链
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          echo "sdk.dir=$ANDROID_HOME" > control/android/local.properties
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.m2/repository/org/robolectric
+            target
+          key: android-${{ hashFiles('Cargo.lock', 'control/android/**/*.gradle.kts', 'control/android/gradle/libs.versions.toml') }}
+          restore-keys: android-
+      - name: 单元测试
+        run: control/android/gradlew --no-daemon -p control/android :app:testDebugUnitTest || control/android/gradlew --no-daemon -p control/android :app:testDebugUnitTest
+      - name: 构建发布包
+        run: scripts/build-android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-android
+          path: out/limon-control-*-android.apk
+          if-no-files-found: error
+
+  harmony-native:
+    # 鸿蒙只在 CI 里编内核适配层（HAP 需要华为 SDK 与签名，本机出包，见 control/harmony/README.md）
+    name: 鸿蒙内核适配层
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-unknown-linux-ohos
+      - name: OpenHarmony SDK（native）
+        uses: openharmony-rs/setup-ohos-sdk@v1.0.1
+        with:
+          version: '5.0.2'
+          components: 'native'
+          fixup-path: true
+          mirror: false
+      - name: 编译 liblimon.so
+        run: control/harmony/scripts/build-native.sh
+
   release:
     name: 签名并发布
-    needs: [meta, test, cli-linux, cli-macos, cli-windows]
+    needs: [meta, test, cli-linux, cli-macos, cli-windows, android]
     if: needs.meta.outputs.publish == '1'
     runs-on: ubuntu-24.04
     permissions:
