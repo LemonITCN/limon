@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-vue-next'
+import { KeyRound, Play, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-vue-next'
 import * as api from '@/api'
 import InfoTip from '@/components/InfoTip.vue'
 import { confirm, toast } from '@/utils/feedback'
@@ -133,13 +133,29 @@ async function removeModel(p: api.Provider, m: api.ProviderModel) {
   }
 }
 
+// ---------- 测试模型 ----------
+const testing = ref<string | null>(null)
+async function testModel(p: api.Provider, m: api.ProviderModel) {
+  testing.value = p.id + '/' + m.model_id
+  try {
+    const r = await api.testModel(p.id, m.model_id)
+    if (r.skipped) toast.info(r.message || '已跳过')
+    else if (r.ok) toast.success(`「${m.name || m.model_id}」可用，${((r.latency_ms || 0) / 1000).toFixed(1)} 秒响应`)
+    else toast.error(`「${m.name || m.model_id}」不可用：${r.error}`)
+  } catch {
+    /* 已统一提示 */
+  } finally {
+    testing.value = null
+  }
+}
+
 const modelColumns = [
   { title: '启用', key: 'enabled', width: 70 },
   { title: '模型', key: 'model' },
   { title: '类型', key: 'kind', width: 110 },
   { title: '看图', key: 'vision', width: 70 },
   { title: '上下文', key: 'context', width: 140 },
-  { title: '', key: 'ops', width: 60, align: 'right' as const },
+  { title: '', key: 'ops', width: 96, align: 'right' as const },
 ]
 </script>
 
@@ -205,6 +221,9 @@ const modelColumns = [
               />
             </template>
             <template v-else-if="column.key === 'ops'">
+              <a-tooltip title="发一句话测试能不能用">
+                <a-button size="small" type="text" aria-label="测试模型" :loading="testing === p.id + '/' + record.model_id" @click="testModel(p, record as api.ProviderModel)"><Play v-if="testing !== p.id + '/' + record.model_id" :size="14" /></a-button>
+              </a-tooltip>
               <a-button v-if="record.manual" size="small" type="text" danger aria-label="删除模型" @click="removeModel(p, record as api.ProviderModel)"><Trash2 :size="14" /></a-button>
             </template>
           </template>

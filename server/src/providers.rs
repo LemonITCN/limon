@@ -189,6 +189,11 @@ pub struct CallTarget {
 }
 
 pub async fn call_target(st: &St, m: &ModelRef) -> ApiResult<CallTarget> {
+    call_target_ex(st, m, false).await
+}
+
+/// `allow_disabled`：管理员测试模型时，停用的模型也能调。
+pub async fn call_target_ex(st: &St, m: &ModelRef, allow_disabled: bool) -> ApiResult<CallTarget> {
     let (p, mo) = (m.provider_id.clone(), m.model_id.clone());
     let row: Option<(String, String, String, String, i64)> = st
         .db
@@ -202,13 +207,40 @@ pub async fn call_target(st: &St, m: &ModelRef) -> ApiResult<CallTarget> {
         })
         .await?;
     let (kind, enc, pbase, mbase, enabled) = row.ok_or_else(|| ApiErr::invalid("这个模型已经不存在，请换一个模型"))?;
-    if enabled == 0 {
+    if enabled == 0 && !allow_disabled {
         return Err(ApiErr::invalid("这个模型已被管理员停用，请换一个模型"));
     }
     let api_key = st.keys.open(&format!("providers:{}", m.provider_id), &enc).map_err(ApiErr::internal)?;
     let base_url = if !mbase.is_empty() { mbase } else if !pbase.is_empty() { pbase } else { default_base(&kind).to_string() };
     let info = model_info(st, m).await.ok_or_else(|| ApiErr::invalid("模型不存在"))?;
     Ok(CallTarget { kind, base_url, api_key, model_id: m.model_id.clone(), info })
+}
+
+/// 管理员「测试」：发一句很短的话，看模型能不能用（账号地区限制、套餐不含、接口不兼容等都会在这里暴露）。
+pub async fn test_model(st: &St, m: &ModelRef) -> ApiResult<serde_json::Value> {
+    use serde_json::json;
+    let t = call_target_ex(st, m, true).await?;
+    if t.info.kind == "image" {
+        return Ok(json!({"ok": true, "skipped": true, "message": "画图模型不做对话测试"}));
+    }
+    let req = limon_llm::ChatRequest {
+        base_url: t.base_url.clone(),
+        api_key: t.api_key.clone(),
+        model: t.model_id.clone(),
+        messages: vec![json!({"role": "user", "content": "Reply with the single word: OK"})],
+        tools: vec![],
+        headers: if t.kind == "opencode_go" { vec![("x-opencode-session".into(), "limon-model-test".into())] } else { vec![] },
+        max_tokens: Some(64),
+        reasoning: false,
+    };
+    let started = std::time::Instant::now();
+    let r = tokio::time::timeout(std::time::Duration::from_secs(60), limon_llm::chat_stream(&st.http, &req, &limon_llm::tokio_util_cancel::Token::default(), |_| {})).await;
+    let ms = started.elapsed().as_millis() as u64;
+    Ok(match r {
+        Ok(Ok(v)) => json!({"ok": true, "latency_ms": ms, "reply": v.text.chars().take(200).collect::<String>()}),
+        Ok(Err(e)) => json!({"ok": false, "latency_ms": ms, "error": format!("{e:#}").chars().take(600).collect::<String>()}),
+        Err(_) => json!({"ok": false, "latency_ms": ms, "error": "60 秒没有响应"}),
+    })
 }
 
 /// 调用画图模型（OpenAI 兼容 /images/generations），返回图片字节与 MIME。

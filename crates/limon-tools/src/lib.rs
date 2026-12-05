@@ -156,14 +156,19 @@ pub(crate) fn clip(s: String, max: usize) -> String {
     format!("{}\n…（中间省略 {} 字节）…\n{}", &s[..h], t - h, &s[t..])
 }
 
-/// 展开 `~`。
+/// 展开 `~`；相对路径相对用户主目录（与 run_command 的默认工作目录一致，不受 worker 进程自己的当前目录影响）。
 pub(crate) fn expand(ctx: &Ctx, p: &str) -> PathBuf {
     let p = p.trim();
-    if p == "~" {
+    if p == "~" || p.is_empty() {
         return PathBuf::from(&ctx.home);
     }
     if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
         return PathBuf::from(&ctx.home).join(rest);
     }
-    PathBuf::from(p)
+    let pb = PathBuf::from(p);
+    if pb.is_absolute() || ctx.home.is_empty() {
+        pb
+    } else {
+        PathBuf::from(&ctx.home).join(pb)
+    }
 }

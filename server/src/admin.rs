@@ -50,6 +50,7 @@ pub fn routes() -> Router<St> {
         .route("/admin/providers/{id}/refresh", post(refresh_provider))
         .route("/admin/providers/{id}/models", post(add_model))
         .route("/admin/providers/{id}/models/{model_id}", put(update_model).delete(delete_model))
+        .route("/admin/providers/{id}/models/{model_id}/test", post(test_model))
         .route("/admin/sessions", get(sessions))
         .route("/admin/sessions/{id}/messages", get(session_messages))
         .route("/admin/tasks", get(tasks))
@@ -844,6 +845,10 @@ async fn add_model(State(st): State<St>, _a: Admin, Path(id): Path<String>, Json
         .await;
     r.map_err(|_| ApiErr::invalid("这个模型已经存在"))?;
     Ok(Json(json!({})))
+}
+
+async fn test_model(State(st): State<St>, _a: Admin, Path((id, model_id)): Path<(String, String)>) -> ApiResult<Json<Value>> {
+    Ok(Json(crate::providers::test_model(&st, &ModelRef { provider_id: id, model_id }).await?))
 }
 
 async fn update_model(State(st): State<St>, _a: Admin, Path((id, model_id)): Path<(String, String)>, Json(m): Json<ModelInput>) -> ApiResult<Json<Value>> {

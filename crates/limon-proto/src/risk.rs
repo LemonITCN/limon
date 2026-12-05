@@ -41,9 +41,47 @@ const SYSTEM_DIRS: &[&str] = &[
     "c:", "c:/", "c:/windows", "c:/windows/system32", "c:/program files", "c:/program files (x86)", "c:/programdata", "c:/users",
 ];
 
+/// 把路径按 worker 的规则解析成绝对路径再规范化：`~` 与相对路径都相对用户主目录，去掉 `.` 与 `..`。
+/// `home` 为空（服务器端）时只做规范化。
+fn resolve_path(path: &str, home: &str) -> String {
+    let raw = path.trim().trim_matches('"').replace('\\', "/");
+    if raw.is_empty() {
+        return String::new();
+    }
+    let is_abs = raw.starts_with('/') || (raw.len() >= 2 && raw.as_bytes()[1] == b':');
+    let full = if home.is_empty() {
+        raw
+    } else if raw == "~" || raw.starts_with("~/") {
+        format!("{}{}", home.replace('\\', "/"), &raw[1..])
+    } else if !is_abs {
+        format!("{}/{}", home.replace('\\', "/"), raw)
+    } else {
+        raw
+    };
+    let (prefix, rest) = if full.len() >= 2 && full.as_bytes()[1] == b':' { (full[..2].to_string(), full[2..].to_string()) } else { (String::new(), full.clone()) };
+    let abs = rest.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in rest.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|l| *l != "..") => {
+                parts.pop();
+            }
+            ".." if abs => {}
+            x => parts.push(x),
+        }
+    }
+    let joined = parts.join("/");
+    let out = if abs { format!("{prefix}/{joined}") } else if prefix.is_empty() { joined } else { format!("{prefix}{joined}") };
+    norm_path(&out)
+}
+
 /// 路径是不是系统目录本身、用户主目录本身或 Limon 自己的数据目录。`home` 由 worker 传入（服务器端为空）。
 pub fn forbidden_path(path: &str, home: &str, limon_dirs: &[String]) -> Option<String> {
-    let p = norm_path(path);
+    if path.trim().is_empty() {
+        return None;
+    }
+    let p = resolve_path(path, home);
     if p.is_empty() {
         return None;
     }
@@ -172,10 +210,10 @@ fn is_readonly_command(c: &str) -> bool {
 pub fn classify_tool(tool: &str, args: &Value, home: &str, limon_dirs: &[String]) -> Risk {
     let path_check = |key: &str| forbidden_path(s(args, key), home, limon_dirs);
     match tool {
-        "read_file" | "list_dir" | "search_files" => {
+        "read_file" | "list_dir" | "search_files" | "fs_list" => {
             // Limon 自己的数据目录不可读（里面有密钥）
+            let p = resolve_path(s(args, "path"), home);
             for d in limon_dirs {
-                let p = norm_path(s(args, "path"));
                 let d = norm_path(d);
                 if !d.is_empty() && (p == d || p.starts_with(&format!("{d}/"))) {
                     return Risk::Forbidden("不能读取 Limon 自己的数据目录".into());
@@ -183,7 +221,6 @@ pub fn classify_tool(tool: &str, args: &Value, home: &str, limon_dirs: &[String]
             }
             Risk::Read
         }
-        "fs_list" => Risk::Read,
         "download_file" => {
             let p = s(args, "path");
             match forbidden_path(p, home, limon_dirs) {
@@ -268,5 +305,20 @@ mod tests {
         assert!(matches!(classify_tool("read_file", &json!({"path": "/var/lib/limon-worker/worker.json"}), "", &["/var/lib/limon-worker".into()]), Risk::Forbidden(_)));
         assert_eq!(decide(&Risk::High("x".into()), crate::api::Permission::Full), Ok(false));
         assert!(decide(&Risk::Danger("x".into()), crate::api::Permission::Readonly).is_err());
+    }
+
+    #[test]
+    fn relative_paths() {
+        let home = "/Users/a";
+        let dirs = vec!["/Users/a/.limon".to_string()];
+        assert!(matches!(classify_tool("delete_path", &json!({"path": "."}), home, &dirs), Risk::Forbidden(_)));
+        assert!(matches!(classify_tool("delete_path", &json!({"path": "docs/.."}), home, &dirs), Risk::Forbidden(_)));
+        assert!(matches!(classify_tool("delete_path", &json!({"path": ".."}), home, &dirs), Risk::Forbidden(_)));
+        assert!(matches!(classify_tool("delete_path", &json!({"path": "~/"}), home, &dirs), Risk::Forbidden(_)));
+        assert!(matches!(classify_tool("read_file", &json!({"path": ".limon/worker.json"}), home, &dirs), Risk::Forbidden(_)));
+        assert!(matches!(classify_tool("list_dir", &json!({"path": "docs/../.limon"}), home, &dirs), Risk::Forbidden(_)));
+        assert!(matches!(classify_tool("read_file", &json!({"path": "docs/a.txt"}), home, &dirs), Risk::Read));
+        assert!(matches!(classify_tool("write_file", &json!({"path": "C:\\Users\\b\\..\\..\\Windows"}), "C:\\Users\\b", &[]), Risk::Forbidden(_)));
+        assert_eq!(resolve_path("docs/./x/../a.txt", home), "/users/a/docs/a.txt");
     }
 }

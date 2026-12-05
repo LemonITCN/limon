@@ -392,6 +392,8 @@ export const addModel = (id: string, m: { model_id: string; name?: string; visio
 /** 只传要改的字段：enabled / kind / vision / context / name 各自独立 */
 export const updateModel = (id: string, modelId: string, patch: Partial<Pick<ProviderModel, 'enabled' | 'kind' | 'vision' | 'context' | 'name'>>) =>
   put(`/admin/providers/${id}/models/${encodeURIComponent(modelId)}`, patch)
+export interface ModelTest { ok: boolean; skipped?: boolean; latency_ms?: number; reply?: string; error?: string; message?: string }
+export const testModel = (id: string, modelId: string) => post<ModelTest>(`/admin/providers/${id}/models/${encodeURIComponent(modelId)}/test`, {})
 export const deleteModel = (id: string, modelId: string) => del(`/admin/providers/${id}/models/${encodeURIComponent(modelId)}`)
 
 // ---------------- 审计与统计 ----------------
