@@ -151,6 +151,17 @@ export interface Attachment {
   size: number
 }
 
+/** 交互组件（docs/ui-components.md 2），只出现在 show_ui 的工具结果消息上 */
+export interface UiBlock {
+  id: string
+  key?: string
+  component: Record<string, unknown>
+  interactive: boolean
+  answer: unknown
+  answer_text: string
+  answered_at: number
+}
+
 export interface Message {
   id: string
   session_id: string
@@ -160,6 +171,10 @@ export interface Message {
   attachments: Attachment[]
   queued?: boolean
   refs?: FileRef[]
+  /** 交互组件（工具结果消息） */
+  ui?: UiBlock | null
+  /** 用户在交互组件上的作答（用户消息） */
+  ui_answer?: { ui_id: string; value: unknown } | null
   created_at: number
   [k: string]: unknown
 }
@@ -357,6 +372,8 @@ export const deleteSession = (id: string) => del('/sessions/' + id)
 export const sessionMcp = (id: string) => get<SessionMcp[]>(`/sessions/${id}/mcp`)
 export const messagesBefore = (id: string, before: number, limit: number) => get<Message[]>(`/sessions/${id}/messages`, { before_seq: before, limit })
 export const sendMessage = (id: string, b: { text: string; attachments: string[]; refs?: FileRef[]; deliver_worker?: string }) => post<Message>(`/sessions/${id}/messages`, b)
+/** 作答交互组件：返回生成的用户消息（silent：失败原因交给渲染器显示在组件下方） */
+export const answerUi = (sid: string, uiId: string, value: unknown) => post<Message>(`/sessions/${sid}/ui/${encodeURIComponent(uiId)}/answer`, { value }, { silent: true })
 export const cancel = (id: string) => post(`/sessions/${id}/cancel`)
 export const confirm = (id: string, confirm_id: string, approve: boolean) => post(`/sessions/${id}/confirm`, { confirm_id, approve })
 export const attachmentUrl = (id: string, thumb = false) => `/api/attachments/${id}${thumb ? '?thumb=1' : ''}`

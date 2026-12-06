@@ -256,7 +256,7 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
         <a-tooltip v-if="s.busy && !s.text.trim() && !s.files.length && !s.refs.length" title="停止">
           <button type="button" class="round send stop" aria-label="停止" @click="ctl.stop()"><Square :size="13" fill="currentColor" /></button>
         </a-tooltip>
-        <a-tooltip v-else :title="sendHint" :mouse-enter-delay="0.6">
+        <a-tooltip v-else :title="ui.compact ? undefined : sendHint" :mouse-enter-delay="0.6">
           <button type="button" class="round send" :disabled="!ctl.canSend.value" aria-label="发送" @click="submit"><ArrowUp :size="18" :stroke-width="2.2" /></button>
         </a-tooltip>
       </div>

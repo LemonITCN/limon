@@ -127,6 +127,9 @@ export function createSessionCtl() {
       case 'confirm':
         if (s.session) api.confirm(s.session.id, String(m.id), !!m.approve).catch(() => undefined)
         break
+      case 'uiAnswer':
+        answerUi(String(m.id ?? ''), m.value)
+        break
       case 'retry':
         retry()
         break
@@ -150,6 +153,25 @@ export function createSessionCtl() {
         a.remove()
         break
       }
+    }
+  }
+
+  /** 交互组件作答：成功后服务器推送组件更新与用户消息（照常 upsertMessage）；失败时让组件恢复可操作并显示原因 */
+  async function answerUi(uiId: string, value: unknown) {
+    const sid = s.session?.id
+    if (!sid || !uiId) {
+      bridge.call('uiAnswerFailed', uiId, '会话还没有加载好，请稍后再试')
+      return
+    }
+    try {
+      const m = await api.answerUi(sid, uiId, value)
+      if (m && m.id && s.session?.id === sid) {
+        upsertLocal(m)
+        bridge.call('upsertMessage', m)
+        if (m.queued) s.queued++
+      }
+    } catch (e) {
+      bridge.call('uiAnswerFailed', uiId, errorText(e))
     }
   }
 
@@ -335,11 +357,13 @@ export function createSessionCtl() {
         break
       }
       case 'run_started':
+        runEventSeen = true
         s.busy = true
         if (s.queued > 0) s.queued--
         bridge.call('event', e)
         break
       case 'run_finished':
+        runEventSeen = true
         s.busy = false
         bridge.call('event', e)
         bridge.call('setBusy', false)
@@ -387,6 +411,9 @@ export function createSessionCtl() {
     if (lastUser) sendRaw(lastUser.text, lastUser.ids)
   }
 
+  /** 发送后有没有收到过这个会话的 run_started / run_finished */
+  let runEventSeen = false
+
   /** 新会话第一条消息时先建会话，返回新会话 id（交给页面换地址） */
   let onCreated: (id: string) => void = () => {}
 
@@ -415,6 +442,7 @@ export function createSessionCtl() {
         onCreated(x.id)
       }
       const sid = s.session.id
+      runEventSeen = false
       const b: { text: string; attachments: string[]; refs?: api.FileRef[]; deliver_worker?: string } = { text, attachments: ids }
       if (refs.length) b.refs = refs
       if (deliver) b.deliver_worker = deliver
@@ -423,7 +451,8 @@ export function createSessionCtl() {
       bridge.call('upsertMessage', m)
       s.empty = false
       if (m.queued) s.queued++
-      else if (!s.busy) {
+      else if (!s.busy && !runEventSeen) {
+        // 模型回得快时，这一轮的开始与结束事件可能比发送接口的响应先到：那时已经是最终状态，不能再标成运行中
         s.busy = true
         bridge.call('setBusy', true)
       }
