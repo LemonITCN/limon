@@ -8,6 +8,7 @@ import DOMPurify from 'dompurify'
 import 'katex/dist/katex.min.css'
 import './style.css'
 import { icon } from './icons'
+import { initUi, setCompact, uiSlot, beforeListRender, mountUis, uiAnswerFailed, fromUiMark, type UiBlock, type UiAnswerRef } from './ui'
 
 // ---------------- 类型 ----------------
 
@@ -20,6 +21,10 @@ interface Message {
   worker_id?: string; ok: boolean; attachments: Attachment[]; created_at: number; queued?: boolean
   refs?: { worker_id: string; path: string; is_dir: boolean }[]
   delivered?: { attachment_id: string; worker_id: string; path: string; ok: boolean; error: string }[]
+  /** show_ui 工具结果上的交互组件（docs/ui-components.md） */
+  ui?: UiBlock | null
+  /** 用户在组件上作答产生的用户消息 */
+  ui_answer?: UiAnswerRef | null
 }
 interface ConfirmInfo { id: string; kind: string; tool: string; worker_id?: string; summary: string; reason: string; expires_at: number }
 type SessionEvent =
@@ -254,6 +259,9 @@ type Block =
   | { t: 'notice'; m: Message }
   | { t: 'compaction'; m: Message }
   | { t: 'images'; m: Message }
+  | { t: 'ui'; m: Message; ui: UiBlock }
+
+const SHOW_UI = 'show_ui'
 
 function buildBlocks(msgs: Message[]): Block[] {
   const results = new Map<string, Message>()
@@ -261,7 +269,14 @@ function buildBlocks(msgs: Message[]): Block[] {
   const out: Block[] = []
   let cur: Extract<Block, { t: 'steps' }> | null = null
   for (const m of msgs) {
-    if (m.role === 'tool') continue
+    if (m.role === 'tool') {
+      // 组件画在这条工具结果的位置；不带 ui 的 show_ui 结果（更新、校验失败）不显示
+      if (m.tool_name === SHOW_UI && m.ui && m.ui.id && m.ui.component) {
+        cur = null
+        out.push({ t: 'ui', m, ui: m.ui })
+      }
+      continue
+    }
     if (m.role === 'assistant') {
       if (m.reasoning || m.text) {
         cur = null
@@ -270,12 +285,13 @@ function buildBlocks(msgs: Message[]): Block[] {
         cur = null
         out.push({ t: 'images', m })
       }
-      if (m.tool_calls?.length) {
+      const calls = (m.tool_calls || []).filter(c => c.name !== SHOW_UI)
+      if (calls.length) {
         if (!cur) {
           cur = { t: 'steps', key: m.id, steps: [] }
           out.push(cur)
         }
-        for (const c of m.tool_calls) cur.steps.push({ call: c, result: results.get(c.id) })
+        for (const c of calls) cur.steps.push({ call: c, result: results.get(c.id) })
       }
       continue
     }
@@ -318,7 +334,8 @@ function blockHtml(b: Block, isLastSteps: boolean): string {
         const a = b.m.attachments.find(x => x.id === d.attachment_id)
         return `<div class="delivered ${d.ok ? 'ok' : 'fail'}">${icon(d.ok ? 'check' : 'x')}${esc(a ? a.name : '附件')} ${d.ok ? '已存到' : '没有存到'} ${w(d.worker_id)}${d.ok ? `：<span class="ref-p">${esc(d.path)}</span>` : `（${esc(d.error)}）`}</div>`
       }).join('')
-      return `<div class="msg user" data-id="${b.m.id}"><div class="bubble">${b.m.text ? `<div class="md">${renderMd(b.m.text)}</div>` : ''}${attachmentsHtml(b.m.attachments, false)}${refs ? `<div class="refs">${refs}</div>` : ''}</div>${dl ? `<div class="dl-list">${dl}</div>` : ''}<div class="meta">${fmtTime(b.m.created_at)}${b.m.queued ? ' · 排队中' : ''}</div></div>`
+      const fromUi = b.m.ui_answer ? fromUiMark() : ''
+      return `<div class="msg user${fromUi ? ' from-ui-msg' : ''}" data-id="${b.m.id}"><div class="bubble">${fromUi}${b.m.text ? `<div class="md">${renderMd(b.m.text)}</div>` : ''}${attachmentsHtml(b.m.attachments, false)}${refs ? `<div class="refs">${refs}</div>` : ''}</div>${dl ? `<div class="dl-list">${dl}</div>` : ''}<div class="meta">${fmtTime(b.m.created_at)}${b.m.queued ? ' · 排队中' : ''}</div></div>`
     }
     case 'text': {
       const r = b.m.reasoning ? `<details class="reasoning"><summary>${icon('sparkle')}思考过程</summary><div class="md">${renderMd(b.m.reasoning)}</div></details>` : ''
@@ -326,6 +343,8 @@ function blockHtml(b: Block, isLastSteps: boolean): string {
     }
     case 'images':
       return `<div class="msg assistant" data-id="${b.m.id}">${attachmentsHtml(b.m.attachments, true)}</div>`
+    case 'ui':
+      return `<div class="msg assistant ui-msg" data-id="${b.m.id}">${uiSlot(b.ui)}</div>`
     case 'steps': {
       const n = b.steps.length
       const anyOpen = state.expanded.has('g:' + b.key)
@@ -381,17 +400,19 @@ function render() {
       const blocks = buildBlocks(state.messages)
       const lastSteps = [...blocks].reverse().find(b => b.t === 'steps')
       let needHead = true
+      const focus = beforeListRender()
       $list.innerHTML = blocks
         .map(b => {
           let head = ''
           if (b.t === 'user') needHead = true
-          else if (needHead && (b.t === 'text' || b.t === 'images' || b.t === 'steps')) {
+          else if (needHead && (b.t === 'text' || b.t === 'images' || b.t === 'steps' || b.t === 'ui')) {
             head = turnHead()
             needHead = false
           }
           return head + blockHtml(b, b === lastSteps)
         })
         .join('')
+      mountUis($list, focus)
       state.tailNeedsHead = needHead
     }
     renderTail()
@@ -531,6 +552,7 @@ function applyTheme() {
   r.dataset.platform = t.platform
   r.dataset.compact = t.compact ? '1' : '0'
   r.style.setProperty('--fs', t.fontSize + 'px')
+  setCompact(!!t.compact)
 }
 
 function sortMessages() {
@@ -649,6 +671,10 @@ const api = {
     state.assistant = { name, color: (a && a.color) || '', mascot: a && typeof a.mascot === 'boolean' ? a.mascot : !(a && a.color) }
     render()
   },
+  /** 组件作答失败（docs/renderer.md）：恢复可操作并显示原因 */
+  uiAnswerFailed(id: string, reason: string) {
+    uiAnswerFailed(String(id || ''), String(reason || ''))
+  },
   scrollToBottom,
   clear() {
     state.messages = []
@@ -674,6 +700,7 @@ function renderTailOnly() {
   })
 }
 
+initUi({ post, renderMd, enhance })
 ;(window as any).limon = api
 applyTheme()
 post({ type: 'ready' })

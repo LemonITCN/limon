@@ -20,6 +20,7 @@
 | `setPendingConfirm(c)` | `ConfirmInfo` 或 `null` | 打开会话时已有的待确认项 |
 | `setBusy(b)` | `bool` | 会话是否在运行（显示末尾的「正在思考」） |
 | `setAssistant(a)` | `{name, color?}` | 回复者：每轮回复开头显示头像与名字，运行中头像会跳动。默认智能体传 `{name: "Limon"}`（显示柠檬宝宝，不调用时也是它）；自定义智能体传名字与颜色名（docs/platform.md 1.1，显示首字色块） |
+| `uiAnswerFailed(id, reason)` | 组件 ID、原因文字 | 交互组件作答失败（作答接口报错、网络断开）：组件恢复可操作，下方显示原因；成功时不用调，宿主照常 `upsertMessage` 推来带 `answer` 的组件消息即可（docs/ui-components.md） |
 | `scrollToBottom()` | | |
 | `clear()` | | 新会话的空白态 |
 
@@ -51,6 +52,7 @@
 | `openLink` | `url` | 用系统浏览器打开（只会是 http / https） |
 | `download` | `id`、`name` | 下载附件保存到本地（桌面弹保存对话框，手机走系统分享） |
 | `scrolled` | `atBottom` | 用于显示原生的「回到底部」按钮（可选，网页自己也有） |
+| `uiAnswer` | `id`、`value` | 用户在交互组件上作答：`id` 是组件 ID（`ui_` 开头），`value` 是作答内容（结构见 docs/ui-components.md 3）。宿主调 `POST /api/sessions/{sid}/ui/{id}/answer`，请求体 `{value}`；成功后服务器推来的组件消息更新与用户消息照常 `upsertMessage`，失败时调 `uiAnswerFailed(id, 原因)`。渲染器点了之后显示「提交中」，直到收到带 `answer` 的组件消息或 `uiAnswerFailed` |
 
 ## 安全
 

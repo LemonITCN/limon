@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>交互组件演示（开发用）</title>
+<!-- 开发用演示页：用样例消息驱动构建好的渲染器（../dist/index.html），模拟宿主。不进构建产物。
+     先 npm run build，再在 control/shared/renderer 下起静态服务，打开 /dev/components.html。
+     参数：dark=1 深色；compact=1 手机布局（390 宽）；only=choice,form 只看某几组；fail=1 作答一律失败。 -->
+<style>
+  body { margin: 0; font: 13px -apple-system, 'PingFang SC', sans-serif; display: flex; height: 100vh; background: #e9ebee; color: #1f2328; }
+  #stage { flex: 1; display: flex; justify-content: center; overflow: hidden; }
+  iframe { border: 0; background: #fff; height: 100%; width: 100%; max-width: 900px; }
+  body.compact iframe { width: 390px; }
+  body.dark { background: #0b0c0d; color: #eee; }
+  aside { width: 320px; display: flex; flex-direction: column; border-left: 1px solid #ccd; background: #f7f8fa; }
+  body.dark aside { background: #17191b; border-color: #333; }
+  .bar { padding: 8px; display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #ccd; }
+  .bar button, .bar label { font: inherit; padding: 3px 8px; border: 1px solid #bbc; border-radius: 6px; background: #fff; cursor: pointer; color: #1f2328; }
+  #log { flex: 1; overflow: auto; padding: 8px; margin: 0; font: 11px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; }
+  #log .item { border-bottom: 1px solid #dde; padding: 4px 0; }
+  #log .ua { color: #0a5; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="stage"><iframe id="f" src="../dist/index.html"></iframe></div>
+<aside>
+  <div class="bar">
+    <button id="tick">推进进度</button>
+    <button id="auto">自动推进</button>
+    <label><input type="checkbox" id="fail"> 作答失败</label>
+    <button id="clear">清日志</button>
+  </div>
+  <pre id="log"></pre>
+</aside>
+<script type="module">
+import { GROUPS } from './samples.js'
+const q = new URLSearchParams(location.search)
+const dark = q.get('dark') === '1', compact = q.get('compact') === '1'
+document.body.classList.toggle('dark', dark)
+document.body.classList.toggle('compact', compact)
+document.getElementById('fail').checked = q.get('fail') === '1'
+const only = (q.get('only') || '').split(',').filter(Boolean)
+const groups = only.length ? GROUPS.filter(g => only.some(o => g.name.startsWith(o))) : GROUPS
+const messages = groups.flatMap(g => g.msgs)
+
+const f = document.getElementById('f')
+const lim = () => f.contentWindow.limon
+const $log = document.getElementById('log')
+window.posts = []
+function log(obj) {
+  window.posts.push(obj)
+  const d = document.createElement('div')
+  d.className = 'item'
+  d.innerHTML = `<span class="${obj.type === 'uiAnswer' ? 'ua' : ''}">${obj.type}</span> ${JSON.stringify(Object.fromEntries(Object.entries(obj).filter(([k]) => k !== 'type')))}`
+  $log.prepend(d)
+}
+
+// 作答摘要（服务器那边会生成，这里粗略模拟）
+function summary(c, v) {
+  switch (c.type) {
+    case 'choice': return '选了：' + [...v.selected.map(s => c.options.find(o => o.value === s)?.label || s), ...(v.other ? ['其他：' + v.other] : [])].join('、')
+    case 'form': return `提交了${c.title || '表单'}：` + Object.entries(v.values).map(([k, x]) => `${c.fields.find(f => f.name === k)?.label || k} ${Array.isArray(x) ? x.join('、') : x === true ? '是' : x === false ? '否' : x}`).join('；')
+    case 'confirm': return v.confirmed ? '确认：' + (c.confirm_label || '确认') : '取消：' + (c.cancel_label || '取消')
+    case 'card': return `点了：${c.buttons.find(b => b.value === v.button)?.label}（${c.title}）`
+    case 'cards': return `点了：${c.cards[v.card].buttons.find(b => b.value === v.button)?.label}（${c.cards[v.card].title}）`
+    case 'checklist': return '勾选了：' + v.done.map(i => c.items[i].text).join('、')
+    case 'table': return `选中了 ${v.rows.length} 行：` + v.rows.map(i => c.rows[i][c.columns[0].key]).join('、')
+    case 'calendar': return '选了：' + (v.date || (v.start ? `${v.start.replace('T', ' ')}–${v.end.slice(11)}` : c.events[v.event].title))
+  }
+  return '已作答'
+}
+
+let seqN = 100000
+function onPost(obj) {
+  log(obj)
+  const L = lim()
+  if (obj.type === 'needImage') {
+    const cv = document.createElement('canvas'); cv.width = 640; cv.height = 360
+    const g = cv.getContext('2d'); const gr = g.createLinearGradient(0, 0, 640, 360)
+    gr.addColorStop(0, '#2A62D6'); gr.addColorStop(1, '#14A3A3'); g.fillStyle = gr; g.fillRect(0, 0, 640, 360)
+    g.fillStyle = 'rgba(255,255,255,.85)'; g.beginPath(); g.arc(320, 180, 70, 0, 7); g.fill()
+    setTimeout(() => L.setImage(obj.id, cv.toDataURL('image/png')), 150)
+  }
+  if (obj.type === 'uiAnswer') {
+    setTimeout(() => {
+      if (document.getElementById('fail').checked) return L.uiAnswerFailed(obj.id, '会话已结束，作答没有送达，请重试')
+      const m = messages.find(x => x.ui && x.ui.id === obj.id)
+      if (!m) return
+      const text = summary(m.ui.component, obj.value)
+      m.ui = { ...m.ui, answer: obj.value, answer_text: text, answered_at: Date.now() }
+      L.upsertMessage(JSON.parse(JSON.stringify(m)))
+      L.upsertMessage({ id: 'u' + seqN, session_id: 's1', seq: ++seqN, role: 'user', text, reasoning: '', tool_calls: [], tool_call_id: '', tool_name: '', ok: true, attachments: [], created_at: Date.now(), ui_answer: { ui_id: obj.id, value: obj.value } })
+    }, 900)
+  }
+}
+window.addEventListener('message', ev => {
+  if (ev.origin !== location.origin || !ev.data || !ev.data.limonRenderer) return
+  const obj = JSON.parse(ev.data.limonRenderer)
+  if (obj.type === 'ready') return boot()
+  onPost(obj)
+})
+
+let booted = false
+f.addEventListener('load', () => { if (!booted && lim()) boot() })
+function boot() {
+  if (booted) return
+  booted = true
+  log({ type: 'ready' })
+  const L = lim()
+  L.setTheme({ dark, platform: 'macos', fontSize: compact ? 15 : 14, compact })
+  L.setAssistant({ name: 'Limon' })
+  L.setMessages(JSON.parse(JSON.stringify(messages)), false)
+}
+
+// 实时更新：同一条消息（同一组件 ID）被替换
+let step = 0
+function tick() {
+  step++
+  const L = lim()
+  for (const m of messages) {
+    if (!m.ui || m.ui.answer) continue
+    const c = m.ui.component
+    if (c.type === 'progress' && !c.items) {
+      const v = Math.min(100, (c.value || 0) + 13)
+      m.ui = { ...m.ui, component: { ...c, value: v, status: v >= 100 ? 'done' : 'running', detail: `${(5 * v / 100).toFixed(1)} GB / 5 GB` } }
+      L.upsertMessage(JSON.parse(JSON.stringify(m)))
+    }
+    if (c.type === 'progress' && c.items) {
+      const items = c.items.map(it => it.status === 'error' || it.status === 'done' ? it : { ...it, value: Math.min(100, (it.value || 0) + 17) })
+      items.forEach(it => { if (it.value >= 100) it.status = 'done' })
+      m.ui = { ...m.ui, component: { ...c, items } }
+      L.upsertMessage(JSON.parse(JSON.stringify(m)))
+    }
+    if (c.type === 'steps' && c.key === 'deploy') {
+      const s = c.steps.map(x => ({ ...x }))
+      const i = s.findIndex(x => x.status === 'active')
+      if (i >= 0) { s[i].status = 'done'; s[i].description = ''; if (s[i + 1]) s[i + 1].status = 'active' }
+      m.ui = { ...m.ui, component: { ...c, steps: s } }
+      L.upsertMessage(JSON.parse(JSON.stringify(m)))
+    }
+    if (c.type === 'table' && c.select === 'multiple') {
+      // 表格内容被替换：排序、过滤、翻页要保持
+      const rows = c.rows.map((r, i) => i === 0 ? { ...r, amount: r.amount + 1 } : r)
+      m.ui = { ...m.ui, component: { ...c, rows } }
+      L.upsertMessage(JSON.parse(JSON.stringify(m)))
+    }
+  }
+  log({ type: 'tick', step })
+}
+let timer = 0
+document.getElementById('tick').onclick = tick
+document.getElementById('auto').onclick = () => { if (timer) { clearInterval(timer); timer = 0 } else timer = setInterval(tick, 1500) }
+document.getElementById('clear').onclick = () => { $log.innerHTML = ''; window.posts = [] }
+window.tick = tick
+</script>
+</body>
+</html>

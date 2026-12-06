@@ -14,7 +14,7 @@ AI 的回复除了 Markdown，还可以插入交互组件：卡片、选择题�
 
 ## 2. 数据结构
 
-`Message.ui`（只出现在 `role = tool`、`tool_name = show_ui` 的消息上）：
+`Message.ui`（只出现在 `role = tool`、`tool_name = show_ui` 的消息上；`interactive` 由服务器按组件内容算出，总是给出）：
 
 ```json
 {"id": "ui_xxx", "key": "deploy", "component": {...}, "interactive": true, "answer": null, "answer_text": "", "answered_at": 0}
@@ -47,7 +47,7 @@ AI 的回复除了 Markdown，还可以插入交互组件：卡片、选择题�
 ```
 - 2–12 个选项，`value` 不重复。单选时点选项即提交；多选时勾选后点提交（`min` / `max` 可选，限制选几个）。
 - `allow_other`：多一个「其他」，可以填文字。
-- 作答 `{"selected": ["wed_pm"], "other": ""}`；摘要「选了：周三下午」。
+- 作答 `{"selected": ["wed_pm"], "other": ""}`；摘要「选了：周三下午」。单选题选「其他」时是 `{"selected": [], "other": "文字"}`（填写后点提交）。
 
 **form 表单（交互）**
 
@@ -62,7 +62,7 @@ AI 的回复除了 Markdown，还可以插入交互组件：卡片、选择题�
   {"name": "note", "label": "备注", "kind": "textarea"}]}
 ```
 - `kind`：`text` `textarea` `number` `select` `multiselect` `date` `time` `datetime` `slider` `switch`，1–20 个字段，`name` 不重复。
-- 作答 `{"values": {"city": "上海", "days": 2, ...}}`；摘要「提交了出差申请：目的地 上海；天数 2；…」。
+- 作答 `{"values": {"city": "上海", "days": 2, ...}}`；没填的选填项可以不出现，开关总是 `true` / `false`，多选总是数组（可以为空）。摘要「提交了「出差申请」：目的地 上海；天数 2；…」。
 
 **confirm 确认（交互）**
 
@@ -111,7 +111,7 @@ AI 的回复除了 Markdown，还可以插入交互组件：卡片、选择题�
  "rows": [{"id": "A-1", "amount": 1200, "due": "2026-12-10"}],
  "sortable": true, "filterable": true, "page_size": 20, "select": "none" | "single" | "multiple", "submit_label": "处理所选"}
 ```
-- 1–20 列，最多 500 行；`kind`：`text` `number` `date` `datetime` `percent` `link`（值是 `{"label", "url"}`）`tag`（值是文字或 `{"label", "color"}`）。
+- 1–20 列，最多 500 行；`sortable` 默认可排序，`filterable` 默认在行数超过一页时显示搜索框，`page_size` 默认 20（5–100）；`percent` 列的值用 0–1 的比例（0.125 显示为 12.5%）；`kind`：`text` `number` `date` `datetime` `percent` `link`（值是 `{"label", "url"}`）`tag`（值是文字或 `{"label", "color"}`）。
 - 渲染器负责点表头排序、搜索框过滤、分页。
 - 作答 `{"rows": [0, 3]}`（原始行序号）；摘要「选中了 2 行：A-1、B-4」（用第一列）。
 
@@ -132,7 +132,7 @@ AI 的回复除了 Markdown，还可以插入交互组件：卡片、选择题�
  "events": [{"title": "评审会", "start": "2026-12-08T14:00", "end": "2026-12-08T15:30", "all_day": false, "color": "indigo", "location": "3 号会议室", "description": "Markdown"}],
  "select": "none" | "day" | "slot" | "event", "slot_minutes": 30, "day_start": "08:00", "day_end": "20:00", "submit_label": "就这个时间"}
 ```
-- `month` 月视图、`week` 周视图（按时间轴排）、`agenda` 按天分组的日程列表；手机上 `week` 自动改成 `agenda`。可以切换上一 / 下一周期浏览，最多 500 个事件。
+- `month` 月视图、`week` 周视图（按时间轴排，周一开头）、`agenda` 按天分组的日程列表；手机上 `week` 自动改成 `agenda`，但 `select = slot` 时改成可以逐天翻的单日时间轴。选择后点提交按钮才算作答。可以切换上一 / 下一周期浏览，最多 500 个事件。
 - `select`：`day` 选一天，`slot` 在周视图里选一个空闲时段（长度 `slot_minutes`），`event` 选一个事件。
 - 作答 `{"date": "2026-12-09"}`、`{"start": "2026-12-09T10:00", "end": "2026-12-09T10:30"}` 或 `{"event": 0}`；摘要「选了：12月9日（周三）10:00–10:30」。
 
