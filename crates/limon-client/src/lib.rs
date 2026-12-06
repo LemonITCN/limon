@@ -45,16 +45,21 @@ pub enum LimonError {
 }
 
 impl LimonError {
-    fn net(e: impl std::fmt::Display) -> Self {
-        let s = e.to_string();
+    fn net(e: impl Into<anyhow::Error>) -> Self {
+        // 用整条错误链判断：连接被拒等真正的原因在内层，最外层只有「error sending request for url (…)」
+        let s = format!("{:#}", e.into());
         let msg = if s.contains("指纹") {
             "服务器证书与地址里的指纹不一致，请核对服务器地址".to_string()
         } else if s.contains("timed out") || s.contains("超时") {
             "连接服务器超时".to_string()
-        } else if s.contains("Connection refused") || s.contains("connection refused") {
+        } else if s.contains("Connection refused") || s.contains("connection refused") || s.contains("actively refused") || s.contains("os error 10061") || s.contains("os error 61") || s.contains("os error 111") {
             "连不上服务器（端口没开或服务器没运行）".to_string()
-        } else if s.contains("dns") || s.contains("lookup") {
+        } else if s.contains("dns") || s.contains("lookup") || s.contains("No such host") || s.contains("nodename nor servname") {
             "找不到服务器（地址写错了？）".to_string()
+        } else if s.contains("Network is unreachable") || s.contains("No route to host") || s.contains("os error 10051") || s.contains("os error 10065") {
+            "网络不通，连不上服务器".to_string()
+        } else if s.contains("connection closed") || s.contains("Connection reset") || s.contains("os error 10054") {
+            "和服务器的连接断开了，请稍后再试".to_string()
         } else {
             format!("网络错误：{s}")
         };
@@ -421,6 +426,22 @@ async fn once(addr: &ServerAddr, token: &str, l: &Arc<dyn EventListener>, rx: &m
                 if last.elapsed() > Duration::from_secs(90) { return End::Retry(true); }
                 if sink.send(WsMsg::Text("{\"type\":\"ping\"}".to_string().into())).await.is_err() { return End::Retry(true); }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod net_error_tests {
+    use super::LimonError;
+
+    #[test]
+    fn refused_is_recognized() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        // 端口 9（discard）本机一般没有监听：连接被拒
+        let err = rt.block_on(async { reqwest::Client::new().get("http://127.0.0.1:9/").send().await.unwrap_err() });
+        match LimonError::net(err) {
+            LimonError::Network { reason } => assert_eq!(reason, "连不上服务器（端口没开或服务器没运行）"),
+            other => panic!("{other:?}"),
         }
     }
 }
