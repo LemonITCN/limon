@@ -126,7 +126,7 @@ impl TasksPage {
         sc.set_child(Some(&clamp));
         let stack = gtk::Stack::new();
         stack.add_named(&sc, Some("list"));
-        stack.add_named(&util::empty_state("calendarClock", "还没有定时任务"), Some("empty"));
+        stack.add_named(&util::empty_state("还没有定时任务"), Some("empty"));
         let tv = adw::ToolbarView::new();
         let hb = adw::HeaderBar::new();
         hb.pack_start(&crate::shell::sidebar_toggle());

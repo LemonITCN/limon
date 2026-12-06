@@ -37,7 +37,7 @@ impl WorkersPage {
         sc.set_child(Some(&clamp));
         let stack = gtk::Stack::new();
         stack.add_named(&sc, Some("list"));
-        stack.add_named(&util::empty_state("laptop", "还没有分配给你的 Worker"), Some("empty"));
+        stack.add_named(&util::empty_state("还没有分配给你的 Worker"), Some("empty"));
         let tv = adw::ToolbarView::new();
         let hb = adw::HeaderBar::new();
         hb.set_show_back_button(false);

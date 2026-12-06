@@ -136,6 +136,8 @@ impl Shell {
         }
         if self.chat.current_sid().is_none() {
             self.chat.refresh_new();
+        } else {
+            self.chat.refresh_session_agent();
         }
         self.sidebar.render();
     }
@@ -278,6 +280,7 @@ impl Sidebar {
         let list = gtk::ListBox::new();
         list.add_css_class("navigation-sidebar");
         list.set_selection_mode(gtk::SelectionMode::Single);
+        list.set_placeholder(Some(&util::empty_hint("还没有会话，点上面「新会话」开始")));
         let sc = gtk::ScrolledWindow::new();
         sc.set_hscrollbar_policy(gtk::PolicyType::Never);
         sc.set_vexpand(true);
@@ -525,13 +528,17 @@ impl Sidebar {
             }
             _ => {}
         }
+        // 智能体徽标：自定义智能体是它的图标色块，默认智能体（没有 agent_id）是小柠檬宝宝
         let aid = s(x, "agent_id");
-        if !aid.is_empty() {
-            if let Some(a) = app().agents.borrow().iter().find(|a| s(a, "id") == aid) {
-                let bd = LIcon::badge(&s(a, "icon"), &s(a, "color"), 16);
-                bd.set_tooltip_text(Some(&s(a, "name")));
-                top.append(&bd);
-            }
+        if aid.is_empty() {
+            let m = crate::mascot::image(16);
+            m.set_valign(gtk::Align::Center);
+            m.set_tooltip_text(Some("Limon"));
+            top.append(&m);
+        } else if let Some(a) = app().agents.borrow().iter().find(|a| s(a, "id") == aid) {
+            let bd = LIcon::badge(&s(a, "icon"), &s(a, "color"), 16);
+            bd.set_tooltip_text(Some(&s(a, "name")));
+            top.append(&bd);
         }
         if s(x, "source") == "task" {
             let c = LIcon::new("clock", 13);

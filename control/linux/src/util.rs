@@ -191,16 +191,41 @@ pub fn spinner() -> gtk::Spinner {
     s
 }
 
-/// 一个占满的空状态页。
-pub fn empty_state(icon: &str, title: &str) -> gtk::Box {
-    let b = gtk::Box::new(gtk::Orientation::Vertical, 12);
+/// 一个占满的空状态页：柠檬宝宝 + 一句话。
+pub fn empty_state(title: &str) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    b.add_css_class("empty-state");
     b.set_valign(gtk::Align::Center);
     b.set_halign(gtk::Align::Center);
     b.set_vexpand(true);
-    let i = crate::icons::LIcon::new(icon, 40);
-    i.add_css_class("dim-label");
-    b.append(&i);
-    b.append(&label(title, &["dim-label"]));
+    b.set_margin_start(16);
+    b.set_margin_end(16);
+    b.append(&crate::mascot::image(80));
+    let l = label(title, &["dim-label"]);
+    l.set_xalign(0.5);
+    l.set_wrap(true);
+    l.set_justify(gtk::Justification::Center);
+    b.append(&l);
+    b
+}
+
+/// 列表里的小号空状态（侧栏会话列表这类窄处）。
+pub fn empty_hint(title: &str) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    b.add_css_class("empty-state");
+    b.set_valign(gtk::Align::Center);
+    b.set_halign(gtk::Align::Center);
+    b.set_margin_top(32);
+    b.set_margin_bottom(32);
+    b.set_margin_start(12);
+    b.set_margin_end(12);
+    b.append(&crate::mascot::image(48));
+    let l = label(title, &["dim-label", "caption"]);
+    l.set_xalign(0.5);
+    l.set_wrap(true);
+    l.set_max_width_chars(16);
+    l.set_justify(gtk::Justification::Center);
+    b.append(&l);
     b
 }
 

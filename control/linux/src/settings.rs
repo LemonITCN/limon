@@ -324,10 +324,24 @@ impl SettingsPage {
         ga.add(&sk);
         page.add(&ga);
 
-        // ---- 关于 ----
+        // ---- 关于：柠檬宝宝 + 应用名与版本 ----
+        let gh = adw::PreferencesGroup::new();
+        let hero = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        hero.add_css_class("about-hero");
+        hero.append(&crate::mascot::image(56));
+        let hv = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        hv.set_valign(gtk::Align::Center);
+        hv.append(&util::label("Limon", &["title-3"]));
+        let ver = util::label(&format!("版本 {}", limon_client::core_version()), &["dim-label"]);
+        ver.set_selectable(true);
+        ver.set_can_focus(false);
+        hv.append(&ver);
+        hero.append(&hv);
+        gh.add(&hero);
+        page.add(&gh);
+
         let gb = adw::PreferencesGroup::new();
         gb.set_title("关于");
-        gb.add(&prop_row("版本", limon_client::core_version().as_str()));
         let addr = app::client().map(|c| c.server_address()).unwrap_or_default();
         let ar = prop_row("服务器地址", &addr);
         let cp = icons::button("copy", "复制");

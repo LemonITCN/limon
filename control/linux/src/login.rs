@@ -4,25 +4,18 @@ use crate::app::{self, app, client_name, platform_body, spawn, toast, ApiError};
 use crate::icons::LIcon;
 use crate::util::{self, b, s};
 use adw::prelude::*;
-use gtk::glib;
 use limon_client::LimonClient;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// 登录、两步验证、改密码、解锁页顶部的柠檬宝宝。
 fn logo(size: i32) -> gtk::Image {
-    let img = gtk::Image::from_icon_name(app::APP_ID);
-    img.set_pixel_size(size);
-    if let Some(t) = brand_texture() {
-        img.set_paintable(Some(&t));
-    }
+    let img = crate::mascot::image(size);
+    img.set_halign(gtk::Align::Center);
+    img.set_margin_bottom(2);
     img
-}
-
-/// 内置的应用图标（没装到系统图标主题时也能显示）。
-pub fn brand_texture() -> Option<gtk::gdk::Texture> {
-    gtk::gdk::Texture::from_bytes(&glib::Bytes::from_static(include_bytes!("../../../assets/brand/limon-256.png"))).ok()
 }
 
 fn card() -> gtk::Box {
@@ -103,7 +96,7 @@ impl Login {
 
         // ---- 第一步 ----
         let c = card();
-        c.append(&logo(72));
+        c.append(&logo(88));
         let t = util::label("登录 Limon", &["title-1"]);
         t.set_xalign(0.5);
         c.append(&t);
@@ -138,8 +131,7 @@ impl Login {
 
         // ---- 第二步：验证码 ----
         let c2 = card();
-        let i2 = LIcon::new("shield", 48);
-        c2.append(&i2);
+        c2.append(&logo(72));
         let t2 = util::label("两步验证", &["title-2"]);
         t2.set_xalign(0.5);
         c2.append(&t2);
@@ -172,7 +164,7 @@ impl Login {
 
         // ---- 改密码 ----
         let c3 = card();
-        c3.append(&LIcon::new("lock", 48));
+        c3.append(&logo(72));
         let t3 = util::label("请修改密码", &["title-2"]);
         t3.set_xalign(0.5);
         c3.append(&t3);
@@ -522,7 +514,7 @@ pub struct Unlock {
 impl Unlock {
     pub fn new() -> Rc<Unlock> {
         let c = card();
-        c.append(&logo(72));
+        c.append(&logo(80));
         let name = util::label("", &["title-2"]);
         name.set_xalign(0.5);
         c.append(&name);

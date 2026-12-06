@@ -32,6 +32,8 @@ pub struct ChatPage {
     deliver_sw: gtk::Switch,
     deliver_dd: gtk::DropDown,
     deliver_ids: RefCell<Vec<String>>,
+    /// 输入框提示：「给 <回复者> 发消息」
+    placeholder: gtk::Label,
     text: gtk::TextView,
     send: gtk::Button,
     send_icon: LIcon,
@@ -183,6 +185,7 @@ impl ChatPage {
         tsc.set_hexpand(true);
         let placeholder = util::label("给 Limon 发消息", &["dim-label", "placeholder"]);
         placeholder.set_can_target(false);
+        placeholder.set_ellipsize(gtk::pango::EllipsizeMode::End);
         placeholder.set_valign(gtk::Align::Start);
         placeholder.set_margin_top(8);
         placeholder.set_margin_start(4);
@@ -294,6 +297,7 @@ impl ChatPage {
             deliver_sw,
             deliver_dd,
             deliver_ids: RefCell::new(vec![]),
+            placeholder: placeholder.clone(),
             text,
             send,
             send_icon,
@@ -593,6 +597,21 @@ impl ChatPage {
         self.web.call("setTheme", &[json!({"dark": dark, "platform": "linux", "fontSize": 14, "compact": false})]);
     }
 
+    /// 告诉渲染器这轮回复者是谁（docs/renderer.md setAssistant）：默认智能体是 Limon（柠檬宝宝），
+    /// 自定义智能体传名字与颜色名。会话用的智能体已不在我的列表里（被删或收回）时用中性的「智能体」。
+    fn push_assistant(&self) {
+        let agent = self.agent.borrow();
+        let a = if !agent.is_null() {
+            json!({"name": s(&agent, "name"), "color": s(&agent, "color")})
+        } else if self.sid.borrow().is_some() && !s(&self.session.borrow(), "agent_id").is_empty() {
+            json!({"name": "智能体", "color": "gray"})
+        } else {
+            json!({"name": "Limon"})
+        };
+        self.placeholder.set_text(&format!("给 {} 发消息", s(&a, "name")));
+        self.web.call("setAssistant", &[a]);
+    }
+
     fn push_workers(&self) {
         let map: serde_json::Map<String, Value> = app().workers.borrow().iter().map(|w| (s(w, "id"), Value::String(s(w, "name")))).collect();
         self.web.call("setWorkers", &[Value::Object(map)]);
@@ -602,6 +621,7 @@ impl ChatPage {
     fn push_all(&self) {
         self.push_theme();
         self.push_workers();
+        self.push_assistant();
         if self.sid.borrow().is_some() {
             let msgs = Value::Array(self.messages.borrow().clone());
             self.web.call("setMessages", &[msgs, Value::Bool(self.has_more.get())]);
@@ -765,6 +785,7 @@ impl ChatPage {
         let agent = if aid.is_empty() { Value::Null } else { app().agents.borrow().iter().find(|a| s(a, "id") == aid).cloned().unwrap_or(Value::Null) };
         self.set_title_agent(&agent);
         self.agent.replace(agent);
+        self.push_assistant();
         let t = s(sess, "title");
         self.title.set_text(if t.is_empty() { "新会话" } else { &t });
         let st = s(sess, "status");
@@ -836,6 +857,7 @@ impl ChatPage {
         }
         self.set_title_agent(&agent);
         self.agent.replace(agent);
+        self.push_assistant();
         if !self.computer_ok() {
             self.sel_workers.replace(vec![]);
         }
@@ -870,7 +892,20 @@ impl ChatPage {
                 }
             }
         }
+        self.push_assistant();
         self.render_examples();
+    }
+
+    /// 智能体列表变了（或比会话晚到）：打开着的会话重新对上它的智能体，标题图标与回复者跟着换。
+    pub fn refresh_session_agent(&self) {
+        if self.sid.borrow().is_none() {
+            return;
+        }
+        let aid = s(&self.session.borrow(), "agent_id");
+        let agent = if aid.is_empty() { Value::Null } else { app().agents.borrow().iter().find(|a| s(a, "id") == aid).cloned().unwrap_or(Value::Null) };
+        self.set_title_agent(&agent);
+        self.agent.replace(agent);
+        self.push_assistant();
     }
 
     pub fn preset_workers(self: &Rc<Self>, ws: Vec<String>) {
@@ -1370,12 +1405,7 @@ impl ChatPage {
                 let v = gtk::Box::new(gtk::Orientation::Vertical, 4);
                 let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
                 if a.is_null() {
-                    let img = gtk::Image::new();
-                    if let Some(t) = crate::login::brand_texture() {
-                        img.set_paintable(Some(&t));
-                    }
-                    img.set_pixel_size(24);
-                    top.append(&img);
+                    top.append(&crate::mascot::image(24));
                     top.append(&util::label("Limon", &["heading"]));
                 } else {
                     top.append(&LIcon::badge(&s(&a, "icon"), &s(&a, "color"), 24));
@@ -1409,11 +1439,9 @@ impl ChatPage {
             self.examples.append(&sc);
         }
         if agent.is_null() {
-            let logo = gtk::Image::new();
-            if let Some(t) = crate::login::brand_texture() {
-                logo.set_paintable(Some(&t));
-            }
-            logo.set_pixel_size(56);
+            // 默认智能体：开场白上方放大一点的柠檬宝宝
+            let logo = crate::mascot::image(104);
+            logo.set_halign(gtk::Align::Center);
             self.examples.append(&logo);
         } else {
             let badge = LIcon::badge(&s(&agent, "icon"), &s(&agent, "color"), 56);

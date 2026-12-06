@@ -46,7 +46,7 @@ impl NotifPage {
         sc.set_child(Some(&clamp));
         let stack = gtk::Stack::new();
         stack.add_named(&sc, Some("list"));
-        stack.add_named(&util::empty_state("bell", "没有通知"), Some("empty"));
+        stack.add_named(&util::empty_state("没有通知"), Some("empty"));
         let all = gtk::Button::new();
         all.set_child(Some(&icons::label_box("checkCheck", "全部已读", 16)));
         all.add_css_class("flat");
