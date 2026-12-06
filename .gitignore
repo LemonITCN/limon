@@ -2,6 +2,8 @@
 /control/linux/target/
 **/node_modules/
 server/web/dist/
+# 网页聊天用的渲染器副本（server/web/scripts/copy-renderer.mjs 构建前复制）
+server/web/public/renderer.html
 .DS_Store
 .secrets/
 *.jks

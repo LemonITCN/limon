@@ -94,7 +94,7 @@ async function verify(code: string) {
 
     <TotpBind v-else-if="step === 'totp' && bind" :secret="bind.secret" :otpauth-url="bind.otpauth_url" :loading="busy" :error="error" @submit="verify" />
 
-    <RecoveryCodes v-else-if="step === 'codes'" :codes="codes" @done="router.replace('/')" />
+    <RecoveryCodes v-else-if="step === 'codes'" :codes="codes" @done="router.replace('/admin')" />
   </AuthShell>
 </template>
 

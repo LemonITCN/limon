@@ -13,8 +13,11 @@ const props = defineProps<{
   userOptions?: { value: string; label: string }[]
   busy?: boolean
   where?: string
+  /** 只能 HTTP（用户私有 MCP） */
+  httpOnly?: boolean
 }>()
 const emit = defineEmits<{ 'update:open': [boolean]; submit: [McpInput] }>()
+const drawerSize = window.innerWidth < 600 ? '100%' : 520
 
 const form = reactive({
   name: '',
@@ -40,7 +43,7 @@ watch(
       name: e?.name ?? '',
       enabled: e?.enabled ?? true,
       trusted: e?.trusted ?? false,
-      transport: e?.transport ?? 'stdio',
+      transport: props.httpOnly ? 'http' : (e?.transport ?? 'stdio'),
       command: e?.command ?? '',
       argsText: (e?.args ?? []).join('\n'),
       env: (e?.env ?? []).map((x) => ({ ...x })),
@@ -80,12 +83,12 @@ function submit() {
 </script>
 
 <template>
-  <a-drawer :open="open" :title="(editing ? '编辑 MCP' : '添加 MCP') + (where ? ` · ${where}` : '')" :size="520" @update:open="(v: boolean) => emit('update:open', v)">
+  <a-drawer :open="open" :title="(editing ? '编辑 MCP' : '添加 MCP') + (where ? ` · ${where}` : '')" :size="drawerSize" @update:open="(v: boolean) => emit('update:open', v)">
     <a-form layout="vertical">
       <a-form-item label="名字" required>
         <a-input v-model:value="form.name" :maxlength="60" placeholder="例如 github" />
       </a-form-item>
-      <a-form-item label="传输方式">
+      <a-form-item v-if="!httpOnly" label="传输方式">
         <a-radio-group v-model:value="form.transport" option-type="button">
           <a-radio-button value="stdio">stdio（本地命令）</a-radio-button>
           <a-radio-button value="http">HTTP</a-radio-button>

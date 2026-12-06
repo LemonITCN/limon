@@ -1,14 +1,15 @@
 {
-  "name": "limon-admin",
+  "name": "limon-web",
   "version": "0.1.0",
   "private": true,
-  "description": "Limon 服务器内置 Web 管理后台（Vue 3 + antdv-next）",
+  "description": "Limon 服务器自带的网页：网页聊天（/）与管理后台（/admin）（Vue 3 + antdv-next）",
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "renderer": "node scripts/copy-renderer.mjs",
+    "dev": "node scripts/copy-renderer.mjs && vite",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
-    "build": "vue-tsc --noEmit -p tsconfig.json && vite build"
+    "build": "node scripts/copy-renderer.mjs && vue-tsc --noEmit -p tsconfig.json && vite build"
   },
   "dependencies": {
     "antdv-next": "1.7.1",

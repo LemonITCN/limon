@@ -221,3 +221,63 @@ body {
     width: 100%;
   }
 }
+
+/* ---------------- 网页聊天（src/chat） ---------------- */
+:root {
+  /* 对话区底色与渲染器（control/shared/renderer）一致 */
+  --ch-main: #ffffff;
+  --ch-side: #f5f6f7;
+  --ch-input: #ffffff;
+  --ch-hover: rgba(31, 35, 40, 0.05);
+  --ch-active: rgba(31, 35, 40, 0.08);
+}
+[data-theme='dark'] {
+  --ch-main: #141618;
+  --ch-side: #0f1113;
+  --ch-input: #1c1f22;
+  --ch-hover: rgba(255, 255, 255, 0.06);
+  --ch-active: rgba(255, 255, 255, 0.1);
+}
+
+.ch-h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 18px;
+  font-weight: 650;
+  margin: 0 0 16px;
+}
+.ch-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lm-text-2);
+  margin: 22px 0 8px;
+}
+.ch-card {
+  border: 1px solid var(--lm-border);
+  border-radius: 12px;
+  background: var(--ch-main);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+.ch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 16px;
+}
+.ch-row + .ch-row {
+  border-top: 1px solid var(--lm-border);
+}
+.ch-row > .lbl {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+}
+.ch-row > .lbl .sub {
+  font-size: 12.5px;
+  color: var(--lm-text-3);
+  margin-top: 1px;
+}

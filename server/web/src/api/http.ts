@@ -1,6 +1,7 @@
-// 请求封装：同源 /api，Cookie（limon_admin）登录。
-// - 非 GET 请求自动带 X-Limon-CSRF（登录或 GET /api/admin/me 时拿到，只存在内存里）
-// - 出错时默认提示服务器返回的 error.message；401 交给路由跳登录页
+// 请求封装：同源 /api，Cookie 登录。管理后台（/api/admin/*、/api/setup/*，Cookie limon_admin）与
+// 网页聊天（其余接口，Cookie limon_web）是两套独立的登录，各有各的 CSRF 值。
+// - 非 GET 请求自动带 X-Limon-CSRF（登录或取「我」时拿到，只存在内存里）
+// - 出错时默认提示服务器返回的 error.message；401 / 423 / 要求改密码交给各自的监听
 import { toast } from '@/utils/feedback'
 
 export class ApiError extends Error {
@@ -22,25 +23,46 @@ export interface RequestOptions {
   silent?: boolean
   /** 401 时不触发全局跳登录（登录、初始化等接口自己处理） */
   noAuthRedirect?: boolean
+  /** 额外的请求头 */
+  headers?: Record<string, string>
 }
 
-let csrfToken = ''
+/** admin = 管理后台；chat = 网页聊天 */
+export type Area = 'admin' | 'chat'
 
-export function setCsrf(token: string) {
-  csrfToken = token || ''
+export function areaOf(path: string): Area {
+  return path.startsWith('/admin/') || path.startsWith('/setup/') ? 'admin' : 'chat'
+}
+
+const csrfTokens: Record<Area, string> = { admin: '', chat: '' }
+
+export function setCsrf(token: string, area: Area = 'admin') {
+  csrfTokens[area] = token || ''
+}
+
+export function csrfOf(area: Area): string {
+  return csrfTokens[area]
 }
 
 type AuthListener = () => void
-const authListeners: AuthListener[] = []
-const pwListeners: AuthListener[] = []
-
-/** 接口返回 password_change_required：必须先改密码 */
-export function onPasswordChangeRequired(fn: AuthListener) {
-  pwListeners.push(fn)
+const listeners: Record<'auth' | 'pw' | 'locked', Record<Area, AuthListener[]>> = {
+  auth: { admin: [], chat: [] },
+  pw: { admin: [], chat: [] },
+  locked: { admin: [], chat: [] },
 }
 
-export function onUnauthorized(fn: AuthListener) {
-  authListeners.push(fn)
+/** 接口返回 password_change_required：必须先改密码 */
+export function onPasswordChangeRequired(fn: AuthListener, area: Area = 'admin') {
+  listeners.pw[area].push(fn)
+}
+
+export function onUnauthorized(fn: AuthListener, area: Area = 'admin') {
+  listeners.auth[area].push(fn)
+}
+
+/** 接口返回 423 locked（网页聊天的「每次进入都验证」） */
+export function onLocked(fn: AuthListener, area: Area = 'chat') {
+  listeners.locked[area].push(fn)
 }
 
 function buildQuery(query?: Record<string, unknown>): string {
@@ -56,8 +78,9 @@ function buildQuery(query?: Record<string, unknown>): string {
 
 export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
   const hasBody = opts.body !== undefined
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  if (method !== 'GET') headers['X-Limon-CSRF'] = csrfToken
+  const area = areaOf(path)
+  const headers: Record<string, string> = { Accept: 'application/json', ...(opts.headers ?? {}) }
+  if (method !== 'GET') headers['X-Limon-CSRF'] = csrfTokens[area]
   if (hasBody) headers['Content-Type'] = 'application/json'
   if (opts.raw) headers['Content-Type'] = 'application/octet-stream'
 
@@ -88,9 +111,11 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
     const e = body?.error ?? {}
     const err = new ApiError(res.status, e.code ?? 'http_' + res.status, e.message || `请求失败（${res.status}）`)
     if (res.status === 401 && !opts.noAuthRedirect) {
-      authListeners.forEach((l) => l())
+      listeners.auth[area].forEach((l) => l())
     } else if (err.code === 'password_change_required') {
-      pwListeners.forEach((l) => l())
+      listeners.pw[area].forEach((l) => l())
+    } else if (err.code === 'locked' && !opts.noAuthRedirect) {
+      listeners.locked[area].forEach((l) => l())
     } else if (!opts.silent) {
       toast.error(err.message)
     }

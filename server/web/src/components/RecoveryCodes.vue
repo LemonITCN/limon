@@ -4,13 +4,13 @@ import { Copy, Download } from 'lucide-vue-next'
 import { copyText } from '@/utils/feedback'
 
 // 展示恢复码；勾选「我已保存」后才能继续
-const props = defineProps<{ codes: string[]; okText?: string }>()
+const props = defineProps<{ codes: string[]; okText?: string; fileTitle?: string }>()
 const emit = defineEmits<{ done: [] }>()
 const saved = ref(false)
 const text = computed(() => props.codes.join('\n'))
 
 function download() {
-  const blob = new Blob([`Limon 管理员恢复码（每个只能用一次）\n\n${text.value}\n`], { type: 'text/plain' })
+  const blob = new Blob([`${props.fileTitle ?? 'Limon 管理员恢复码'}（每个只能用一次）\n\n${text.value}\n`], { type: 'text/plain' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = 'limon-recovery-codes.txt'

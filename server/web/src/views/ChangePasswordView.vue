@@ -26,7 +26,7 @@ async function submit() {
     await api.changePassword(form.old, form.new1, true)
     session.mustChange = false
     toast.success('密码已修改')
-    router.replace('/')
+    router.replace('/admin')
   } catch (e) {
     form.error = api.errorText(e)
   } finally {

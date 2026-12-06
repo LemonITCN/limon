@@ -16,6 +16,18 @@ export const toast = {
   info: (text: string) => bound?.message.info(text),
 }
 
+/** 右下角的通知卡片（网页聊天收到通知时） */
+export function notify(opts: { title: string; body?: string; onClick?: () => void }) {
+  bound?.notification.open({
+    title: opts.title,
+    description: opts.body,
+    placement: 'bottomRight',
+    duration: 6,
+    onClick: opts.onClick,
+    style: opts.onClick ? { cursor: 'pointer' } : undefined,
+  })
+}
+
 export interface ConfirmOptions {
   title: string
   content?: string

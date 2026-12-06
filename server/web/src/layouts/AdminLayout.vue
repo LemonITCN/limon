@@ -37,18 +37,18 @@ const router = useRouter()
 const icon = (c: Component) => () => h(c, { size: 16, strokeWidth: 1.8 })
 
 const menuItems = [
-  { key: '/', icon: icon(LayoutDashboard), label: '概览' },
+  { key: '/admin', icon: icon(LayoutDashboard), label: '概览' },
   {
     type: 'group' as const,
     key: 'g1',
     label: '资源',
     children: [
-      { key: '/users', icon: icon(Users), label: '用户' },
-      { key: '/workers', icon: icon(Cpu), label: 'Worker' },
-      { key: '/mcp', icon: icon(Plug), label: 'MCP 插件' },
-      { key: '/agents', icon: icon(Bot), label: '智能体' },
-      { key: '/skills', icon: icon(BookOpen), label: 'Skills' },
-      { key: '/providers', icon: icon(Sparkles), label: '模型供应商' },
+      { key: '/admin/users', icon: icon(Users), label: '用户' },
+      { key: '/admin/workers', icon: icon(Cpu), label: 'Worker' },
+      { key: '/admin/mcp', icon: icon(Plug), label: 'MCP 插件' },
+      { key: '/admin/agents', icon: icon(Bot), label: '智能体' },
+      { key: '/admin/skills', icon: icon(BookOpen), label: 'Skills' },
+      { key: '/admin/providers', icon: icon(Sparkles), label: '模型供应商' },
     ],
   },
   {
@@ -56,9 +56,9 @@ const menuItems = [
     key: 'g2',
     label: '运行',
     children: [
-      { key: '/sessions', icon: icon(MessagesSquare), label: '会话审计' },
-      { key: '/tasks', icon: icon(CalendarClock), label: '定时任务' },
-      { key: '/usage', icon: icon(ChartColumn), label: '用量' },
+      { key: '/admin/sessions', icon: icon(MessagesSquare), label: '会话审计' },
+      { key: '/admin/tasks', icon: icon(CalendarClock), label: '定时任务' },
+      { key: '/admin/usage', icon: icon(ChartColumn), label: '用量' },
     ],
   },
   {
@@ -66,9 +66,9 @@ const menuItems = [
     key: 'g3',
     label: '系统',
     children: [
-      { key: '/settings', icon: icon(Settings), label: '设置' },
-      { key: '/audit', icon: icon(ScrollText), label: '审计日志' },
-      { key: '/server', icon: icon(Server), label: '服务器与账号' },
+      { key: '/admin/settings', icon: icon(Settings), label: '设置' },
+      { key: '/admin/audit', icon: icon(ScrollText), label: '审计日志' },
+      { key: '/admin/server', icon: icon(Server), label: '服务器与账号' },
     ],
   },
 ]
@@ -118,7 +118,7 @@ const accountItems = [
 ]
 async function onAccount(info: { key: string | number }) {
   const key = String(info.key)
-  if (key === 'account') router.push('/server')
+  if (key === 'account') router.push('/admin/server')
   else if (key === 'logout') {
     try {
       await api.logout()
@@ -146,7 +146,7 @@ const initial = computed(() => (name.value || '?').slice(0, 1).toUpperCase())
       theme="dark"
       class="sider"
     >
-      <div class="brand" @click="router.push('/')">
+      <div class="brand" @click="router.push('/admin')">
         <BrandLogo :size="28" />
         <div v-if="!prefs.siderCollapsed" class="brand-text">
           <div class="brand-name">Limon</div>

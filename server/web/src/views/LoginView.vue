@@ -34,7 +34,7 @@ onMounted(async () => {
 })
 
 function enter() {
-  const next = typeof route.query.next === 'string' && route.query.next.startsWith('/') ? route.query.next : '/'
+  const next = typeof route.query.next === 'string' && route.query.next.startsWith('/admin') ? route.query.next : '/admin'
   router.replace(next)
 }
 
