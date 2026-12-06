@@ -4,7 +4,7 @@
 
 [下载最新版](https://github.com/LemonITCN/limon/releases/latest)
 
-- **三类端**：Server（中心，大模型与 agent loop 都在这里，内置 Web 管理后台）、Worker（工作节点，装在要被操作的电脑上）、Limon 客户端（macOS、Windows、Linux、安卓、iOS、鸿蒙，手机与平板都适配）。
+- **三类端**：Server（中心，大模型与 agent loop 都在这里，自带网页聊天与管理后台）、Worker（工作节点，装在要被操作的电脑上）、Limon 客户端（macOS、Windows、Linux、安卓、iOS、鸿蒙，手机与平板都适配；也可以直接用浏览器打开服务器地址网页聊天）。
 - **一个会话可以引用多台电脑**，随时增减；模型想用没引用的电脑会先问你。
 - **MCP**：服务器的全局插件（管理员配，可按用户授权）、你自己的私有插件、每台 worker 上的插件，每个会话可以分别开关。
 - **模型**：OpenCode Go、火山引擎方舟（可添加多个供应商、逐个启用模型），支持看图模型与画图模型。Key 只在服务器上，加密存储。

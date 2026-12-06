@@ -8,7 +8,7 @@ Limon 是可以私有部署的 AI 管家：在手机、平板或电脑上对话�
 
 | 端 | 作用 | 平台 | 形态 |
 |---|---|---|---|
-| Server（`limon-server`） | 用户、worker、会话、定时任务、大模型供应商、MCP 的中心；**agent loop 与大模型调用都在这里**；内置 Web 管理后台（只给管理员） | Linux、macOS、Windows | 单文件可执行程序：无参数在终端里运行进交互菜单，`run` 前台运行，`install-service` 装成系统服务，`self-update` 自升级。另有有头版 **Limon Server**（Mac 菜单栏 / Windows 托盘 / Linux GTK4 托盘小窗口），只管启停、后台运行、装成服务、打开管理网页 |
+| Server（`limon-server`） | 用户、worker、会话、定时任务、大模型供应商、MCP 的中心；**agent loop 与大模型调用都在这里**；自带网页：根路径 `/` 是网页聊天（所有用户），`/admin` 是管理后台（只给管理员） | Linux、macOS、Windows | 单文件可执行程序：无参数在终端里运行进交互菜单，`run` 前台运行，`install-service` 装成系统服务，`self-update` 自升级。另有有头版 **Limon Server**（Mac 菜单栏 / Windows 托盘 / Linux GTK4 托盘小窗口），只管启停、后台运行、装成服务、打开管理网页 |
 | Worker（`limon-worker`） | 工作节点：受服务器指挥控制本机（命令、文件、截屏、鼠标键盘…），以本机身份调用本机配置的 MCP | macOS、Windows、Linux（有头 + 无头） | 单文件可执行程序（无头，命令行 + 服务）；有头版 **Limon Worker**（Mac 菜单栏 / Windows 托盘 / Linux GTK4 托盘），内部调用同一个 `limon-worker` |
 | Control（**Limon**） | 对话界面：会话、引用 worker、选模型与 MCP、确认危险操作、定时任务、通知 | macOS、Windows、Linux、安卓、iOS、鸿蒙 | 原生应用，手机与平板两种布局 |
 
@@ -26,7 +26,7 @@ Limon 是可以私有部署的 AI 管家：在手机、平板或电脑上对话�
 | `crates/limon-mcp` | MCP 客户端（stdio、Streamable HTTP），服务器与 worker 共用 |
 | `crates/limon-tools` | 电脑控制工具：命令、文件、截屏、鼠标键盘、剪贴板、进程，worker 用 |
 | `crates/limon-client` | control 端公共内核：登录、请求、事件流；经 uniffi 导出给 Swift / Kotlin / C#，经 napi 导出给鸿蒙 |
-| `server/` | `limon-server`（Rust + axum + SQLite），含 agent loop（`server/src/agent/`）；`server/web` 管理后台（Vue 3 + Vite，打进可执行文件） |
+| `server/` | `limon-server`（Rust + axum + SQLite），含 agent loop（`server/src/agent/`）；`server/web` 网页聊天与管理后台（Vue 3 + Vite，打进可执行文件；聊天对话区复用共用渲染器） |
 | `worker/` | `worker/cli`（`limon-worker`），`worker/macos`、`worker/windows`、`worker/linux`（有头版界面） |
 | `control/` | `macos`（SwiftUI）、`windows`（WPF）、`linux`（GTK4 + Rust）、`android`（Kotlin + Compose）、`ios`（SwiftUI）、`harmony`（ArkTS + ArkUI） |
 | `server-gui/` | `macos`、`windows`、`linux`：Limon Server 有头版 |
@@ -50,7 +50,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 ## 4. 用户与权限
 
 - 角色：`admin`、`user`。账号只能由管理员在 Web 后台创建，没有注册。第一个管理员在服务器初始化网址里创建（见 security.md 2.1）。
-- Web 后台只给管理员登录，且强制两步验证（TOTP）。普通用户只用 Limon 客户端。管理员也可以用客户端。
+- 管理后台（`/admin`）只给管理员登录，且强制两步验证（TOTP）。所有用户都可以用 Limon 客户端，或用浏览器打开服务器地址使用网页聊天（`/`，功能与客户端一致，安全见 security.md 2.5）。
 - 管理员把 worker 分配给用户（多对多）。同一台 worker 可以分给多个用户同时使用；会话属于用户，各看各的；管理员在后台能查看全部会话（审计）。
 - 管理员给每个用户设可用模型（全部启用的模型，或指定若干）与可用的服务器 MCP（全局 MCP 各自设「所有用户」或指定用户）。
 - 用户自己的两步验证（客户端「设置 → 安全」）：
