@@ -664,6 +664,33 @@ impl ChatPage {
                     call("POST", format!("/api/sessions/{sid}/messages"), Some(json!({"text": s(&last, "text"), "attachments": ids})), move |v| me.upsert_message(&v));
                 }
             }
+            // 交互组件作答（docs/ui-components.md）：成功后服务器推来的组件更新与用户消息照常 upsertMessage，
+            // 失败时告诉渲染器，组件恢复可操作并显示原因
+            "uiAnswer" => {
+                let Some(sid) = self.current_sid() else { return };
+                let id = s(&m, "id");
+                if id.is_empty() {
+                    return;
+                }
+                let value = m.get("value").cloned().unwrap_or(Value::Null);
+                let (me, g) = (self.clone(), self.gen.get());
+                spawn(async move {
+                    let path = format!("/api/sessions/{sid}/ui/{}/answer", crate::net::encode_query(&id));
+                    if let Err(e) = app::req("POST", &path, Some(json!({ "value": value }))).await {
+                        if me.gen.get() == g {
+                            // 网络错误的原文带着请求地址，组件下面只说人话
+                            let reason = if e.code == "network" {
+                                "连不上服务器，请稍后再试".to_string()
+                            } else if e.message.is_empty() {
+                                "提交失败".to_string()
+                            } else {
+                                e.message
+                            };
+                            me.web.call("uiAnswerFailed", &[Value::String(id), Value::String(reason)]);
+                        }
+                    }
+                });
+            }
             "loadMore" => self.load_more(),
             "copy" => {
                 util::copy_text(&s(&m, "text"));
