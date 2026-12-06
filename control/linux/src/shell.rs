@@ -10,6 +10,8 @@ use serde_json::Value;
 use std::cell::{OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
+const EMPTY_SESSIONS: &str = "还没有会话，点上面「新会话」开始";
+
 thread_local! {
     static SPLIT: OnceCell<adw::OverlaySplitView> = const { OnceCell::new() };
 }
@@ -280,7 +282,7 @@ impl Sidebar {
         let list = gtk::ListBox::new();
         list.add_css_class("navigation-sidebar");
         list.set_selection_mode(gtk::SelectionMode::Single);
-        list.set_placeholder(Some(&util::empty_hint("还没有会话，点上面「新会话」开始")));
+        list.set_placeholder(Some(&util::empty_hint(EMPTY_SESSIONS)));
         let sc = gtk::ScrolledWindow::new();
         sc.set_hscrollbar_policy(gtk::PolicyType::Never);
         sc.set_vexpand(true);
@@ -485,6 +487,8 @@ impl Sidebar {
     pub fn render(&self) {
         self.rendering.set(true);
         self.list.remove_all();
+        // GTK4 的 remove_all 会把占位控件也移除，重建后要再设一次，否则没有会话时侧栏是空白
+        self.list.set_placeholder(Some(&util::empty_hint(EMPTY_SESSIONS)));
         let workers = app().workers.borrow().clone();
         let ss = self.sessions.borrow().clone();
         for x in ss.iter() {
