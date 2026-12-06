@@ -167,6 +167,35 @@ try:
         s = req("POST", "/api/sessions", {"model": model, "agent_id": ag["id"]}, token=tok)
         ss, seen = ask(s["id"], tok, "今天天气怎么样？")
         check("啊哈" in reply(seen), "智能体提示词生效")
+        # 交互组件
+        s = req("POST", "/api/sessions", {"model": model}, token=tok)
+        ss, seen = ask(s["id"], tok, "下周要和客户开个会，周二上午、周三下午、周四上午都可以，你让我选一个。")
+        comp = [m for m in seen if m["role"] == "tool" and m.get("ui")]
+        ok = bool(comp) and comp[0]["ui"]["interactive"]
+        check(ok, f"主动用交互组件让用户选（{comp[0]['ui']['component'].get('type') if comp else '没有用组件'}）")
+        if ok:
+            c = comp[0]["ui"]["component"]
+            value = {"selected": [c["options"][1]["value"]]} if c["type"] == "choice" else None
+            if value:
+                req("POST", f"/api/sessions/{s['id']}/ui/{comp[0]['ui']['id']}/answer", {"value": value}, token=tok)
+                ss, seen = ask(s["id"], tok, None) if False else (None, None)
+                t0 = time.time()
+                while time.time() - t0 < 300 and req("GET", f"/api/sessions/{s['id']}", token=tok)["status"] not in ("idle", "error"):
+                    time.sleep(1)
+                msgs = req("GET", f"/api/sessions/{s['id']}/messages?limit=200", token=tok)
+                last = [m for m in msgs if m["role"] == "assistant" and m["text"]]
+                label = c["options"][1]["label"]
+                print(f"   作答后回复：{(last[-1]['text'] if last else '')[:160]!r}")
+                if not last:
+                    for m in msgs[-6:]:
+                        print(f"   [{m['role']}] {m['text'][:200]!r} {[c['name'] for c in m.get('tool_calls') or []]}")
+                    print("   会话状态：", req("GET", f"/api/sessions/{s['id']}", token=tok).get("status"))
+                check(bool(last) and any(w in last[-1]["text"] for w in [label[:2], label[-2:]]), f"作答「{label}」后模型接着往下做")
+        s = req("POST", "/api/sessions", {"model": model}, token=tok)
+        ss, seen = ask(s["id"], tok, "用图表对比一下：北京 2189 万、上海 2487 万、广州 1882 万、深圳 1779 万（常住人口）。")
+        comp = [m for m in seen if m["role"] == "tool" and m.get("ui")]
+        bad = [m for m in seen if m["role"] == "tool" and "组件不合格" in m["text"]]
+        check(any(m["ui"]["component"]["type"] in ("chart", "table") for m in comp), f"数据对比用图表或表格（{[m['ui']['component']['type'] for m in comp]}，退回 {len(bad)} 次）")
         u = req("GET", "/api/admin/usage", csrf=csrf)
         print(f"   用量：{json.dumps(u, ensure_ascii=False)[:300]}")
 finally:

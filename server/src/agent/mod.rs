@@ -3,6 +3,7 @@
 mod files;
 mod prompt;
 pub mod tools;
+pub mod ui;
 
 use crate::db::params;
 use crate::state::{now_ms, St};
@@ -87,6 +88,9 @@ async fn to_openai(st: &St, history: &[Message], vision: bool, skills: &[crate::
                             text.push_str(&format!("（附件：{}，用 skill_read / skill_install 使用）\n", k.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>().join("、")));
                         }
                     }
+                }
+                if let Some(ua) = &m.ui_answer {
+                    text.push_str(&format!("\n[这是用户对组件 {} 的作答，结构化结果：{}]", ua.ui_id, ua.value));
                 }
                 for r in &m.refs {
                     let w = labels.get(&r.worker_id).cloned().unwrap_or_else(|| r.worker_id.clone());
@@ -296,6 +300,8 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
     };
     let user_name = user.public().display_name;
     let mut want_title = s.title.is_empty();
+    // 模型偶尔回一个空回复（只有思考或什么都没有）：重试一次，还是空就报错，免得用户什么都看不到
+    let mut empty_retried = false;
     let id_labels: std::collections::HashMap<String, String> = labeled.iter().map(|(l, w)| (w.id.clone(), l.clone())).collect();
 
     // 用户要求把附件原样存到某台电脑：先转发
@@ -395,8 +401,17 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
             if res.text.trim().is_empty() && res.finish_reason == "length" {
                 bail!("模型输出被截断（达到长度上限）");
             }
+            if res.text.trim().is_empty() {
+                if !empty_retried {
+                    empty_retried = true;
+                    tracing::warn!("模型返回了空回复，重试一次");
+                    continue;
+                }
+                bail!("模型没有返回内容，请重试或换一个模型");
+            }
             break;
         }
+        let mut stop_turn = false;
         for c in &calls {
             if cancel.is_cancelled() {
                 return Ok(());
@@ -413,11 +428,19 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
             }
             let summary: String = text.lines().next().unwrap_or("").chars().take(120).collect();
             st.to_subscribers(session_id, ServerWs::Event { session_id: session_id.to_string(), event: SessionEvent::ToolResult { run_id: run_id.to_string(), call_id: c.id.clone(), ok: out.ok, summary } });
-            let m = Message { role: MsgRole::Tool, text, tool_call_id: c.id.clone(), tool_name: c.name.clone(), worker_id: out.worker_id.or(c.worker_id.clone()), ok: out.ok, attachments, ..Default::default() };
+            stop_turn |= out.stop_turn;
+            let m = Message { role: MsgRole::Tool, text, tool_call_id: c.id.clone(), tool_name: c.name.clone(), worker_id: out.worker_id.or(c.worker_id.clone()), ok: out.ok, attachments, ui: out.ui, ..Default::default() };
             crate::sessions::insert_message(st, session_id, m).await.map_err(|e| anyhow!(e.message))?;
             if let Some(n) = out.notice {
                 crate::sessions::notice(st, session_id, &n).await;
             }
+        }
+        // 显示了等待作答的组件：这一轮到此为止，等用户作答（docs/ui-components.md 1）
+        if stop_turn {
+            if want_title {
+                make_title(st, &target, session_id).await;
+            }
+            return Ok(());
         }
         if want_title {
             want_title = false;

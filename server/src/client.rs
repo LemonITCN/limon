@@ -31,6 +31,7 @@ pub fn routes() -> Router<St> {
         .route("/sessions/{id}/messages", get(list_messages).post(send_message))
         .route("/sessions/{id}/cancel", post(cancel))
         .route("/sessions/{id}/confirm", post(confirm))
+        .route("/sessions/{id}/ui/{ui_id}/answer", post(ui_answer))
         .route("/attachments", post(upload).layer(DefaultBodyLimit::max(1100 << 20)))
         .route("/attachments/{id}", get(download))
         .route("/notifications", get(notifications))
@@ -377,7 +378,7 @@ async fn send_message(State(st): State<St>, a: Auth, Path(id): Path<String>, Jso
     for w in refs.iter().map(|r| r.worker_id.clone()).chain(req.deliver_worker.clone()) {
         crate::sessions::add_worker(&st, &s.id, &w).await?;
     }
-    let extra = crate::sessions::Extra { refs, deliver_worker: req.deliver_worker.clone() };
+    let extra = crate::sessions::Extra { refs, deliver_worker: req.deliver_worker.clone(), ui_answer: None };
     Ok(Json(crate::sessions::post_user_message_ex(&st, &s, req.text, atts, req.model, extra).await?))
 }
 
@@ -391,6 +392,30 @@ async fn confirm(State(st): State<St>, a: Auth, Path(id): Path<String>, Json(req
     crate::sessions::owned_session(&st, &a.user.id, false, &id).await?;
     crate::sessions::confirm_reply(&st, &a.user, &id, &req.confirm_id, req.approve)?;
     Ok(Json(json!({})))
+}
+
+#[derive(serde::Deserialize)]
+struct UiAnswerReq {
+    value: Value,
+}
+
+/// 作答交互组件（docs/ui-components.md 1）：校验、写回组件、再以用户身份发一条带摘要的消息。
+async fn ui_answer(State(st): State<St>, a: Auth, Path((id, ui_id)): Path<(String, String)>, Json(req): Json<UiAnswerReq>) -> ApiResult<Json<Message>> {
+    // 同一时刻只处理一个作答，避免连点两次都生效
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _g = LOCK.lock().await;
+    let s = crate::sessions::owned_session(&st, &a.user.id, false, &id).await?;
+    let mut m = crate::sessions::find_ui(&st, &id, Some(&ui_id), None).await?.ok_or_else(|| ApiErr::not_found("组件"))?;
+    let u = m.ui.as_mut().ok_or_else(|| ApiErr::not_found("组件"))?;
+    ensure(u.interactive, "这个组件不需要作答")?;
+    ensure(u.answer.is_none(), "这个组件已经作答过了")?;
+    let (value, summary) = crate::agent::ui::check_answer(&u.component, &req.value).map_err(ApiErr::invalid)?;
+    u.answer = Some(value.clone());
+    u.answer_text = summary.clone();
+    u.answered_at = now_ms();
+    crate::sessions::update_message(&st, &m).await?;
+    let extra = crate::sessions::Extra { refs: vec![], deliver_worker: None, ui_answer: Some(UiAnswer { ui_id, value }) };
+    Ok(Json(crate::sessions::post_user_message_ex(&st, &s, summary, vec![], None, extra).await?))
 }
 
 // ---------------- 附件 ----------------

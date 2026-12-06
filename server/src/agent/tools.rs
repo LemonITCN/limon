@@ -67,6 +67,25 @@ pub struct BuildInput<'a> {
     pub memory_write: bool,
 }
 
+/// show_ui 的工具说明（完整规范见 docs/ui-components.md）。
+const SHOW_UI_DESC: &str = "在对话里显示交互组件。需要用户从明确选项里选、填几项信息、确认操作时用交互组件（choice / form / confirm，或带按钮的 card、可选行的 table、可选时间的 calendar、interactive 的 checklist），调用后结束这一轮等用户作答，作答会作为用户的下一条消息到达；列多行数据用 table，趋势或占比用 chart，时间安排用 calendar 或 timeline，长任务用 steps / progress 并带 key（再次用同一 key 调用就是原地更新）。简单回答直接用文字。所有正文字段支持 Markdown；颜色只用 lemon green teal blue indigo purple pink red orange gray；时间用 YYYY-MM-DD、HH:MM、YYYY-MM-DDTHH:MM；不要编造数据。
+组件（component.type 及字段，title 都可选）：
+choice：question?, options[{value,label,description?}] 2–12 个, multiple?, min?, max?, allow_other?, submit_label?
+form：fields[{name,label,kind: text|textarea|number|select|multiselect|date|time|datetime|slider|switch, required?, placeholder?, default?, min?, max?, step?, options?[{value,label}]}] 1–20 个, submit_label?
+confirm：message, confirm_label?, cancel_label?, danger?
+card：title, subtitle?, icon?(Lucide 名), color?, attachment?(本会话附件 ID), body?, fields?[{label,value}], links?[{label,url}], buttons?[{value,label,primary?}]
+cards：layout?: grid|list, cards[card] 最多 12 张
+stats：items[{label,value,delta?,trend?: up|down|flat,hint?}] 1–8 项
+kv：items[{key,value}]
+callout：level?: info|success|warning|error, text
+progress：key?, label, value, max?(默认100), status?: running|done|error, detail?；或 items[{label,value,max?,status?,detail?}]
+steps：key?, direction?: horizontal|vertical, steps[{title,description?,status?: done|active|pending|error|skipped}] 2–12 步
+checklist：key?, interactive?, items[{text,done?}], submit_label?
+timeline：items[{time?,title,description?,status?: done|active|pending|error,icon?}]
+table：columns[{key,label,kind?: text|number|date|datetime|percent|link|tag, align?}] 1–20 列, rows[{列key: 值}] 最多 500 行（link 的值是 {label,url}，tag 的值是文字或 {label,color}）, sortable?, filterable?, page_size?, select?: none|single|multiple, submit_label?
+chart：kind: bar|line|area|pie|donut, x[标签], series[{name,data[数字，与 x 一一对应],color?}] 最多 12 组, unit?, stacked?, horizontal?
+calendar：view?: month|week|agenda, date?(聚焦日期), events[{title,start,end?,all_day?,color?,location?,description?}], select?: none|day|slot|event, slot_minutes?, day_start?, day_end?, submit_label?";
+
 pub fn build(st: &St, b: &BuildInput) -> Registry {
     let mut defs = Vec::new();
     let mut map = HashMap::new();
@@ -77,6 +96,7 @@ pub fn build(st: &St, b: &BuildInput) -> Registry {
         map.insert(name.to_string(), ToolKind::Server(name));
     }
 
+    add(&mut defs, &mut map, "show_ui", SHOW_UI_DESC, json!({"type":"object","properties":{"component":{"type":"object","description":"组件，必须有 type 字段，其余字段见工具说明","properties":{"type":{"type":"string","enum":["choice","form","confirm","card","cards","stats","kv","callout","progress","steps","checklist","timeline","table","chart","calendar"]}},"required":["type"]}},"required":["component"]}));
     if b.caps.web {
         add(&mut defs, &mut map, "web_fetch", "在服务器上抓取一个公开网页，返回正文（Markdown）。", json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}));
     }
@@ -276,6 +296,10 @@ pub struct Outcome {
     pub worker_id: Option<String>,
     /// 要在对话里显示的小字提示（「已记住：…」）
     pub notice: Option<String>,
+    /// show_ui 新显示的组件
+    pub ui: Option<UiBlock>,
+    /// 显示了等待作答的组件：这一批工具执行完就结束这一轮
+    pub stop_turn: bool,
 }
 
 impl Outcome {
@@ -420,7 +444,7 @@ async fn worker_result(ctx: &ExecCtx<'_>, worker_id: &str, req: ToolCallReq, tim
     if !r.meta.is_null() && r.meta.as_object().map(|o| !o.is_empty()).unwrap_or(false) {
         text.push_str(&format!("\n{}", r.meta));
     }
-    Outcome { ok: r.ok, text, images, worker_id: Some(worker_id.to_string()), notice: None }
+    Outcome { ok: r.ok, text, images, worker_id: Some(worker_id.to_string()), ..Default::default() }
 }
 
 /// 让 worker 从服务器下载一个文件到指定路径（大文件也不经 WebSocket）。
@@ -452,9 +476,46 @@ pub async fn send_file_to_worker(ctx: &ExecCtx<'_>, w: &WorkerInfo, src: crate::
     worker_result(ctx, &w.id, req, 900).await
 }
 
+async fn show_ui(ctx: &ExecCtx<'_>, args: &Value) -> Outcome {
+    use super::ui;
+    // 有的模型会把组件字段直接平铺在参数里
+    let comp = match args.get("component") {
+        Some(c) if c.is_object() => c.clone(),
+        _ if args.get("type").is_some() => args.clone(),
+        _ => return Outcome::err("缺少 component（必须是带 type 字段的对象）。改好后再调用 show_ui。"),
+    };
+    let interactive = match ui::validate(&comp) {
+        Ok(i) => i,
+        Err(e) => return Outcome::err(format!("组件不合格：{e}。改好后再调用 show_ui。")),
+    };
+    let key = comp.get("key").and_then(|v| v.as_str()).map(|s| s.to_string());
+    if let Some(k) = &key {
+        match crate::sessions::find_ui(ctx.st, ctx.session_id, None, Some(k)).await {
+            Ok(Some(mut m)) => {
+                let Some(u) = m.ui.as_mut() else { return Outcome::err("找不到原组件") };
+                if u.answer.is_some() {
+                    return Outcome::err(format!("key「{k}」的组件用户已经作答，不能再更新；要显示新内容请换一个 key"));
+                }
+                u.component = comp.clone();
+                u.interactive = interactive;
+                if let Err(e) = crate::sessions::update_message(ctx.st, &m).await {
+                    return Outcome::err(e.message);
+                }
+                return Outcome { ok: true, text: ui::shown_text(&comp, interactive, "", true), stop_turn: interactive, ..Default::default() };
+            }
+            Ok(None) => {}
+            Err(e) => return Outcome::err(e.message),
+        }
+    }
+    let id = format!("ui_{}", crate::state::new_id().replace('-', ""));
+    let text = ui::shown_text(&comp, interactive, &id, false);
+    Outcome { ok: true, text, ui: Some(UiBlock { id, key, component: comp, interactive, ..Default::default() }), stop_turn: interactive, ..Default::default() }
+}
+
 async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec<String>, t: &str, args: &Value) -> Outcome {
     let g = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match t {
+        "show_ui" => show_ui(ctx, args).await,
         "web_fetch" => match web_fetch(ctx.st, &g("url")).await {
             Ok(s) => Outcome::ok(s),
             Err(e) => Outcome::err(e),

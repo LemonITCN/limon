@@ -272,6 +272,49 @@ try:
     assert any(a["action"] == "worker_enroll" for a in audit)
     print("✓ 用量统计与审计日志")
 
+    # ---------- 交互组件 show_ui（docs/ui-components.md） ----------
+    su = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}}, token=tok)
+    req("POST", f"/api/sessions/{su['id']}/messages", {"text": "帮我选个时间"}, token=tok)
+    wait_idle(su["id"], tok)
+    msgs = req("GET", f"/api/sessions/{su['id']}/messages", token=tok)
+    comp = [m for m in msgs if m["role"] == "tool" and m.get("ui")]
+    assert comp and comp[0]["ui"]["interactive"] and comp[0]["ui"]["component"]["type"] == "choice", msgs
+    assert msgs[-1]["role"] == "tool", "交互组件显示后这一轮应当结束，等用户作答"
+    uid_ = comp[0]["ui"]["id"]
+    try:
+        req("POST", f"/api/sessions/{su['id']}/ui/{uid_}/answer", {"value": {"selected": ["fri"]}}, token=tok)
+        raise SystemExit("不存在的选项应当被拒绝")
+    except ApiError:
+        pass
+    um = req("POST", f"/api/sessions/{su['id']}/ui/{uid_}/answer", {"value": {"selected": ["wed"]}}, token=tok)
+    assert um["text"] == "选了：周三下午" and um["ui_answer"]["ui_id"] == uid_, um
+    try:
+        req("POST", f"/api/sessions/{su['id']}/ui/{uid_}/answer", {"value": {"selected": ["thu"]}}, token=tok)
+        raise SystemExit("同一个组件不能作答两次")
+    except ApiError:
+        pass
+    wait_idle(su["id"], tok)
+    msgs = req("GET", f"/api/sessions/{su['id']}/messages", token=tok)
+    comp = [m for m in msgs if m["role"] == "tool" and m.get("ui")][0]
+    assert comp["ui"]["answer"] == {"selected": ["wed"], "other": ""} and comp["ui"]["answer_text"] == "选了：周三下午", comp
+    assert any(m["role"] == "assistant" and m["text"].startswith("UI-ANSWER:") and '"wed"' in m["text"] for m in msgs), msgs
+    print("✓ 交互组件：显示选择题后结束这一轮、作答校验、只能作答一次、作答作为用户消息交给模型")
+
+    req("POST", f"/api/sessions/{su['id']}/messages", {"text": "进度演示"}, token=tok)
+    wait_idle(su["id"], tok)
+    req("POST", f"/api/sessions/{su['id']}/messages", {"text": "进度推进"}, token=tok)
+    wait_idle(su["id"], tok)
+    msgs = req("GET", f"/api/sessions/{su['id']}/messages", token=tok)
+    steps = [m for m in msgs if m["role"] == "tool" and m.get("ui") and m["ui"]["component"]["type"] == "steps"]
+    assert len(steps) == 1 and steps[0]["ui"]["component"]["steps"][0]["status"] == "done", steps
+    assert any(m["role"] == "tool" and m["tool_name"] == "show_ui" and not m.get("ui") and "已更新" in m["text"] for m in msgs)
+    req("POST", f"/api/sessions/{su['id']}/messages", {"text": "坏组件"}, token=tok)
+    wait_idle(su["id"], tok)
+    msgs = req("GET", f"/api/sessions/{su['id']}/messages", token=tok)
+    bad = [m for m in msgs if m["role"] == "tool" and "组件不合格" in m["text"]]
+    assert bad and not bad[0]["ok"] and "一一对应" in bad[0]["text"], msgs[-3:]
+    print("✓ 交互组件：同一 key 原地更新、不合格的组件把原因退回给模型")
+
     # ---------- 网页聊天：Cookie 登录 + CSRF + 同源 WebSocket ----------
     wjar = http.cookiejar.CookieJar()
     wop = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx), urllib.request.HTTPCookieProcessor(wjar))

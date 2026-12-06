@@ -82,6 +82,27 @@ pub async fn update_message(st: &St, m: &Message) -> ApiResult<()> {
     Ok(())
 }
 
+/// 在会话里找一条带交互组件的消息（按组件 ID 或 key，取最新的一条）。
+pub async fn find_ui(st: &St, session_id: &str, ui_id: Option<&str>, key: Option<&str>) -> ApiResult<Option<Message>> {
+    let sid = session_id.to_string();
+    let bodies: Vec<String> = st
+        .db
+        .call(move |c| {
+            let mut q = c.prepare("SELECT body FROM messages WHERE session_id = ?1 AND role = 'tool' AND body LIKE '%\"ui\":%' ORDER BY seq DESC LIMIT 2000")?;
+            let v = q.query_map(params![sid], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            Ok(v)
+        })
+        .await?;
+    for b in bodies {
+        let Ok(m) = serde_json::from_str::<Message>(&b) else { continue };
+        let Some(u) = &m.ui else { continue };
+        if ui_id.is_some_and(|i| u.id == i) || key.is_some_and(|k| u.key.as_deref() == Some(k)) {
+            return Ok(Some(m));
+        }
+    }
+    Ok(None)
+}
+
 /// 给会话加引用的 worker（模型请求、用户同意后）。
 pub async fn add_worker(st: &St, session_id: &str, worker_id: &str) -> ApiResult<()> {
     let s = load_session(st, session_id).await?.ok_or_else(|| ApiErr::not_found("会话"))?;
@@ -244,11 +265,12 @@ async fn start_run_inner(st: &St, session_id: &str, task_run_id: Option<String>)
 pub struct Extra {
     pub refs: Vec<FileRef>,
     pub deliver_worker: Option<String>,
+    pub ui_answer: Option<UiAnswer>,
 }
 
 /// 用户发消息：空闲就落库并开跑；正在跑就排队。
 pub async fn post_user_message_ex(st: &St, s: &Session, text: String, attachments: Vec<AttachmentInfo>, model: Option<ModelRef>, extra: Extra) -> ApiResult<Message> {
-    let mut m = Message { id: new_id(), role: MsgRole::User, text, attachments, model: Some(model.clone().unwrap_or_else(|| s.model.clone())), created_at: now_ms(), refs: extra.refs, deliver_worker: extra.deliver_worker, ..Default::default() };
+    let mut m = Message { id: new_id(), role: MsgRole::User, text, attachments, model: Some(model.clone().unwrap_or_else(|| s.model.clone())), created_at: now_ms(), refs: extra.refs, deliver_worker: extra.deliver_worker, ui_answer: extra.ui_answer, ..Default::default() };
     {
         let mut runs = st.runs.lock();
         if let Some(r) = runs.get_mut(&s.id) {

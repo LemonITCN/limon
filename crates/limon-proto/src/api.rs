@@ -392,6 +392,29 @@ pub struct PatchSession {
     pub contribute_memory: Option<bool>,
 }
 
+/// 交互组件（docs/ui-components.md 2）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct UiBlock {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub component: serde_json::Value,
+    #[serde(default)]
+    pub interactive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub answer_text: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub answered_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct UiAnswer {
+    pub ui_id: String,
+    pub value: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ToolCall {
     pub id: String,
@@ -492,6 +515,12 @@ pub struct Message {
     /// 附件存到 worker 的结果
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delivered: Vec<Delivered>,
+    /// show_ui 工具结果消息上的交互组件（docs/ui-components.md）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<UiBlock>,
+    /// 用户对某个组件的作答（作答生成的用户消息上）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_answer: Option<UiAnswer>,
     /// compaction 消息：总结覆盖到哪条 seq（之后的历史原样保留）
     #[serde(default, skip_serializing_if = "is_zero")]
     pub compacted_until: i64,

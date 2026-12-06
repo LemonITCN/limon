@@ -76,6 +76,7 @@
 | POST | `/api/sessions/{sid}/messages` | `{text, attachments: [attachment_id], model?}` → `Message`（正在跑时排队，返回的消息 `queued: true`） |
 | POST | `/api/sessions/{sid}/cancel` | 停止当前一轮并清空排队 |
 | POST | `/api/sessions/{sid}/confirm` | `{confirm_id, approve}` |
+| POST | `/api/sessions/{id}/ui/{ui_id}/answer` | `{value}` 作答交互组件（docs/ui-components.md）→ 生成的用户消息 `Message`；组件消息随后以 `message` 事件推送更新（带 `ui.answer`） |
 | POST | `/api/attachments` | multipart `file` → `{id, name, mime, size}` |
 | GET | `/api/attachments/{id}` | 文件内容（只有会话所有者与管理员能取）；`?thumb=1` 长边 512 的缩略图 |
 

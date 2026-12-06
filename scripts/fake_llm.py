@@ -93,6 +93,17 @@ class H(BaseHTTPRequestHandler):
             content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
         content = content or ""
         names = {t["function"]["name"]: t for t in tools}
+        # 交互组件（docs/ui-components.md）
+        if "[这是用户对组件" in content:
+            return sse(self, text_chunks("UI-ANSWER:" + content.split("结构化结果：", 1)[1].rstrip("]")))
+        if "选个时间" in content and "show_ui" in names:
+            return sse(self, tool_chunks("show_ui", {"component": {"type": "choice", "title": "什么时候开会", "options": [{"value": "wed", "label": "周三下午"}, {"value": "thu", "label": "周四上午"}]}}))
+        if "进度演示" in content and "show_ui" in names:
+            return sse(self, tool_chunks("show_ui", {"component": {"type": "steps", "key": "deploy", "steps": [{"title": "构建", "status": "active"}, {"title": "上线", "status": "pending"}]}}))
+        if "进度推进" in content and "show_ui" in names:
+            return sse(self, tool_chunks("show_ui", {"component": {"type": "steps", "key": "deploy", "steps": [{"title": "构建", "status": "done"}, {"title": "上线", "status": "active"}]}}))
+        if "坏组件" in content and "show_ui" in names:
+            return sse(self, tool_chunks("show_ui", {"component": {"type": "chart", "kind": "bar", "x": ["1月", "2月"], "series": [{"name": "营收", "data": [1]}]}}))
         if "【用户调用了 Skill" in content:
             return sse(self, text_chunks("SKILL-INVOKED"))
         if "[引用 " in content:
