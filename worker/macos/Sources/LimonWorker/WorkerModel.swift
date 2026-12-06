@@ -251,30 +251,29 @@ final class WorkerModel: ObservableObject {
         return r.ok ? r.out : r.message
     }
 
-    /// 有头版不参与自动升级（docs/release.md）：查 GitHub 最新发布，有新版本时打开下载页。
+    /// 有头版不参与自动升级（docs/release.md）：同时查官网镜像与 GitHub 的最新正式版，取版本号大的（一样新用官网），
+    /// 有新版本时提示，下载页用官网下载页（官网查不到时用 GitHub 发布页）。
     func checkUpdate() async {
         busy = true
         defer { busy = false }
-        var req = URLRequest(url: URL(string: "https://api.github.com/repos/LemonITCN/limon/releases/latest")!)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.timeoutInterval = 15
-        do {
-            let (d, resp) = try await URLSession.shared.data(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200, let o = try JSONSerialization.jsonObject(with: d) as? [String: Any],
-                  let tag = o["tag_name"] as? String, let html = (o["html_url"] as? String).flatMap(URL.init(string:)) else {
-                show("暂时查不到新版本", error: true)
-                return
-            }
-            let v = tag.trimmingCharacters(in: CharacterSet(charactersIn: "v"))
-            if newer(v, than: appVersion) {
-                latest = (v, html)
-                show("有新版本 \(v)")
+        async let p = UpdateSource.portalLatest()
+        async let g = UpdateSource.githubLatest()
+        let (portal, github) = await (p, g)
+        guard let best = UpdateSource.pick(portal: portal, github: github) else {
+            // 官网没有（还没上线或查不到）时，GitHub 查不了要报错，不能说成「已是最新」
+            if case .failure(let e) = github {
+                show("检查更新失败：\(e.localizedDescription)", error: true)
             } else {
-                latest = nil
-                show("已是最新版本")
+                show("暂时查不到新版本", error: true)
             }
-        } catch {
-            show("检查更新失败：\(error.localizedDescription)", error: true)
+            return
+        }
+        if newer(best.version, than: appVersion) {
+            latest = (best.version, best.page)
+            show("有新版本 \(best.version)")
+        } else {
+            latest = nil
+            show("已是最新版本")
         }
     }
 

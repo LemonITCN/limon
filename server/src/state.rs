@@ -40,6 +40,8 @@ pub struct Settings {
     pub public_host: String,
     pub smtp: Smtp,
     pub update_github_repo: String,
+    /// 官网镜像地址（current.json 所在目录，以 / 结尾）；空串表示不查官网。环境变量 LIMON_UPDATE_PORTAL 优先
+    pub update_portal: String,
     /// 每隔几小时查一次更新（0 = 不查）
     pub update_check_hours: u32,
     pub audit_retention_days: u32,
@@ -85,7 +87,7 @@ pub struct Retention {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { public_host: String::new(), smtp: Smtp::default(), update_github_repo: "LemonITCN/limon".into(), update_check_hours: 1, audit_retention_days: 180, retention: Retention { mode: "forever".into(), days: 365, count: 1000, size_gb: 5.0 }, default_image_model: None, global_instructions: String::new(), memory: MemoryConfig::default(), max_upload_mb: 100 }
+        Settings { public_host: String::new(), smtp: Smtp::default(), update_github_repo: "LemonITCN/limon".into(), update_portal: limon_update::DEFAULT_PORTAL.into(), update_check_hours: 1, audit_retention_days: 180, retention: Retention { mode: "forever".into(), days: 365, count: 1000, size_gb: 5.0 }, default_image_model: None, global_instructions: String::new(), memory: MemoryConfig::default(), max_upload_mb: 100 }
     }
 }
 

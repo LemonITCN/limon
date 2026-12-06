@@ -123,7 +123,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: UserCmd,
     },
-    /// 升级服务器程序（从 GitHub 取最新发布，验发布签名）。装了系统服务会自动重启它
+    /// 升级服务器程序（同时查官网镜像与 GitHub 取较新的正式版，验发布签名）。装了系统服务会自动重启它
     SelfUpdate {
         /// 只检查，不升级
         #[arg(long)]
@@ -332,8 +332,8 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
     let has_db = ctx.data_dir.join("server.db").exists();
     match &cli.cmd {
         Some(Cmd::SelfUpdate { check }) => {
-            let repo = if has_db { open_data(&ctx.data_dir, None)?.2.update_github_repo } else { state::Settings::default().update_github_repo };
-            let r = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(update::self_update(&repo, *check))?;
+            let settings = if has_db { open_data(&ctx.data_dir, None)?.2 } else { state::Settings::default() };
+            let r = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(update::self_update(&update::sources(&settings), *check))?;
             match r {
                 None => println!("已是最新版本 {}", limon_proto::version()),
                 Some(u) if *check => println!("有新版本 {}（当前 {}）。运行 limon-server self-update 升级", u.version, limon_proto::version()),

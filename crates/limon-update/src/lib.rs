@@ -1,9 +1,8 @@
-//! 自升级（docs/spec.md 10）：发布清单 `SHA256SUMS.txt` + 每个组件一份 Ed25519 签名。
+//! 自升级（docs/spec.md 10）：发布清单 `SHA256SUMS.txt` + 每个组件一份 Ed25519 签名；新版本同时查官网镜像与 GitHub（见 source）。
 
 use anyhow::{anyhow, bail, Context, Result};
 use futures::StreamExt;
 use limon_proto::release::{parse_asset_name, version_newer, Component};
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,62 +20,53 @@ pub fn public_key(c: Component) -> Vec<u8> {
     limon_crypto::unb64(s.trim()).expect("内置公钥")
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Asset {
-    pub name: String,
-    pub url: String,
-    pub size: i64,
+pub mod source;
+pub use source::{latest, Asset, Release, Sources, DEFAULT_PORTAL, PORTAL_ENV, PORTAL_PAGE};
+
+async fn fetch_text(http: &reqwest::Client, url: &str) -> Result<String> {
+    Ok(http.get(url).header("cache-control", "no-cache").timeout(Duration::from_secs(60)).send().await?.error_for_status()?.text().await?)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Release {
-    pub version: String,
-    pub notes: String,
-    pub assets: Vec<Asset>,
-}
-
-impl Release {
-    pub fn asset(&self, name: &str) -> Option<&Asset> {
-        self.assets.iter().find(|a| a.name == name)
-    }
-}
-
-/// GitHub 最新发布。
-pub async fn github_latest(http: &reqwest::Client, repo: &str) -> Result<Release> {
-    let v: serde_json::Value = http
-        .get(format!("https://api.github.com/repos/{repo}/releases/latest"))
-        .header("accept", "application/vnd.github+json")
-        .header("user-agent", format!("Limon/{}", limon_proto::version()))
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await?
-        .error_for_status()
-        .context("查 GitHub 发布失败")?
-        .json()
-        .await?;
-    let tag = v.get("tag_name").and_then(|x| x.as_str()).ok_or_else(|| anyhow!("发布没有版本号"))?;
-    let assets = v
-        .get("assets")
-        .and_then(|x| x.as_array())
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|a| Some(Asset { name: a.get("name")?.as_str()?.to_string(), url: a.get("browser_download_url")?.as_str()?.to_string(), size: a.get("size").and_then(|x| x.as_i64()).unwrap_or(0) }))
-        .collect();
-    Ok(Release { version: tag.trim_start_matches('v').to_string(), notes: v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string(), assets })
-}
-
-/// 下载并验证签名清单，返回 文件名 → SHA-256。
-pub async fn verified_sums(http: &reqwest::Client, sums_url: &str, sig_url: &str, comp: Component) -> Result<(String, String, HashMap<String, String>)> {
-    let sums = http.get(sums_url).timeout(Duration::from_secs(60)).send().await?.error_for_status()?.text().await?;
-    let sig = http.get(sig_url).timeout(Duration::from_secs(60)).send().await?.error_for_status()?.text().await?;
+async fn sums_from(http: &reqwest::Client, sums_url: &str, sig_url: &str, comp: Component) -> Result<(String, String)> {
+    let sums = fetch_text(http, sums_url).await?;
+    let sig = fetch_text(http, sig_url).await?;
     limon_crypto::verify_release(&public_key(comp), sums.as_bytes(), &sig).map_err(|_| anyhow!("发布签名不对，拒绝升级"))?;
-    let map = limon_crypto::parse_sums(&sums).into_iter().map(|(h, n)| (n, h)).collect();
-    Ok((sums, sig, map))
+    Ok((sums, sig))
+}
+
+/// 下载并验证签名清单，返回（清单原文, 签名, 文件名 → SHA-256）。
+/// 主地址（官网）下载失败或验签不过时，清单与签名一起改从备用地址（GitHub）取。
+pub async fn verified_sums(http: &reqwest::Client, sums: &Asset, sig: &Asset, comp: Component) -> Result<(String, String, HashMap<String, String>)> {
+    let (text, sig_text) = match sums_from(http, &sums.url, &sig.url, comp).await {
+        Ok(x) => x,
+        Err(e) => match (&sums.fallback, &sig.fallback) {
+            (Some(fs), Some(fg)) => {
+                tracing::info!("从 {} 取签名清单失败（{e:#}），改用备用地址", sums.url);
+                sums_from(http, fs, fg, comp).await?
+            }
+            _ => return Err(e),
+        },
+    };
+    let map = limon_crypto::parse_sums(&text).into_iter().map(|(h, n)| (n, h)).collect();
+    Ok((text, sig_text, map))
 }
 
 pub fn sig_name(c: Component) -> String {
     format!("SHA256SUMS.txt.{}.sig", c.as_str())
+}
+
+/// 下载一个发布文件并核对 SHA-256；主地址失败（含校验不对）时改用备用地址从头重下。
+pub async fn download_asset(http: &reqwest::Client, a: &Asset, dest: &Path, sha256: &str, progress: impl Fn(u64, u64)) -> Result<()> {
+    match download(http, &a.url, dest, sha256, &[], &progress).await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let Some(f) = &a.fallback else { return Err(e) };
+            tracing::info!("从 {} 下载 {} 失败（{e:#}），改用备用地址", a.url, a.name);
+            // 别接着官网下了一半的内容续传
+            let _ = tokio::fs::remove_file(dest.with_extension("part")).await;
+            download(http, f, dest, sha256, &[], &progress).await.with_context(|| format!("下载 {} 失败", a.name))
+        }
+    }
 }
 
 /// 挑这个平台的安装文件。`kind` 为空表示单文件程序（tar.gz / zip），否则按后缀。

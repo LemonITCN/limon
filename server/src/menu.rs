@@ -146,7 +146,7 @@ struct Snap {
     users: Option<i64>,
     /// 数据库设置里的对外地址
     settings_host: Option<String>,
-    repo: Option<String>,
+    repo: Option<limon_update::Sources>,
 }
 
 fn data_access(dir: &Path) -> Access {
@@ -167,8 +167,8 @@ impl Snap {
             if let Ok((db, _, s)) = crate::open_data(&ctx.data_dir, None) {
                 admins = db.call_sync(|c| c.query_row("SELECT COUNT(*) FROM users WHERE role = 'admin'", [], |r| r.get::<_, i64>(0))).ok();
                 users = db.call_sync(|c| c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get::<_, i64>(0))).ok();
+                repo = Some(crate::update::sources(&s));
                 settings_host = Some(s.public_host).filter(|h| !h.is_empty());
-                repo = Some(s.update_github_repo);
             }
         }
         Snap { ctx, from_service, svc: service::query(), autostart: service::autostart(), cfg: service::load_config(), access, run, admins, users, settings_host, repo }
@@ -717,9 +717,10 @@ impl Menu<'_> {
     }
 
     fn update(&self, s: &Snap) -> anyhow::Result<()> {
-        let repo = s.repo.clone().unwrap_or_else(|| crate::state::Settings::default().update_github_repo);
-        println!("{}", dim(&tf!("  正在检查 github.com/{repo} 的最新发布…", "  Checking the latest release of github.com/{repo}...")));
-        let r = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(crate::update::self_update(&repo, true))?;
+        let src = s.repo.clone().unwrap_or_else(|| crate::update::sources(&crate::state::Settings::default()));
+        let from = src.describe();
+        println!("{}", dim(&tf!("  正在检查 {from} 的最新发布…", "  Checking the latest release from {from}...")));
+        let r = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(crate::update::self_update(&src, true))?;
         match r {
             None => {
                 println!("{}", green(&tf!("  已是最新版本 {}", "  Already up to date ({})", limon_proto::version())));

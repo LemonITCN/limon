@@ -1,6 +1,6 @@
 # 发布文件与构建
 
-GitHub Actions（`.github/workflows/release.yml`）在推送 `v*` 标签或手动触发时构建全部端，发布到 GitHub Releases。版本号 `0.1.<n>`。
+GitHub Actions（`.github/workflows/release.yml`）在推送 `v*` 标签或手动触发时构建全部端，发布到 GitHub Releases。版本号 `0.1.<n>`。官网 `https://product.lemonit.cn/limon/` 由官网仓库的启动器定时把 Release 的全部文件同步过去（到齐后写 `releases/current.json`），服务器自升级与有头版「检查更新」两边都查、取较新的版本，规则见 [spec.md 10](spec.md)。
 
 ## 文件命名
 
@@ -24,7 +24,7 @@ GitHub Actions（`.github/workflows/release.yml`）在推送 `v*` 标签或手�
 | `Limon-Server-App-<v>-macos.zip` / `-windows-x86_64.zip` / `-linux-x86_64.deb` | Limon Server 有头版（内含 limon-server） |
 | `SHA256SUMS.txt` 与 `SHA256SUMS.txt.{server,worker,control}.sig` | 签名清单 |
 
-有头版的 Worker / Server 不参与自动升级的文件匹配（名字以大写 `Limon-` 开头），由用户下载新版覆盖；它们内含的命令行程序版本与发布一致。
+有头版的 Worker / Server 不参与自动升级的文件匹配（名字以大写 `Limon-` 开头），由用户从官网下载页（或 GitHub 发布页）下载新版覆盖；它们内含的命令行程序版本与发布一致。
 
 ## 各端构建脚本
 

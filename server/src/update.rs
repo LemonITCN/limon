@@ -96,10 +96,15 @@ fn set_mirror(st: &St, version: &str, files: HashMap<String, String>, notes: Str
     }
 }
 
-/// 查 GitHub 最新发布，验签后镜像 worker 与桌面客户端的文件。
+/// 查新版本用的地址（官网镜像 + GitHub）。
+pub fn sources(s: &crate::state::Settings) -> limon_update::Sources {
+    limon_update::Sources::new(&s.update_github_repo, &s.update_portal)
+}
+
+/// 同时查官网镜像与 GitHub 的最新正式版，验签后镜像 worker 与桌面客户端的文件。
 pub async fn check(st: &St) -> anyhow::Result<()> {
-    let repo = st.settings.read().update_github_repo.clone();
-    let rel = limon_update::github_latest(&st.http, &repo).await?;
+    let src = sources(&st.settings.read());
+    let Some(rel) = limon_update::latest(&st.http, &src).await? else { return Ok(()) };
     if st.updates.version.read().as_deref() == Some(rel.version.as_str()) {
         // 服务器版本号也记一下
         st.updates.latest.write().entry("server".into()).or_insert(rel.version.clone());
@@ -112,7 +117,7 @@ pub async fn check(st: &St) -> anyhow::Result<()> {
     let mut sums_text = String::new();
     for comp in [Component::Worker, Component::Control, Component::Server] {
         let Some(sig) = rel.asset(&limon_update::sig_name(comp)) else { continue };
-        let (text, sig_text, map) = limon_update::verified_sums(&st.http, &sums.url, &sig.url, comp).await?;
+        let (text, sig_text, map) = limon_update::verified_sums(&st.http, sums, sig, comp).await?;
         tokio::fs::write(dir.join(limon_update::sig_name(comp)), sig_text).await?;
         sums_text = text;
         for (n, h) in map {
@@ -123,7 +128,7 @@ pub async fn check(st: &St) -> anyhow::Result<()> {
     }
     anyhow::ensure!(!sums_text.is_empty(), "发布没有签名");
     tokio::fs::write(dir.join("SHA256SUMS.txt"), &sums_text).await?;
-    // 只镜像 worker 与桌面客户端（服务器自己升级直接从 GitHub 下）
+    // 只镜像 worker 与桌面客户端（服务器自己升级直接从发布来源下）
     let mut mirrored = HashMap::new();
     for (name, sha) in &all {
         let Some((c, _, os, ..)) = parse_asset_name(name) else { continue };
@@ -134,7 +139,7 @@ pub async fn check(st: &St) -> anyhow::Result<()> {
         let Some(a) = rel.asset(name) else { continue };
         let dest = dir.join(name);
         if !dest.exists() {
-            limon_update::download(&st.http, &a.url, &dest, sha, &[], |_, _| {}).await?;
+            limon_update::download_asset(&st.http, a, &dest, sha, |_, _| {}).await?;
         }
         mirrored.insert(name.clone(), sha.clone());
     }
@@ -145,7 +150,7 @@ pub async fn check(st: &St) -> anyhow::Result<()> {
         }
     }
     set_mirror(st, &rel.version, mirrored, rel.notes.clone());
-    tracing::info!("已镜像新版本 {}", rel.version);
+    tracing::info!("已镜像新版本 {}（来源 {}）", rel.version, rel.source);
     // 删掉更老的镜像，只留当前与上一个
     if let Ok(mut rd) = tokio::fs::read_dir(mirror_dir(st)).await {
         let mut vs = Vec::new();
@@ -230,10 +235,10 @@ pub struct Updated {
     pub path: PathBuf,
 }
 
-/// 服务器自升级：从 GitHub 下最新版、验签、试跑、替换。`check_only` 只查不装。
-pub async fn self_update(repo: &str, check_only: bool) -> anyhow::Result<Option<Updated>> {
+/// 服务器自升级：从官网镜像或 GitHub（取新的）下最新版、验签、试跑、替换。`check_only` 只查不装。
+pub async fn self_update(src: &limon_update::Sources, check_only: bool) -> anyhow::Result<Option<Updated>> {
     let http = reqwest::Client::builder().user_agent(format!("Limon/{}", limon_proto::version())).build()?;
-    let rel = limon_update::github_latest(&http, repo).await?;
+    let Some(rel) = limon_update::latest(&http, src).await? else { return Ok(None) };
     if !limon_update::newer(&rel.version) {
         return Ok(None);
     }
@@ -243,7 +248,7 @@ pub async fn self_update(repo: &str, check_only: bool) -> anyhow::Result<Option<
     }
     let sums = rel.asset("SHA256SUMS.txt").ok_or_else(|| anyhow::anyhow!("发布里没有 SHA256SUMS.txt"))?;
     let sig = rel.asset(&limon_update::sig_name(Component::Server)).ok_or_else(|| anyhow::anyhow!("发布里没有服务器签名"))?;
-    let (_, _, map) = limon_update::verified_sums(&http, &sums.url, &sig.url, Component::Server).await?;
+    let (_, _, map) = limon_update::verified_sums(&http, sums, sig, Component::Server).await?;
     let os = limon_proto::release::current_os();
     let arch = limon_proto::release::current_arch();
     let ext: &[&str] = if cfg!(windows) { &["zip"] } else { &["tar.gz"] };
@@ -252,7 +257,7 @@ pub async fn self_update(repo: &str, check_only: bool) -> anyhow::Result<Option<
     let tmp = std::env::temp_dir().join(format!("limon-server-update-{}", rel.version));
     tokio::fs::create_dir_all(&tmp).await?;
     let archive = tmp.join(&name);
-    limon_update::download(&http, &asset.url, &archive, &map[&name], &[], |_, _| {}).await?;
+    limon_update::download_asset(&http, asset, &archive, &map[&name], |_, _| {}).await?;
     let bin = if cfg!(windows) { "limon-server.exe" } else { "limon-server" };
     let new = limon_update::extract_binary(&archive, bin, &tmp.join("x"))?;
     #[cfg(unix)]

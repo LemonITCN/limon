@@ -174,8 +174,12 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 ## 10. 自升级与发布
 
 - 版本号 `0.1.<n>`，同一次构建所有组件版本相同。
-- 发布在 GitHub Releases（`LemonITCN/limon`）。每个发布带 `SHA256SUMS.txt` 与三份签名：`SHA256SUMS.txt.server.sig`、`.worker.sig`、`.control.sig`，分别由 server、worker、control 三把 Ed25519 发布密钥签（各组件只认自己那把公钥，公钥编进程序）。
-- 服务器每小时查一次 GitHub，验签后把 worker 与桌面 control 的安装包镜像到数据目录，供 worker 和客户端经服务器下载（`/api/update/*`），worker 所在网络连不上 GitHub 也能升级。服务器自己 `self-update` 或后台「升级服务器」。
+- 发布在 GitHub Releases（`LemonITCN/limon`），官网镜像同步一份。每个发布带 `SHA256SUMS.txt` 与三份签名：`SHA256SUMS.txt.server.sig`、`.worker.sig`、`.control.sig`，分别由 server、worker、control 三把 Ed25519 发布密钥签（各组件只认自己那把公钥，公钥编进程序）。
+- 官网镜像 `https://product.lemonit.cn/limon/releases/`：官网的启动器定时同步 GitHub Release（`v*` 标签）的全部文件，最新版本的文件到齐后才写 `current.json`（`{"schema":1,"product":"Limon","version":"0.1.0","tag":"v0.1.0","publishedAt":"…","dir":"0.1.0/","notes":"…","files":[{"name":"SHA256SUMS.txt","size":1234},…]}`），文件地址为 `<镜像地址><dir><URL 编码的文件名>`。官网 404 表示还没有，不算出错。
+- 查新版本（`crates/limon-update/src/source.rs`）：每次同时查官网 `current.json` 与 GitHub 发布列表，只认正式版（`v` 开头、没有 `-` 预发布后缀），取版本号大的；一样新时用官网（国内快）；一边查失败用另一边，两边都失败（或官网没有而 GitHub 查不了）才报错。用官网版本时每个文件（含 `SHA256SUMS.txt` 与 `.sig`）都带备用地址 = GitHub 同一标签下的同名文件，官网下载失败或校验 / 验签不对就改从 GitHub 重下。两边都用编进程序的同一把公钥验签，镜像改不了内容。
+- 官网地址默认如上，服务器设置 `update_portal` 可改（空串不查官网，暂无后台界面），环境变量 `LIMON_UPDATE_PORTAL` 优先（`off` 关闭）。只允许 https，本机 127.0.0.1 / localhost 可用 http 便于测试。
+- 服务器每小时按上面的规则查一次，验签后把 worker 与桌面 control 的安装包镜像到数据目录，供 worker 和客户端经服务器下载（`/api/update/*`），worker 与客户端不直接查官网或 GitHub，所在网络连不上外网也能升级。服务器自己 `self-update` 或后台「升级服务器」同样按上面的规则取版本与下载。
+- 有头版桌面程序（如 macOS 的 Limon Worker）不自动升级，「检查更新」同样两边都查取新的，提示新版本时打开官网下载页 `https://product.lemonit.cn/limon/`（官网查不到、用的是 GitHub 版本时打开 GitHub 发布页）。
 - worker 默认自动升级（每小时查一次，有新版本就下载、验签、试跑 `version`、替换、重启；新版本 10 分钟内连不上服务器就换回旧版本）。管理员可在后台对单台 worker 点「立即升级」。
 - 桌面 control 启动时与每 6 小时查一次，提示「有新版本」，点了下载验签后替换重启。安卓下载 APK 交给系统安装器；iOS、鸿蒙只提示。
 
