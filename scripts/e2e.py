@@ -311,6 +311,21 @@ try:
     assert " 101 " in ws_status(f"https://127.0.0.1:{PORT}"), "同源网页应当能用 Cookie 连 WebSocket"
     assert " 401 " in ws_status("https://evil.example"), "跨站的 WebSocket 应当被拒绝"
     assert " 401 " in ws_status(None), "没有 Origin 时不能只凭 Cookie 连 WebSocket"
+    # HTTP/2 下浏览器会把 Cookie 拆成多条请求头：管理后台与聊天同时登录时，两边都要认得
+    import http.client
+    def two_cookie_headers(path, first, second):
+        c = http.client.HTTPSConnection("127.0.0.1", PORT, context=ctx, timeout=10)
+        c.putrequest("GET", path)
+        c.putheader("Cookie", first)
+        c.putheader("Cookie", second)
+        c.endheaders()
+        st_ = c.getresponse().status
+        c.close()
+        return st_
+    wtok = next(c.value for c in wjar if c.name == "limon_web")
+    atok = next(c.value for c in jar if c.name == "limon_admin")
+    assert two_cookie_headers("/api/me", f"limon_admin={atok}", f"limon_web={wtok}") == 200, "聊天的 Cookie 在第二条请求头里也要认得"
+    assert two_cookie_headers("/api/admin/me", f"limon_web={wtok}", f"limon_admin={atok}") == 200, "后台的 Cookie 在第二条请求头里也要认得"
     code, hdr, _ = wreq("POST", "/api/auth/logout", {}, csrf_v=wcsrf)
     assert code == 200 and "Max-Age=0" in hdr.get("set-cookie", ""), hdr
     code, _, _ = wreq("GET", "/api/me")

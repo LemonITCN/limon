@@ -70,8 +70,7 @@ pub struct Admin {
 }
 
 fn cookie_token(h: &HeaderMap) -> Option<String> {
-    let c = h.get(header::COOKIE)?.to_str().ok()?;
-    c.split(';').map(|x| x.trim()).find_map(|x| x.strip_prefix(&format!("{COOKIE}=")).map(|v| v.to_string()))
+    auth::cookie_value(h, COOKIE)
 }
 
 impl FromRequestParts<St> for Admin {

@@ -223,9 +223,19 @@ pub fn is_web_login(h: &axum::http::HeaderMap) -> bool {
     h.get("x-limon-web").and_then(|v| v.to_str().ok()) == Some("1")
 }
 
+/// 取某个 Cookie。HTTP/2 下浏览器会把多个 Cookie 拆成多条 `cookie` 请求头，所以要遍历全部。
+pub fn cookie_value(h: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    let prefix = format!("{name}=");
+    h.get_all(axum::http::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|c| c.split(';'))
+        .map(|x| x.trim())
+        .find_map(|x| x.strip_prefix(prefix.as_str()).map(|v| v.to_string()))
+}
+
 pub fn web_cookie_token(h: &axum::http::HeaderMap) -> Option<String> {
-    let c = h.get(axum::http::header::COOKIE)?.to_str().ok()?;
-    c.split(';').map(|x| x.trim()).find_map(|x| x.strip_prefix(&format!("{WEB_COOKIE}="))).filter(|v| v.starts_with("lmn_")).map(|v| v.to_string())
+    cookie_value(h, WEB_COOKIE).filter(|v| v.starts_with("lmn_"))
 }
 
 /// CSRF 值由令牌派生：不用另存，刷新页面后 GET /api/me 能拿回来（跨站读不到响应，SameSite=Strict 也不会带 Cookie）。
