@@ -36,6 +36,72 @@ public class JsonTests
     public void BadJsonThrows() => Assert.ThrowsAny<FormatException>(() => Json.Parse("{\"a\":"));
 }
 
+/// <summary>交互组件（docs/ui-components.md）：作答请求、带 ui / ui_answer 的消息原样透传给渲染器</summary>
+public class UiComponentTests
+{
+    [Fact]
+    public void ParsesUiAnswerAndBuildsRequest()
+    {
+        var m = (JObj)Json.Parse("""{"type":"uiAnswer","id":"ui_01JD-x9","value":{"choice":"wed_pm","note":"下午\n两点","n":3,"tags":["a",null,true]}}""")!;
+        var a = UiAnswer.Parse(m);
+        Assert.NotNull(a);
+        Assert.Equal("ui_01JD-x9", a!.Value.id);
+        Assert.Equal("/api/sessions/s-1/ui/ui_01JD-x9/answer", UiAnswer.Path("s-1", a.Value.id));
+        // 请求体 {value}，value 原样转发
+        var body = (JObj)Json.Parse(Json.Stringify(UiAnswer.Body(a.Value.value)))!;
+        Assert.Equal(new[] { "value" }, body.Select(kv => kv.Key).ToArray());
+        Assert.True(Json.DeepEquals(m["value"], body["value"]));
+    }
+
+    [Fact]
+    public void UiAnswerScalarAndNullValues()
+    {
+        var s = UiAnswer.Parse((JObj)Json.Parse("""{"type":"uiAnswer","id":"ui_a","value":"确认"}""")!);
+        Assert.Equal("""{"value":"确认"}""", Json.Stringify(UiAnswer.Body(s!.Value.value)));
+        var b = UiAnswer.Parse((JObj)Json.Parse("""{"type":"uiAnswer","id":"ui_b","value":false}""")!);
+        Assert.Equal("""{"value":false}""", Json.Stringify(UiAnswer.Body(b!.Value.value)));
+        var n = UiAnswer.Parse((JObj)Json.Parse("""{"type":"uiAnswer","id":"ui_c"}""")!);
+        Assert.Equal("""{"value":null}""", Json.Stringify(UiAnswer.Body(n!.Value.value)));
+    }
+
+    [Fact]
+    public void UiAnswerFailReasons()
+    {
+        Assert.Equal("这个组件已经作答过了", UiAnswer.FailReason("already_answered", "这个组件已经作答过了"));
+        Assert.Equal("连不上服务器（端口没开或服务器没运行）", UiAnswer.FailReason("network", "连不上服务器（端口没开或服务器没运行）"));
+        Assert.Equal("网络出错，没有提交成功，请稍后再试", UiAnswer.FailReason("network", "网络错误：error sending request for url (https://127.0.0.1:18443/api/sessions/s/ui/ui_a/answer)"));
+        Assert.Equal("提交失败，请稍后再试", UiAnswer.FailReason("internal", ""));
+    }
+
+    [Fact]
+    public void RejectsBadUiAnswer()
+    {
+        Assert.Null(UiAnswer.Parse((JObj)Json.Parse("""{"type":"confirm","id":"ui_a","value":1}""")!));
+        Assert.Null(UiAnswer.Parse((JObj)Json.Parse("""{"type":"uiAnswer","id":"","value":1}""")!));
+        Assert.Null(UiAnswer.Parse((JObj)Json.Parse("""{"type":"uiAnswer","id":"../confirm","value":1}""")!));
+        Assert.Null(UiAnswer.Parse((JObj)Json.Parse("""{"type":"uiAnswer","id":"ui_a?x=1","value":1}""")!));
+    }
+
+    [Fact]
+    public void MessagesWithUiPassThroughUnchanged()
+    {
+        // 服务器的组件消息与作答后的用户消息：客户端以原始 JSON 保存，setMessages / upsertMessage / event 都原样序列化给渲染器
+        const string raw = """
+            [{"id":"m1","seq":7,"role":"assistant","text":"","created_at":1764900000123,
+              "ui":{"id":"ui_x","key":"pick","interactive":true,"answer":{"choice":"wed_pm"},"answer_text":"周三下午","answered_at":1764900000999,
+                    "component":{"type":"choice","title":"选个时间","options":[{"value":"wed_pm","label":"周三下午"},{"value":"thu_am","label":"周四上午","disabled":false}],
+                                 "extra":{"nested":[1,2.5,"三",null,{"deep":true}]}}}},
+             {"id":"m2","seq":8,"role":"user","text":"选了：周三下午","ui_answer":{"ui_id":"ui_x","value":{"choice":"wed_pm"}}}]
+            """;
+        var list = ((JArr)Json.Parse(raw)!).Objs().ToList();
+        var sent = Json.Parse(Json.Stringify(Json.A(list)));
+        Assert.True(Json.DeepEquals(Json.Parse(raw), sent));
+        var ev = (JObj)Json.Parse("""{"kind":"message","message":""" + Json.Stringify(list[1]) + "}")!;
+        Assert.Equal("ui_x", ((JObj)Json.Parse(Json.Stringify(ev))!).ObjOrEmpty("message").ObjOrEmpty("ui_answer").Str("ui_id"));
+        Assert.Equal("周三下午", list[0].ObjOrEmpty("ui").Str("answer_text"));
+    }
+}
+
 public class FmtTests
 {
     private static readonly DateTime Now = new(2026, 12, 5, 15, 30, 0, DateTimeKind.Local);

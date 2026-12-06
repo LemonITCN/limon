@@ -24,6 +24,7 @@
     <Compile Include="..\Limon\Core\Fmt.cs" Link="Src\Fmt.cs" />
     <Compile Include="..\Limon\Core\UpdateCheck.cs" Link="Src\UpdateCheck.cs" />
     <Compile Include="..\Limon\Core\QrCode.cs" Link="Src\QrCode.cs" />
+    <Compile Include="..\Limon\Core\UiAnswer.cs" Link="Src\UiAnswer.cs" />
     <Compile Include="..\..\..\worker\windows\LimonWorker\WorkerCli.cs" Link="Src\WorkerCli.cs" />
     <Compile Include="..\..\..\server-gui\windows\LimonServer\ServerText.cs" Link="Src\ServerText.cs" />
   </ItemGroup>

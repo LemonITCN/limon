@@ -556,7 +556,41 @@ internal sealed class ChatPage : Page
             case "download":
                 SaveAttachment(m.Str("id"), m.Str("name"));
                 break;
+            case "uiAnswer":
+                AnswerUi(m);
+                break;
         }
+    }
+
+    /// <summary>
+    /// 交互组件作答（docs/ui-components.md）：value 原样转发给服务器。成功后不用做别的（组件消息的更新与生成的用户消息走事件流照常 upsert）；
+    /// 失败时让渲染器把组件恢复可操作并显示原因
+    /// </summary>
+    private void AnswerUi(JObj m)
+    {
+        var sid = SessionId;
+        var rawId = m.Str("id");
+        if (UiAnswer.Parse(m) is not { } a)
+        {
+            Log.Error("交互组件作答参数不对：" + Json.Stringify(m));
+            if (rawId.Length > 0) Chat.Call("uiAnswerFailed", rawId, "组件 ID 不对");
+            return;
+        }
+        if (sid == null)
+        {
+            Chat.Call("uiAnswerFailed", a.id, "会话还没有建好");
+            return;
+        }
+        Ui.Run(async () =>
+        {
+            try { await S.Api.Post(UiAnswer.Path(sid, a.id), UiAnswer.Body(a.value)); }
+            catch (Exception e)
+            {
+                var reason = e is ApiException ae ? UiAnswer.FailReason(ae.Code, ae.Message) : UiAnswer.FailReason("network", "");
+                Log.Error($"交互组件作答失败（{a.id}）：{e.Message}");
+                if (SessionId == sid) Chat.Call("uiAnswerFailed", a.id, reason);
+            }
+        });
     }
 
     private void SaveAttachment(string id, string name)
