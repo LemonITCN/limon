@@ -209,6 +209,13 @@ export interface Message {
   created_at: number;
   queued?: boolean;
   refs?: FileRef[];
+  /**
+   * 交互组件（docs/ui-components.md 2）：只在 show_ui 的工具结果消息上。宿主不解读，
+   * 消息是 JSON.parse 出来的原始对象，连同这两个字段原样交给渲染器。
+   */
+  ui?: Object | null;
+  /** 用户对交互组件的作答 {ui_id, value}：只在用户消息上，同样原样透传 */
+  ui_answer?: Object | null;
 }
 
 /** 事件流里的 SessionEvent：原样交给渲染器，宿主只看 kind 与少数字段。 */
@@ -425,6 +432,20 @@ export interface SendMessageReq {
 export interface PatchMemoryFlags {
   use_memory: boolean;
   contribute_memory: boolean;
+}
+
+/** 交互组件作答 POST /api/sessions/{sid}/ui/{id}/answer 的请求体：value 是渲染器给的作答内容，原样转发。 */
+export class UiAnswerReq {
+  value: Object | null;
+
+  constructor(value: Object | null) {
+    this.value = value;
+  }
+}
+
+/** 交互组件作答接口的路径。 */
+export function uiAnswerPath(sessionId: string, uiId: string): string {
+  return '/api/sessions/' + encodeURIComponent(sessionId) + '/ui/' + encodeURIComponent(uiId) + '/answer';
 }
 
 export interface ConfirmReq {

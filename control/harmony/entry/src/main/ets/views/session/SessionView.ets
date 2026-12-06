@@ -3,7 +3,7 @@ import { app, SessionSink } from '../../model/AppModel';
 import { prefs } from '../../model/Prefs';
 import {
   AgentDef, AttachmentInfo, ConfirmReq, FileRef, McpServer, PatchMemoryFlags, Message, ModelInfo, ModelRef, NewSessionReq, PatchDisabledMcp, PatchModel, PatchPermission,
-  PatchTitle, PatchWorkers, SendMessageReq, Session, SessionEvent, UploadResp, WorkerInfo
+  PatchTitle, PatchWorkers, SendMessageReq, Session, SessionEvent, UiAnswerReq, uiAnswerPath, UploadResp, WorkerInfo
 } from '../../model/Types';
 import { enc, errorText } from '../../core/Api';
 import { b64 } from '../../core/Secure';
@@ -29,6 +29,8 @@ interface HostMsg {
   text?: string;
   url?: string;
   atBottom?: boolean;
+  /** uiAnswer：交互组件的作答内容（任意 JSON，原样转发给服务器） */
+  value?: Object | null;
 }
 
 /** javaScriptProxy 注册的对象：window.limonHarmony.postMessage(json)。 */
@@ -452,6 +454,9 @@ export struct SessionView {
       case 'confirm':
         this.confirm(m.id ?? '', m.approve === true);
         break;
+      case 'uiAnswer':
+        this.uiAnswer(m.id ?? '', m.value ?? null);
+        break;
       case 'retry':
         this.retry();
         break;
@@ -549,6 +554,30 @@ export struct SessionView {
     } catch (e) {
       app.showError(e as Object);
     }
+  }
+
+  /**
+   * 交互组件作答（docs/renderer.md uiAnswer）。成功后不用做别的：服务器会推来带 answer 的组件消息
+   * 与用户消息，照常 upsertMessage；失败时告诉渲染器，组件恢复可操作并显示原因。
+   */
+  private async uiAnswer(id: string, value: Object | null): Promise<void> {
+    if (id.length === 0) {
+      return;
+    }
+    const api = app.api;
+    if (api === null || this.sid.length === 0) {
+      this.uiAnswerFailed(id, '还没连上服务器');
+      return;
+    }
+    try {
+      await api.post<Object>(uiAnswerPath(this.sid, id), new UiAnswerReq(value));
+    } catch (e) {
+      this.uiAnswerFailed(id, errorText(e as Object));
+    }
+  }
+
+  private uiAnswerFailed(id: string, reason: string): void {
+    this.js('uiAnswerFailed', [JSON.stringify(id), JSON.stringify(reason.length > 0 ? reason : '提交失败')]);
   }
 
   private async retry(): Promise<void> {
