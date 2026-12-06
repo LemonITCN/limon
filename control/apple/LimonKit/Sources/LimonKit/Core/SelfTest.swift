@@ -89,6 +89,10 @@ public enum SelfTest {
             ok = await mascotTour(store, out: out)
             return
         }
+        if env["LIMON_SELFTEST_UI"] == "1" {
+            ok = await uiTour(store, out: out)
+            return
+        }
         _ = await wait(10, { !store.workers.isEmpty && !store.models.isEmpty })
         let online = store.workers.filter(\.online).map(\.id)
         say("worker \(store.workers.count) 台（在线 \(online.count)），模型 \(store.models.count) 个，会话 \(store.sessions.count) 个")
@@ -416,6 +420,97 @@ public enum SelfTest {
             // 会话列表：默认会话显示宝宝徽标、智能体会话显示智能体徽标
             await snapBoth("session-reopened", out)
         }
+        return ok
+    }
+
+    // MARK: 交互组件（LIMON_SELFTEST_UI=1，配 scripts/fake_llm.py）：在对话区里点选择题作答、步骤条原地更新、坏组件退回
+
+    /// 等这个会话跑完一轮（事件 run_finished）。
+    static func waitRun(_ store: AppStore, _ secs: Double = 60, _ start: () -> Void) async -> Bool {
+        var finished = false
+        store.onSessionEventHook = { kind, _ in if kind == "run_finished" { finished = true } }
+        start()
+        return await wait(secs, { finished })
+    }
+
+    static func uiTour(_ store: AppStore, out: URL) async -> Bool {
+        guard let api = store.api else { return false }
+        var ok = true
+        func check(_ c: Bool, _ what: String) {
+            say((c ? "通过 " : "失败 ") + what)
+            if !c { ok = false }
+        }
+        func snap(_ name: String) {
+            if let png = windowSnapshot?() {
+                try? png.write(to: out.appendingPathComponent("\(name).png"))
+                say("截图：\(name).png")
+            }
+        }
+        func messages(_ sid: String) async -> [[String: Any]] {
+            guard let s = try? await api.raw("GET", "/api/sessions/\(sid)/messages?before_seq=\(Int64.max)&limit=200") else { return [] }
+            return (parseJSON(s) as? [[String: Any]]) ?? []
+        }
+        _ = await wait(10, { !store.models.isEmpty })
+        // 1. 选择题：在对话区网页里点「周三下午」（走渲染器自己的点击处理 → uiAnswer → 宿主调作答接口）
+        guard let m = await newModel(store, workers: []) else { check(false, "打开新会话"); return false }
+        _ = await turn(store, m, "帮我选个时间")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let opts = await m.bridge.eval("[...document.querySelectorAll('[data-ua=opt]')].map(b=>b.textContent+(b.disabled?'(禁用)':'')).join('|')")
+        check(opts.contains("周三下午") && !opts.contains("禁用"), "选择题已显示、可点（\(opts)）")
+        snap("choice-before")
+        if let png = await webSnapshot(m.bridge.webView) { try? png.write(to: out.appendingPathComponent("choice-before-web.png")) }
+        // 记下渲染器收到的 uiAnswerFailed
+        _ = await m.bridge.eval("window.__uiFailed=[];(function(f){window.limon.uiAnswerFailed=function(id,r){window.__uiFailed.push(id+':'+r);return f.apply(this,arguments)}})(window.limon.uiAnswerFailed);1")
+        let ran = await waitRun(store, 60) {
+            Task { _ = await m.bridge.eval("(document.querySelector('[data-ua=opt][data-v=wed]')||{click(){}}).click();1") }
+        }
+        check(ran, "作答后开始并结束新的一轮")
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        let text = await m.bridge.pageText()
+        check(text.contains("已作答") && text.contains("周三下午"), "组件变成已作答")
+        check(text.contains("选了：周三下午"), "出现「选了：周三下午」的用户消息")
+        check(text.contains("UI-ANSWER:"), "假模型回复 UI-ANSWER")
+        let dis = await m.bridge.eval("[...document.querySelectorAll('[data-ua=opt]')].every(b=>b.disabled)")
+        check(dis == "1" || dis == "true", "作答后选项不可再点（\(dis)）")
+        if let sid = m.session?.id {
+            let ms = await messages(sid)
+            let comp = ms.first { ($0["ui"] as? [String: Any]) != nil }?["ui"] as? [String: Any]
+            let ua = ms.first { ($0["ui_answer"] as? [String: Any]) != nil }?["ui_answer"] as? [String: Any]
+            check(comp?["answer"] is [String: Any] && (ua?["ui_id"] as? String) == (comp?["id"] as? String), "服务器记下作答，用户消息带 ui_answer")
+            // 失败路径：同一个组件再答一次，服务器拒绝，宿主要调 uiAnswerFailed
+            if let id = comp?["id"] as? String {
+                _ = await m.bridge.eval("window.webkit.messageHandlers.limon.postMessage(JSON.stringify({type:'uiAnswer',id:'\(id)',value:{selected:['thu'],other:''}}));1")
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                let failed = await m.bridge.eval("window.__uiFailed.join(' / ')")
+                check(failed.hasPrefix(id + ":"), "重复作答被拒绝后调用 uiAnswerFailed（\(failed)）")
+            }
+        }
+        snap("choice-answered")
+        if let png = await webSnapshot(m.bridge.webView) { try? png.write(to: out.appendingPathComponent("choice-answered-web.png")) }
+        // 2. 步骤条：同 key 原地更新
+        guard let m2 = await newModel(store, workers: []) else { check(false, "打开新会话"); return false }
+        _ = await turn(store, m2, "进度演示")
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        snap("steps-before")
+        let before = await m2.bridge.eval("document.querySelectorAll('.ui-box').length")
+        _ = await turn(store, m2, "进度推进")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let after = await m2.bridge.eval("document.querySelectorAll('.ui-box').length")
+        check(before == "1" && after == "1", "步骤条原地更新，没有新增组件（前 \(before) 个，后 \(after) 个）")
+        if let sid = m2.session?.id {
+            let comps = await messages(sid).compactMap { $0["ui"] as? [String: Any] }
+            let steps = ((comps.first?["component"] as? [String: Any])?["steps"] as? [[String: Any]])?.map { "\($0["title"] ?? ""):\($0["status"] ?? "")" } ?? []
+            check(comps.count == 1 && steps == ["构建:done", "上线:active"], "服务器里只有一个步骤条且已推进（\(steps)）")
+        }
+        snap("steps-after")
+        if let png = await webSnapshot(m2.bridge.webView) { try? png.write(to: out.appendingPathComponent("steps-after-web.png")) }
+        // 3. 坏组件：校验失败退回模型，对话区不显示组件
+        guard let m3 = await newModel(store, workers: []) else { check(false, "打开新会话"); return false }
+        _ = await turn(store, m3, "坏组件")
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let boxes = await m3.bridge.eval("document.querySelectorAll('.ui-box').length")
+        check(boxes == "0", "坏组件不显示（组件 \(boxes) 个）")
+        snap("bad-component")
         return ok
     }
 

@@ -323,6 +323,23 @@ public final class SessionModel: ObservableObject {
             Task {
                 do { try await api.send("POST", "/api/sessions/\(sid)/confirm", ["confirm_id": id, "approve": approve]) } catch { store.showToast(APIError.from(error).message) }
             }
+        case "uiAnswer":
+            // 交互组件作答（docs/ui-components.md）：value 原样转发；成功后服务器推来组件更新与用户消息，失败时让组件恢复可操作。
+            // 会话正在运行时也照常提交，服务器会排队。
+            guard let id = o["id"] as? String else { return }
+            let value = o["value"] ?? NSNull()
+            guard let sid = session?.id, let api = store.api else {
+                bridge.call("uiAnswerFailed", toJSON(id), toJSON("会话还没有建立"))
+                return
+            }
+            let path = "/api/sessions/\(sid)/ui/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)/answer"
+            Task {
+                do {
+                    try await api.send("POST", path, ["value": value] as [String: Any])
+                } catch {
+                    bridge.call("uiAnswerFailed", toJSON(id), toJSON(APIError.from(error).message))
+                }
+            }
         case "retry":
             retry()
         case "loadMore":
