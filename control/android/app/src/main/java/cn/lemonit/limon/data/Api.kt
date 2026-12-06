@@ -212,6 +212,11 @@ class Api(val backend: Backend) {
         send("POST", "/api/sessions/${enc(sessionId)}/confirm", buildJsonObject { put("confirm_id", confirmId); put("approve", approve) })
     }
 
+    /** 交互组件作答（docs/ui-components.md 1）：[value] 原样转发；成功后服务器推送组件更新与新的用户消息。 */
+    suspend fun answerUi(sessionId: String, uiId: String, value: JsonElement) {
+        send("POST", uiAnswerPath(sessionId, uiId), uiAnswerBody(value))
+    }
+
     suspend fun upload(name: String, mime: String, data: ByteArray): AttachmentInfo =
         LimonJson.decodeFromString(backend.upload(name, mime, data))
 
@@ -318,6 +323,10 @@ class Api(val backend: Backend) {
 
     companion object {
         fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+        fun uiAnswerPath(sessionId: String, uiId: String): String = "/api/sessions/${enc(sessionId)}/ui/${enc(uiId)}/answer"
+
+        fun uiAnswerBody(value: JsonElement): JsonObject = JsonObject(mapOf("value" to value))
 
         fun parseMessages(json: String): List<Message> =
             LimonJson.parseToJsonElement(json).jsonArray.mapNotNull { (it as? JsonObject)?.let(::parseMessage) }

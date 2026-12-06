@@ -18,7 +18,12 @@ import cn.lemonit.limon.util.Schedules
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -113,6 +118,42 @@ class ServerE2eTest {
         assertEquals("改个名", (p ?: api.session(s.id)).title)
         api.sessionMcp(s.id)
         assertTrue(api.sessions().any { it.id == s.id && it.pinned })
+
+        // ---------- 交互组件 show_ui（docs/ui-components.md）：假模型对「帮我选个时间」出一道选择题 ----------
+        val su = api.createSession(chat.ref, "confirm", emptyList(), emptyList())
+        api.sendMessage(su.id, "帮我选个时间", emptyList(), null)
+        suspend fun waitIdle() {
+            withTimeout(60_000) {
+                while (api.session(su.id).status !in setOf("idle", "error")) kotlinx.coroutines.delay(300)
+            }
+        }
+        waitIdle()
+        val comp = api.messages(su.id, 0).first { it.role == "tool" && it.raw["ui"] is JsonObject }
+        val ui = comp.raw["ui"]!!.jsonObject
+        assertEquals("choice", ui["component"]!!.jsonObject.str("type"))
+        val uiId = ui.str("id")
+        // 不存在的选项：服务器拒绝，返回中文原因（渲染器 uiAnswerFailed 显示这句）
+        try {
+            api.answerUi(su.id, uiId, buildJsonObject { put("selected", JsonArray(listOf(JsonPrimitive("fri")))) })
+            error("不存在的选项应当被拒绝")
+        } catch (e: ApiException) {
+            assertTrue(e.message!!.isNotBlank())
+        }
+        api.answerUi(su.id, uiId, buildJsonObject { put("selected", JsonArray(listOf(JsonPrimitive("wed")))) })
+        try {
+            api.answerUi(su.id, uiId, buildJsonObject { put("selected", JsonArray(listOf(JsonPrimitive("thu")))) })
+            error("同一个组件不能作答两次")
+        } catch (e: ApiException) {
+            assertTrue(e.message!!.isNotBlank())
+        }
+        waitIdle()
+        val after = api.messages(su.id, 0)
+        val answered = after.first { it.id == comp.id }.raw["ui"]!!.jsonObject
+        assertEquals("选了：周三下午", answered.str("answer_text"))
+        val um = after.first { it.role == "user" && it.raw["ui_answer"] is JsonObject }
+        assertEquals(uiId, um.raw["ui_answer"]!!.jsonObject.str("ui_id"))
+        assertEquals("选了：周三下午", um.text)
+        api.deleteSession(su.id)
 
         // 附件
         val att = api.upload("a.txt", "text/plain", "hello".toByteArray())

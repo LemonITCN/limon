@@ -20,6 +20,7 @@ import cn.lemonit.limon.data.str
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -335,6 +336,17 @@ class ChatController(
                 val approve = (o["approve"] as? JsonPrimitive)?.booleanOrNull ?: false
                 app.scope.launch { runCatching { api.confirm(id, o.str("id"), approve) }.onFailure { error = app.handle(it) } }
             }
+            "uiAnswer" -> {
+                val (uiId, value) = parseUiAnswer(o) ?: return
+                if (id == null) {
+                    bridge.run("uiAnswerFailed", JsonPrimitive(uiId), JsonPrimitive("会话还没有建好"))
+                    return
+                }
+                app.scope.launch {
+                    runCatching { api.answerUi(id, uiId, value) }
+                        .onFailure { e -> bridge.run("uiAnswerFailed", JsonPrimitive(uiId), JsonPrimitive(app.handle(e) ?: e.userMessage())) }
+                }
+            }
             "retry" -> retry()
             "loadMore" -> {
                 val sid = id ?: return
@@ -596,6 +608,13 @@ class ChatController(
     companion object {
         const val PAGE = 200
         private var nextKey = 1L
+
+        /** 渲染器的 `{type: "uiAnswer", id, value}`：组件 ID 与原样的作答内容；缺 ID 或缺 value 时为空。 */
+        fun parseUiAnswer(o: JsonObject): Pair<String, JsonElement>? {
+            val uiId = o.str("id").takeIf { it.isNotEmpty() } ?: return null
+            val value = o["value"]?.takeIf { it !is JsonNull } ?: return null
+            return uiId to value
+        }
 
         /** [assistant] 的纯函数部分（单元测试用）。 */
         fun assistantJson(agentId: String?, agent: AgentDef?): JsonObject = buildJsonObject {

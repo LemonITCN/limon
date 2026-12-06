@@ -3,6 +3,7 @@ package cn.lemonit.limon.data
 import cn.lemonit.limon.app.AppModel
 import cn.lemonit.limon.ui.sessions.groupSessions
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +13,25 @@ import org.junit.Test
 
 /** 接口 JSON 解析（结构照 crates/limon-proto/src/api.rs 的 serde 输出）。 */
 class JsonTest {
+    @Test
+    fun messageKeepsUiFields() {
+        // 组件消息与作答后的用户消息：ui / ui_answer 以及不认识的字段都要原样交给渲染器
+        val json = """[{"id":"m1","session_id":"s","seq":3,"role":"tool","tool_name":"show_ui","text":"已显示",
+            "ui":{"id":"ui_1","key":"","component":{"type":"choice","options":[{"value":"wed","label":"周三下午"}]},"interactive":true,"answer":{"selected":["wed"],"other":""},"answer_text":"选了：周三下午","answered_at":5},
+            "future_field":{"x":[1,2]},"created_at":1},
+            {"id":"m2","seq":4,"role":"user","text":"选了：周三下午","ui_answer":{"ui_id":"ui_1","value":{"selected":["wed"],"other":""}},"created_at":2}]"""
+        val src = LimonJson.parseToJsonElement(json).jsonArray
+        val msgs = cn.lemonit.limon.data.Api.parseMessages(json)
+        assertEquals(2, msgs.size)
+        assertEquals(src[0], msgs[0].raw)
+        assertEquals(src[1], msgs[1].raw)
+        // 编码给渲染器（setMessages 的参数）后字段不丢
+        val out = LimonJson.parseToJsonElement(kotlinx.serialization.json.JsonArray(msgs.map { it.raw }).toString()).jsonArray
+        assertEquals("选了：周三下午", out[0].jsonObject["ui"]!!.jsonObject.str("answer_text"))
+        assertEquals("ui_1", out[1].jsonObject["ui_answer"]!!.jsonObject.str("ui_id"))
+        assertEquals(src, out)
+    }
+
     @Test
     fun loginResults() {
         val a = LimonJson.decodeFromString<LoginResult>("""{"token":"lmn_x","user":{"id":"u1","username":"amy","display_name":"","email":"","role":"user","disabled":false},"must_change_password":true,"need_totp":false}""")

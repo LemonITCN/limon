@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,6 +81,28 @@ class BridgeAndNavTest {
         assertEquals("application/pdf", ChatController.mimeOf("报告.PDF"))
         assertEquals(3, ChatController.examples(true).size)
         assertEquals("看看这台电脑的磁盘空间", ChatController.examples(true)[0])
+    }
+
+    @Test
+    fun uiAnswerFromRenderer() {
+        // 渲染器 post 的消息：value 原样取出（任意结构）
+        val o = cn.lemonit.limon.data.LimonJson.parseToJsonElement(
+            """{"type":"uiAnswer","id":"ui_abc","value":{"values":{"city":"上海","days":2,"hotel":true,"tags":[]}}}""",
+        ).jsonObject
+        val (id, value) = ChatController.parseUiAnswer(o)!!
+        assertEquals("ui_abc", id)
+        assertEquals("""{"values":{"city":"上海","days":2,"hotel":true,"tags":[]}}""", value.toString())
+        // 请求路径与请求体 {value}
+        assertEquals("/api/sessions/s%201/ui/ui_abc/answer", cn.lemonit.limon.data.Api.uiAnswerPath("s 1", "ui_abc"))
+        assertEquals("""{"value":{"values":{"city":"上海","days":2,"hotel":true,"tags":[]}}}""", cn.lemonit.limon.data.Api.uiAnswerBody(value).toString())
+        // 缺 id 或缺 value 不处理
+        assertEquals(null, ChatController.parseUiAnswer(buildJsonObject { put("type", "uiAnswer"); put("value", 1) }))
+        assertEquals(null, ChatController.parseUiAnswer(buildJsonObject { put("type", "uiAnswer"); put("id", "ui_x") }))
+        // 失败回调脚本
+        assertEquals(
+            """window.limon&&window.limon.uiAnswerFailed("ui_abc","这个选项不存在");""",
+            RendererBridge.script("uiAnswerFailed", JsonPrimitive("ui_abc"), JsonPrimitive("这个选项不存在")),
+        )
     }
 
     @Test
