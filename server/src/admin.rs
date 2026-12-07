@@ -1128,6 +1128,8 @@ async fn server_info(State(st): State<St>, _a: Admin) -> Json<Value> {
         "client_address": st.client_address(),
         "data_dir": st.data_dir.display().to_string(),
         "port": st.port,
+        "public_port": st.public_port,
+        "behind_proxy": st.behind_proxy,
         "latest_version": st.updates.latest_version("server"),
         "update_error": st.updates.last_error(),
     }))

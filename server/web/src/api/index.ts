@@ -293,6 +293,8 @@ export interface ServerInfo {
   client_address: string
   data_dir: string
   port: number
+  public_port: number
+  behind_proxy: boolean
   latest_version: string | null
   update_error: string | null
 }

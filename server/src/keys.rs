@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 pub struct Keys {
     pub master: [u8; 32],
-    pub tls: Arc<rustls::ServerConfig>,
+    /// 反向代理模式（明文 HTTP，由前面的 Nginx 等终结 TLS）时为 None
+    pub tls: Option<Arc<rustls::ServerConfig>>,
+    /// 反向代理模式时为空
     pub fingerprint: String,
     /// 是否自签证书（客户端地址要带指纹）
     pub self_signed: bool,
@@ -37,6 +39,8 @@ fn load_or<F: FnOnce() -> Vec<u8>>(path: &Path, gen: F) -> anyhow::Result<Vec<u8
 pub struct TlsSource {
     pub cert_path: Option<PathBuf>,
     pub key_path: Option<PathBuf>,
+    /// 反向代理模式：不加载也不生成证书
+    pub behind_proxy: bool,
 }
 
 impl Keys {
@@ -50,6 +54,9 @@ impl Keys {
         }
         let master_v = load_or(&kd.join("master.key"), || limon_crypto::random_bytes::<32>().to_vec())?;
         let master: [u8; 32] = master_v.as_slice().try_into().map_err(|_| anyhow::anyhow!("master.key 损坏"))?;
+        if tls_src.behind_proxy {
+            return Ok(Self { master, tls: None, fingerprint: String::new(), self_signed: false });
+        }
 
         let (cert_pem, key_pem, self_signed) = match (&tls_src.cert_path, &tls_src.key_path) {
             (Some(c), Some(k)) => (std::fs::read(c)?, std::fs::read(k)?, false),
@@ -81,7 +88,7 @@ impl Keys {
             .with_no_client_auth()
             .with_single_cert(certs, key)?;
         cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        Ok(Self { master, tls: Arc::new(cfg), fingerprint, self_signed })
+        Ok(Self { master, tls: Some(Arc::new(cfg)), fingerprint, self_signed })
     }
 
     pub fn seal(&self, aad: &str, plain: &[u8]) -> String {

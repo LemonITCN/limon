@@ -1,4 +1,5 @@
-//! TLS 监听器：后台任务完成握手，axum 只拿到握手完成的连接，慢客户端不会卡住接入。
+//! 监听器：TLS（后台任务完成握手，axum 只拿到握手完成的连接，慢客户端不会卡住接入）；
+//! 反向代理模式用明文 TCP（见 proxy.rs）。
 
 use axum::extract::connect_info::Connected;
 use axum::serve::IncomingStream;
@@ -91,7 +92,49 @@ impl axum::serve::Listener for TlsListener {
     }
 }
 
-/// 请求的对端地址（ConnectInfo）。
+/// 反向代理模式的明文监听器。
+pub struct PlainListener {
+    tcp: TcpListener,
+}
+
+impl PlainListener {
+    pub fn new(tcp: TcpListener) -> Self {
+        Self { tcp }
+    }
+}
+
+impl axum::serve::Listener for PlainListener {
+    type Io = TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.tcp.accept().await {
+                Ok((sock, addr)) => {
+                    let _ = sock.set_nodelay(true);
+                    limit_unsent(&sock);
+                    return (sock, addr);
+                }
+                Err(e) => {
+                    tracing::warn!("TCP accept: {e}");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.tcp.local_addr()
+    }
+}
+
+impl Connected<IncomingStream<'_, PlainListener>> for PeerAddr {
+    fn connect_info(stream: IncomingStream<'_, PlainListener>) -> Self {
+        PeerAddr(*stream.remote_addr())
+    }
+}
+
+/// 请求的对端地址（ConnectInfo）。反向代理模式下由 proxy::real_ip 换成真实客户端地址。
 #[derive(Clone, Copy, Debug)]
 pub struct PeerAddr(pub SocketAddr);
 

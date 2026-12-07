@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn plist() {
-        let cfg = SvcConfig { data_dir: DATA_DIR.into(), port: 8443, public_host: Some("a&b.example.com".into()), bind: None, tls_cert: None, tls_key: None };
+        let cfg = SvcConfig { data_dir: DATA_DIR.into(), port: 8443, public_host: Some("a&b.example.com".into()), bind: None, ..Default::default() };
         let p = plist_text(&cfg);
         assert!(p.contains("<string>cn.lemonit.limon.server</string>"));
         assert!(p.contains("\t\t<string>/usr/local/lib/limon-server/limon-server</string>\n\t\t<string>--data-dir</string>\n\t\t<string>/Library/Application Support/Limon/server</string>\n"));

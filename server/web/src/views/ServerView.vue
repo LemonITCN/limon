@@ -96,13 +96,18 @@ async function regenerate() {
             <label>客户端地址 <InfoTip text="在 Limon 客户端里填这个地址。自签证书时地址末尾带证书指纹，客户端只认这张证书。" /></label>
             <div class="grow"><CopyField :value="info.client_address" block /></div>
           </div>
-          <div class="row">
+          <div v-if="info.behind_proxy" class="row">
+            <label>HTTPS <InfoTip text="反向代理模式：服务器明文监听，HTTPS 与证书由前面的 Nginx 等提供，证书续期不用动服务器。在服务器交互菜单「系统服务 → 修改服务参数」的「TLS 证书」一步切换。" /></label>
+            <span>由反向代理提供</span>
+          </div>
+          <div v-else class="row">
             <label>证书指纹 <InfoTip :text="info.self_signed ? '自签证书（SHA-256）。浏览器提示证书不受信任时核对这里。' : '正规证书（SHA-256）。'" /></label>
             <div class="grow"><CopyField :value="info.fingerprint" block /></div>
           </div>
           <div class="row">
             <label>端口</label>
             <span class="mono">{{ info.port }}</span>
+            <span v-if="info.public_port !== info.port" class="secondary">对外 {{ info.public_port }}</span>
           </div>
           <div class="row">
             <label>数据目录</label>

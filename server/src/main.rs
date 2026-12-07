@@ -28,6 +28,7 @@ mod sessions;
 mod skills;
 mod state;
 mod tasks;
+mod proxy;
 mod tls;
 mod totp;
 mod tui;
@@ -75,6 +76,16 @@ pub(crate) struct Cli {
     tls_cert: Option<PathBuf>,
     #[arg(long, env = "LIMON_TLS_KEY", global = true)]
     tls_key: Option<PathBuf>,
+    /// 反向代理模式：不用证书，明文 HTTP 监听，由前面的 Nginx 等终结 HTTPS（证书续期只在代理上换）。
+    /// 写 --behind-proxy 或 --behind-proxy=false；打开后监听地址默认 127.0.0.1，对外端口默认 443
+    #[arg(long, env = "LIMON_BEHIND_PROXY", global = true, num_args = 0..=1, require_equals = true, default_missing_value = "true", value_parser = clap::builder::BoolishValueParser::new())]
+    behind_proxy: Option<bool>,
+    /// 可信的反向代理（IP 或网段，逗号分隔），只采信它们发来的 X-Forwarded-For。默认 127.0.0.1,::1
+    #[arg(long, env = "LIMON_TRUSTED_PROXY", global = true)]
+    trusted_proxy: Option<String>,
+    /// 客户端实际连接的端口（写进客户端地址与初始化网址）。反向代理模式默认 443，否则等于 --port
+    #[arg(long, env = "LIMON_PUBLIC_PORT", global = true)]
+    public_port: Option<u16>,
     /// 日志同时写到这个文件（超过 10 MB 轮换）。系统服务固定写数据目录下的 logs/server.log
     #[arg(long, env = "LIMON_LOG_FILE", global = true)]
     log_file: Option<PathBuf>,
@@ -155,12 +166,32 @@ pub(crate) struct ServeCtx {
     public_host: Option<String>,
     tls_cert: Option<PathBuf>,
     tls_key: Option<PathBuf>,
+    behind_proxy: bool,
+    trusted_proxy: Option<String>,
+    public_port: Option<u16>,
 }
 
 impl ServeCtx {
     fn tls_source(&self) -> keys::TlsSource {
-        keys::TlsSource { cert_path: self.tls_cert.clone(), key_path: self.tls_key.clone() }
+        keys::TlsSource { cert_path: self.tls_cert.clone(), key_path: self.tls_key.clone(), behind_proxy: self.behind_proxy }
     }
+
+    /// 客户端实际连接的端口。
+    pub(crate) fn public_port(&self) -> u16 {
+        self.public_port.filter(|p| *p != 0).unwrap_or(if self.behind_proxy { 443 } else { self.port })
+    }
+
+    fn check(&self) -> anyhow::Result<()> {
+        if self.behind_proxy {
+            anyhow::ensure!(self.tls_cert.is_none() && self.tls_key.is_none(), "反向代理模式由代理终结 HTTPS，不要再给 --tls-cert / --tls-key");
+        }
+        proxy::parse_list(self.trusted_proxy.as_deref().unwrap_or(""))?;
+        Ok(())
+    }
+}
+
+fn default_bind(behind_proxy: bool) -> String {
+    if behind_proxy { "127.0.0.1" } else { "::" }.into()
 }
 
 fn main() {
@@ -235,13 +266,17 @@ pub(crate) fn resolve_manage_ctx(cli: &Cli) -> (ServeCtx, bool) {
     };
     let from_service = svc.is_some();
     let svc = svc.as_ref();
+    let behind_proxy = cli.behind_proxy.or(svc.map(|c| c.behind_proxy)).unwrap_or(false);
     let ctx = ServeCtx {
         data_dir,
         port: cli.port.or(svc.map(|c| c.port)).unwrap_or(limon_proto::DEFAULT_PORT),
-        bind: cli.bind.clone().or(svc.and_then(|c| c.bind.clone())).unwrap_or_else(|| "::".into()),
+        bind: cli.bind.clone().or(svc.and_then(|c| c.bind.clone())).unwrap_or_else(|| default_bind(behind_proxy)),
         public_host: cli.public_host.clone().or(svc.and_then(|c| c.public_host.clone())),
-        tls_cert: cli.tls_cert.clone().or(svc.and_then(|c| c.tls_cert.clone())),
-        tls_key: cli.tls_key.clone().or(svc.and_then(|c| c.tls_key.clone())),
+        tls_cert: cli.tls_cert.clone().or(svc.and_then(|c| c.tls_cert.clone())).filter(|_| !behind_proxy),
+        tls_key: cli.tls_key.clone().or(svc.and_then(|c| c.tls_key.clone())).filter(|_| !behind_proxy),
+        behind_proxy,
+        trusted_proxy: cli.trusted_proxy.clone().or(svc.and_then(|c| c.trusted_proxy.clone())),
+        public_port: cli.public_port.or(svc.and_then(|c| c.public_port)),
     };
     (ctx, from_service)
 }
@@ -258,10 +293,13 @@ pub(crate) fn serve_ctx(cli: &Cli, default_dir: PathBuf) -> ServeCtx {
     ServeCtx {
         data_dir: cli.data_dir.clone().unwrap_or(default_dir),
         port: cli.port.unwrap_or(limon_proto::DEFAULT_PORT),
-        bind: cli.bind.clone().unwrap_or_else(|| "::".into()),
+        bind: cli.bind.clone().unwrap_or_else(|| default_bind(cli.behind_proxy.unwrap_or(false))),
         public_host: cli.public_host.clone(),
         tls_cert: cli.tls_cert.clone(),
         tls_key: cli.tls_key.clone(),
+        behind_proxy: cli.behind_proxy.unwrap_or(false),
+        trusted_proxy: cli.trusted_proxy.clone(),
+        public_port: cli.public_port,
     }
 }
 
@@ -318,7 +356,7 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
             }
         }
         Some(Cmd::InstallService) => {
-            let o = service::Overrides { data_dir: cli.data_dir.clone(), port: cli.port, bind: cli.bind.clone(), public_host: cli.public_host.clone(), tls_cert: cli.tls_cert.clone(), tls_key: cli.tls_key.clone() };
+            let o = service::Overrides { data_dir: cli.data_dir.clone(), port: cli.port, bind: cli.bind.clone(), public_host: cli.public_host.clone(), tls_cert: cli.tls_cert.clone(), tls_key: cli.tls_key.clone(), behind_proxy: cli.behind_proxy, trusted_proxy: cli.trusted_proxy.clone(), public_port: cli.public_port };
             return service::install(&o);
         }
         Some(Cmd::UninstallService) => return service::uninstall(),
@@ -368,8 +406,12 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
         }
         Some(Cmd::Info) => {
             let keys = keys::Keys::load(&ctx.data_dir, &settings.public_host, &ctx.tls_source())?;
-            println!("客户端地址: {}", state::client_address(&settings.public_host, ctx.port, keys.self_signed.then_some(keys.fingerprint.as_str())));
-            println!("证书指纹: sha256-{}", keys.fingerprint);
+            println!("客户端地址: {}", state::client_address(&settings.public_host, ctx.public_port(), keys.self_signed.then_some(keys.fingerprint.as_str())));
+            if ctx.behind_proxy {
+                println!("反向代理模式：HTTPS 由前面的代理提供，服务器本身明文监听 {}:{}", ctx.bind, ctx.port);
+            } else {
+                println!("证书指纹: sha256-{}", keys.fingerprint);
+            }
             Ok(())
         }
         _ => Ok(()),
@@ -389,7 +431,7 @@ pub(crate) fn fallback_address(ctx: &ServeCtx) -> String {
         Ok(_) => open_data(&ctx.data_dir, ctx.public_host.as_deref())
             .and_then(|(_, _, s)| {
                 let k = keys::Keys::load(&ctx.data_dir, &s.public_host, &ctx.tls_source())?;
-                Ok(state::client_address(&s.public_host, ctx.port, k.self_signed.then_some(k.fingerprint.as_str())))
+                Ok(state::client_address(&s.public_host, ctx.public_port(), k.self_signed.then_some(k.fingerprint.as_str())))
             })
             .unwrap_or_else(|e| format!("（{e:#}）")),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => "（没有权限读数据目录，请以管理员 / root 身份运行）".to_string(),
@@ -525,9 +567,15 @@ fn bind_tcp(bind: &str, port: u16) -> anyhow::Result<std::net::TcpListener> {
 }
 
 async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: impl Future<Output = ()> + Send + 'static) -> anyhow::Result<()> {
+    ctx.check()?;
+    let trusted = Arc::new(proxy::parse_list(ctx.trusted_proxy.as_deref().unwrap_or(""))?);
     let keys = keys::Keys::load(&ctx.data_dir, &settings.public_host, &ctx.tls_source())?;
     let tcp_std = bind_tcp(&ctx.bind, ctx.port)
         .or_else(|e| {
+            // 只有默认的双栈才退回 IPv4；指定了地址（尤其反向代理模式的 127.0.0.1）绝不擅自改成对外监听
+            if ctx.bind != "::" {
+                return Err(e);
+            }
             tracing::warn!("双栈监听失败（{e}），改为只监听 IPv4");
             bind_tcp("0.0.0.0", ctx.port)
         })
@@ -564,6 +612,8 @@ async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: imp
         keys,
         settings: RwLock::new(settings),
         port: ctx.port,
+        public_port: ctx.public_port(),
+        behind_proxy: ctx.behind_proxy,
         http,
         setup_token: Mutex::new(setup_token.clone()),
         workers: Default::default(),
@@ -611,13 +661,23 @@ async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: imp
         .layer(SetResponseHeaderLayer::overriding(header::STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000")))
         .layer(axum::extract::DefaultBodyLimit::max(1 << 20))
         .with_state(st.clone());
+    let app = if ctx.behind_proxy { app.layer(axum::middleware::from_fn_with_state(trusted, proxy::real_ip)) } else { app };
 
-    let listener = tls::TlsListener::new(tcp, st.keys.tls.clone())?;
-    let setup_url = setup_token.map(|t| format!("https://{}:{}/admin/setup#{}", state::bracket_host(&st.public_host()), ctx.port, t));
+    let setup_url = setup_token.map(|t| format!("{}/admin/setup#{}", st.web_origin(), t));
     tracing::info!("Limon 服务器 {} 已启动，端口 {}，数据目录 {}", limon_proto::version(), ctx.port, ctx.data_dir.display());
+    if ctx.behind_proxy {
+        tracing::info!("反向代理模式：明文 HTTP 监听 {}:{}，HTTPS 由前面的代理提供（对外端口 {}）", ctx.bind, ctx.port, ctx.public_port());
+        if !tcp.local_addr().map(|a| a.ip().is_loopback()).unwrap_or(false) {
+            tracing::warn!("反向代理模式监听的不是本机回环地址，明文端口 {} 别对外网开放（防火墙只放行代理所在机器）", ctx.port);
+        }
+    }
     tracing::info!("客户端填写的服务器地址：{}", st.client_address());
     if let Some(u) = &setup_url {
-        tracing::info!("尚未创建管理员。请打开 {u} 完成初始化（浏览器会提示自签证书，确认指纹 {} 后继续）", st.keys.fingerprint);
+        if st.keys.self_signed {
+            tracing::info!("尚未创建管理员。请打开 {u} 完成初始化（浏览器会提示自签证书，确认指纹 {} 后继续）", st.keys.fingerprint);
+        } else {
+            tracing::info!("尚未创建管理员。请打开 {u} 完成初始化");
+        }
     }
     let run_info = service::RunInfo { pid: std::process::id(), version: limon_proto::version().into(), started_at: now_ms(), address: st.client_address(), setup_url };
     if let Err(e) = service::write_run_info(&ctx.data_dir, &run_info) {
@@ -632,9 +692,13 @@ async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: imp
         stop2.cancel();
     });
     let stop3 = stop.clone();
-    let serve = axum::serve(listener, app.into_make_service_with_connect_info::<tls::PeerAddr>()).with_graceful_shutdown(async move { stop3.cancelled().await });
+    let graceful = async move { stop3.cancelled().await };
+    let serve: std::pin::Pin<Box<dyn Future<Output = std::io::Result<()>> + Send>> = match st.keys.tls.clone() {
+        Some(cfg) => Box::pin(axum::serve(tls::TlsListener::new(tcp, cfg)?, app.into_make_service_with_connect_info::<tls::PeerAddr>()).with_graceful_shutdown(graceful).into_future()),
+        None => Box::pin(axum::serve(tls::PlainListener::new(tcp), app.into_make_service_with_connect_info::<tls::PeerAddr>()).with_graceful_shutdown(graceful).into_future()),
+    };
     tokio::select! {
-        r = serve.into_future() => r?,
+        r = serve => r?,
         _ = async {
             stop.cancelled().await;
             tokio::time::sleep(Duration::from_secs(5)).await;

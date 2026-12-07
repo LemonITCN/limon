@@ -393,23 +393,84 @@ impl Menu<'_> {
         else {
             return Ok(());
         };
-        let cert_def = cfg.as_ref().and_then(|c| c.tls_cert.as_ref()).map(|p| p.display().to_string()).unwrap_or_default();
-        let Some(cert) = self.t.input(t!("TLS 证书文件", "TLS certificate"), &cert_def, t!("正规证书（PEM）的路径；留空使用自动生成的自签证书", "Path to a PEM certificate; empty = auto-generated self-signed certificate"), false)? else {
-            return Ok(());
-        };
-        let mut key = String::new();
-        if !cert.is_empty() {
-            let key_def = cfg.as_ref().and_then(|c| c.tls_key.as_ref()).map(|p| p.display().to_string()).unwrap_or_default();
-            let Some(k) = self.t.input(t!("TLS 私钥文件", "TLS private key"), &key_def, "", false)? else { return Ok(()) };
-            anyhow::ensure!(!k.is_empty(), "{}", t!("证书与私钥要一起给", "Certificate and key must be given together"));
-            key = k;
-        }
+        let was_proxy = cfg.as_ref().map(|c| c.behind_proxy).unwrap_or(false);
+        let had_cert = cfg.as_ref().map(|c| c.tls_cert.is_some()).unwrap_or(false);
+        let modes = [
+            Item::new("self", t!("自动生成自签证书", "Auto-generated self-signed certificate"), t!("客户端地址带指纹，只认这张证书", "client address carries the fingerprint")),
+            Item::new("cert", t!("使用我的证书文件", "Use my certificate files"), t!("正规证书（PEM），换证书后要重启服务", "PEM certificate; restart the service after replacing it")),
+            Item::new("proxy", t!("反向代理模式（不用证书）", "Reverse proxy mode (no certificate)"), t!("证书挂在 Nginx 等代理上，续期不用动服务器", "certificate lives on Nginx etc.; renewals don't touch the server")),
+        ];
+        let sel = if was_proxy { 2 } else if had_cert { 1 } else { 0 };
+        let Some(mode) = self.t.choose(t!("TLS 证书", "TLS certificate"), &modes, sel, false)? else { return Ok(()) };
+        let proxy = mode == "proxy";
         let mut args: Vec<String> = vec!["install-service".into(), "--port".into(), port.to_string(), "--public-host".into(), host.clone()];
-        if !cert.is_empty() {
-            args.extend(["--tls-cert".into(), cert.clone(), "--tls-key".into(), key]);
-        } else if cfg.as_ref().map(|c| c.tls_cert.is_some()).unwrap_or(false) {
-            // 空值表示清除，改回自签证书
-            args.extend(["--tls-cert".into(), String::new(), "--tls-key".into(), String::new()]);
+        let mut summary: Vec<(&str, String)> = Vec::new();
+        if proxy {
+            let pp_def = cfg.as_ref().and_then(|c| c.public_port).unwrap_or(443).to_string();
+            let public_port = loop {
+                let Some(v) = self.t.input(t!("对外端口", "Public port"), &pp_def, t!("客户端连代理用的端口，通常是 443", "Port clients use to reach the proxy, usually 443"), false)? else { return Ok(()) };
+                match v.parse::<u16>() {
+                    Ok(p) if p != 0 => break p,
+                    _ => println!("{}", red(t!("  端口要是 1 到 65535 之间的数字", "  Port must be a number from 1 to 65535"))),
+                }
+            };
+            let bind_def = cfg.as_ref().filter(|_| was_proxy).and_then(|c| c.bind.clone()).unwrap_or_else(|| "127.0.0.1".into());
+            let Some(bind) = self.t.input(
+                t!("监听地址", "Listen address"),
+                &bind_def,
+                t!("代理和服务器在同一台机器就用 127.0.0.1；代理在别的机器才填本机网卡地址（明文端口别对外网开放）", "127.0.0.1 if the proxy runs on this machine; otherwise this machine's LAN address (never expose the plain-HTTP port)"),
+                false,
+            )?
+            else {
+                return Ok(());
+            };
+            let loopback = bind.parse::<std::net::IpAddr>().map(|i| i.is_loopback()).unwrap_or(false);
+            let tp_def = cfg.as_ref().and_then(|c| c.trusted_proxy.clone()).unwrap_or_else(|| crate::proxy::DEFAULT_TRUSTED.into());
+            let Some(trusted) = self.t.input(
+                t!("可信代理", "Trusted proxies"),
+                &tp_def,
+                t!("代理的 IP 或网段，逗号分隔；只采信它们发来的 X-Forwarded-For（真实客户端 IP）", "Proxy IPs or CIDRs, comma separated; only their X-Forwarded-For (real client IP) is trusted"),
+                false,
+            )?
+            else {
+                return Ok(());
+            };
+            crate::proxy::parse_list(&trusted)?;
+            args.extend(["--behind-proxy=true".into(), "--public-port".into(), public_port.to_string(), "--trusted-proxy".into(), trusted.clone()]);
+            // 127.0.0.1 是反向代理模式的默认值，写空表示用默认
+            args.extend(["--bind".into(), if bind.trim() == "127.0.0.1" { String::new() } else { bind.clone() }]);
+            summary.push((t!("HTTPS", "HTTPS"), t!("由反向代理提供", "served by the reverse proxy").into()));
+            summary.push((t!("监听地址", "Listen address"), if loopback { bind.clone() } else { format!("{bind}  {}", yellow(t!("（明文端口，防火墙只放行代理机器）", "(plain HTTP; allow only the proxy in the firewall)"))) }));
+            summary.push((t!("对外端口", "Public port"), public_port.to_string()));
+            summary.push((t!("可信代理", "Trusted proxies"), trusted));
+        } else {
+            let mut cert = String::new();
+            if mode == "cert" {
+                let cert_def = cfg.as_ref().and_then(|c| c.tls_cert.as_ref()).map(|p| p.display().to_string()).unwrap_or_default();
+                let Some(c) = self.t.input(t!("TLS 证书文件", "TLS certificate"), &cert_def, t!("正规证书（PEM，含中间证书）的路径", "Path to the PEM certificate (with chain)"), false)? else {
+                    return Ok(());
+                };
+                anyhow::ensure!(!c.is_empty(), "{}", t!("没有填证书文件", "No certificate file given"));
+                cert = c;
+            }
+            let mut key = String::new();
+            if !cert.is_empty() {
+                let key_def = cfg.as_ref().and_then(|c| c.tls_key.as_ref()).map(|p| p.display().to_string()).unwrap_or_default();
+                let Some(k) = self.t.input(t!("TLS 私钥文件", "TLS private key"), &key_def, "", false)? else { return Ok(()) };
+                anyhow::ensure!(!k.is_empty(), "{}", t!("证书与私钥要一起给", "Certificate and key must be given together"));
+                key = k;
+            }
+            if !cert.is_empty() {
+                args.extend(["--tls-cert".into(), cert.clone(), "--tls-key".into(), key]);
+            } else if cfg.as_ref().map(|c| c.tls_cert.is_some()).unwrap_or(false) {
+                // 空值表示清除，改回自签证书
+                args.extend(["--tls-cert".into(), String::new(), "--tls-key".into(), String::new()]);
+            }
+            if was_proxy {
+                // 从反向代理模式切回来：清掉代理专用的参数（监听地址回到默认的双栈）
+                args.extend(["--behind-proxy=false".into(), "--public-port".into(), "0".into(), "--trusted-proxy".into(), String::new(), "--bind".into(), String::new()]);
+            }
+            summary.push((t!("TLS 证书", "TLS certificate"), if cert.is_empty() { t!("自签证书", "self-signed").to_string() } else { cert }));
         }
         // 第一次安装，当前目录下有前台运行留下的数据：问要不要沿用
         let local = Path::new(crate::LOCAL_DATA_DIR);
@@ -422,7 +483,9 @@ impl Menu<'_> {
         println!();
         println!("  {} {port}", dim(t!("端口", "Port")));
         println!("  {} {}", dim(t!("对外地址", "Public host")), if host.is_empty() { t!("（未设置，只有本机能连）", "(not set, local only)").to_string() } else { host });
-        println!("  {} {}", dim(t!("TLS 证书", "TLS certificate")), if cert.is_empty() { t!("自签证书", "self-signed").to_string() } else { cert });
+        for (k, v) in &summary {
+            println!("  {} {v}", dim(k));
+        }
         let q = if modify { t!("用这些参数重新安装服务（服务会重启）？", "Reinstall the service with these settings (it will restart)?") } else { t!("安装为系统服务并启动？", "Install the system service and start it?") };
         if !self.t.confirm(q)? {
             return Ok(());
@@ -566,18 +629,26 @@ impl Menu<'_> {
         let run = service::read_run_info(&ctx.data_dir);
         let address = run.as_ref().map(|r| r.address.clone()).unwrap_or_else(|| crate::fallback_address(&ctx));
         println!();
-        println!("  {}", dim(t!("客户端填写的服务器地址（# 后面是证书指纹，整行一起填）：", "Server address for clients (the part after # is the certificate fingerprint; enter the whole line):")));
+        if address.contains('#') {
+            println!("  {}", dim(t!("客户端填写的服务器地址（# 后面是证书指纹，整行一起填）：", "Server address for clients (the part after # is the certificate fingerprint; enter the whole line):")));
+        } else {
+            println!("  {}", dim(t!("客户端填写的服务器地址：", "Server address for clients:")));
+        }
         println!("  {}", bold(&address));
         if let Some(u) = run.as_ref().and_then(|r| r.setup_url.as_ref()).filter(|_| admins.unwrap_or(0) == 0) {
             println!();
-            println!("  {}", dim(t!("还没有管理员。浏览器打开初始化网址创建管理员（会提示自签证书，核对指纹后继续）：", "No administrator yet. Open the setup URL in a browser to create one (accept the self-signed certificate after checking the fingerprint):")));
+            if address.contains('#') {
+                println!("  {}", dim(t!("还没有管理员。浏览器打开初始化网址创建管理员（会提示自签证书，核对指纹后继续）：", "No administrator yet. Open the setup URL in a browser to create one (accept the self-signed certificate after checking the fingerprint):")));
+            } else {
+                println!("  {}", dim(t!("还没有管理员。浏览器打开初始化网址创建管理员：", "No administrator yet. Open the setup URL in a browser to create one:")));
+            }
             println!("  {}", bold(u));
         } else if admins.unwrap_or(0) > 0 {
             // 地址形如 host:port#指纹 或 [v6]:port#指纹
             let host = address.split('#').next().and_then(|a| a.rsplit_once(':')).map(|(h, _)| h.to_string()).unwrap_or_else(|| "127.0.0.1".into());
             println!();
             println!("  {}", dim(t!("管理后台：", "Admin console:")));
-            println!("  {}", bold(&format!("https://{host}:{}/", ctx.port)));
+            println!("  {}", bold(&format!("{}/", crate::state::web_origin(&host, ctx.public_port()))));
         }
         if address.starts_with("127.0.0.1:") {
             println!();

@@ -39,10 +39,15 @@ pub struct Overrides {
     pub public_host: Option<String>,
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
+    pub behind_proxy: Option<bool>,
+    /// 空串表示清除（回到默认的本机）
+    pub trusted_proxy: Option<String>,
+    /// 0 表示清除
+    pub public_port: Option<u16>,
 }
 
 /// 服务的安装参数（service.json）。
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct SvcConfig {
     pub data_dir: PathBuf,
     pub port: u16,
@@ -54,6 +59,13 @@ pub struct SvcConfig {
     pub tls_cert: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_key: Option<PathBuf>,
+    /// 反向代理模式（明文 HTTP，由前面的 Nginx 等终结 HTTPS）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub behind_proxy: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted_proxy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_port: Option<u16>,
 }
 
 fn non_empty_str(v: &Option<String>) -> Option<Option<String>> {
@@ -72,7 +84,7 @@ fn absolute(p: &Path) -> PathBuf {
 impl SvcConfig {
     /// 这次给的参数覆盖上次的，没给的沿用上次，空值表示清除。
     pub fn merge(saved: Option<SvcConfig>, o: &Overrides, default_dir: PathBuf) -> anyhow::Result<SvcConfig> {
-        let saved = saved.unwrap_or(SvcConfig { data_dir: default_dir, port: limon_proto::DEFAULT_PORT, public_host: None, bind: None, tls_cert: None, tls_key: None });
+        let saved = saved.unwrap_or(SvcConfig { data_dir: default_dir, port: limon_proto::DEFAULT_PORT, ..Default::default() });
         let mut c = SvcConfig {
             data_dir: o.data_dir.as_deref().map(absolute).unwrap_or(saved.data_dir),
             port: o.port.unwrap_or(saved.port),
@@ -80,7 +92,19 @@ impl SvcConfig {
             bind: non_empty_str(&o.bind).unwrap_or(saved.bind),
             tls_cert: non_empty_path(&o.tls_cert).unwrap_or(saved.tls_cert),
             tls_key: non_empty_path(&o.tls_key).unwrap_or(saved.tls_key),
+            behind_proxy: o.behind_proxy.unwrap_or(saved.behind_proxy),
+            trusted_proxy: non_empty_str(&o.trusted_proxy).unwrap_or(saved.trusted_proxy),
+            public_port: o.public_port.map(|p| Some(p).filter(|p| *p != 0)).unwrap_or(saved.public_port),
         };
+        if c.behind_proxy {
+            // 反向代理模式不用证书：这次明确给了证书算填错，上次留下的直接清掉
+            anyhow::ensure!(non_empty_path(&o.tls_cert).flatten().is_none() && non_empty_path(&o.tls_key).flatten().is_none(), "反向代理模式由代理终结 HTTPS，不要再给 --tls-cert / --tls-key");
+            c.tls_cert = None;
+            c.tls_key = None;
+        }
+        if let Some(t) = &c.trusted_proxy {
+            crate::proxy::parse_list(t)?;
+        }
         c.tls_cert = c.tls_cert.as_deref().map(absolute);
         c.tls_key = c.tls_key.as_deref().map(absolute);
         anyhow::ensure!(c.port != 0, "端口不能是 0");
@@ -106,6 +130,15 @@ impl SvcConfig {
         }
         if let (Some(c), Some(k)) = (&self.tls_cert, &self.tls_key) {
             a.extend(["--tls-cert".to_string(), c.to_string_lossy().into_owned(), "--tls-key".to_string(), k.to_string_lossy().into_owned()]);
+        }
+        if self.behind_proxy {
+            a.push("--behind-proxy=true".to_string());
+        }
+        if let Some(t) = &self.trusted_proxy {
+            a.extend(["--trusted-proxy".to_string(), t.clone()]);
+        }
+        if let Some(p) = self.public_port {
+            a.extend(["--public-port".to_string(), p.to_string()]);
         }
         a
     }
@@ -254,7 +287,15 @@ pub fn install(o: &Overrides) -> anyhow::Result<()> {
     println!("程序：{}", platform::installed_exe().display());
     println!("数据目录：{}", cfg.data_dir.display());
     println!("日志：{}", cfg.log_file().display());
+    if cfg.behind_proxy {
+        let bind = cfg.bind.clone().unwrap_or_else(|| "127.0.0.1".into());
+        println!("反向代理模式：服务器明文监听 {bind}:{}，HTTPS 由前面的 Nginx 等提供，证书续期只在代理上换。", cfg.port);
+        println!("示例配置见 docs/reverse-proxy.md（或 https://github.com/LemonITCN/limon/blob/main/docs/reverse-proxy.md）。");
+    }
     match fw {
+        _ if cfg.behind_proxy && cfg.bind.as_deref().map(|b| b.parse::<std::net::IpAddr>().map(|i| i.is_loopback()).unwrap_or(false)).unwrap_or(true) => {
+            println!("服务器只监听本机，外网放行代理的端口（通常 TCP 443）即可，{} 端口不要对外开放。", cfg.port)
+        }
         Ok(true) => println!("{}", platform::firewall_added_msg(cfg.port)),
         Ok(false) => println!("如果有防火墙或云服务器安全组，请放行 TCP {} 端口。", cfg.port),
         Err(e) => println!("添加防火墙规则失败（{e}），请手动放行 TCP {} 端口。", cfg.port),
@@ -276,7 +317,11 @@ pub fn install(o: &Overrides) -> anyhow::Result<()> {
 pub fn print_addresses(info: &RunInfo) {
     println!("客户端填写的服务器地址：{}", info.address);
     if let Some(u) = &info.setup_url {
-        println!("尚未创建管理员。请打开 {u} 完成初始化（浏览器会提示自签证书，确认地址里的指纹后继续）");
+        if info.address.contains('#') {
+            println!("尚未创建管理员。请打开 {u} 完成初始化（浏览器会提示自签证书，确认地址里的指纹后继续）");
+        } else {
+            println!("尚未创建管理员。请打开 {u} 完成初始化");
+        }
     }
 }
 
@@ -483,7 +528,7 @@ mod tests {
     fn merge_keeps_previous_and_clears_empty() {
         let d = PathBuf::from("/var/lib/x");
         let c = SvcConfig::merge(None, &ov(), d.clone()).unwrap();
-        assert_eq!(c, SvcConfig { data_dir: d.clone(), port: limon_proto::DEFAULT_PORT, public_host: None, bind: None, tls_cert: None, tls_key: None });
+        assert_eq!(c, SvcConfig { data_dir: d.clone(), port: limon_proto::DEFAULT_PORT, ..Default::default() });
 
         let first = SvcConfig::merge(None, &Overrides { port: Some(9000), public_host: Some("1.2.3.4".into()), bind: Some("0.0.0.0".into()), ..ov() }, d.clone()).unwrap();
         assert_eq!(first.args(), vec!["--data-dir", "/var/lib/x", "--port", "9000", "--public-host", "1.2.3.4", "--bind", "0.0.0.0"]);
@@ -503,6 +548,30 @@ mod tests {
         // 上次的数据目录不会被默认值盖掉
         let custom = SvcConfig { data_dir: PathBuf::from("/srv/limon"), ..third };
         assert_eq!(SvcConfig::merge(Some(custom), &ov(), d).unwrap().data_dir, PathBuf::from("/srv/limon"));
+    }
+
+    #[test]
+    fn merge_behind_proxy() {
+        let d = PathBuf::from("/var/lib/x");
+        let c = SvcConfig::merge(None, &Overrides { behind_proxy: Some(true), public_host: Some("ai.example.com".into()), ..ov() }, d.clone()).unwrap();
+        assert!(c.behind_proxy);
+        assert_eq!(c.args(), vec!["--data-dir", "/var/lib/x", "--port", "8443", "--public-host", "ai.example.com", "--behind-proxy=true"]);
+        // 不提就沿用；可信代理与对外端口
+        let c2 = SvcConfig::merge(Some(c.clone()), &Overrides { trusted_proxy: Some("10.0.0.0/8".into()), public_port: Some(8444), ..ov() }, d.clone()).unwrap();
+        assert!(c2.behind_proxy);
+        assert_eq!(c2.args()[6..], ["--behind-proxy=true", "--trusted-proxy", "10.0.0.0/8", "--public-port", "8444"]);
+        // 空值 / 0 清除，关掉
+        let c3 = SvcConfig::merge(Some(c2), &Overrides { behind_proxy: Some(false), trusted_proxy: Some(String::new()), public_port: Some(0), ..ov() }, d.clone()).unwrap();
+        assert!(!c3.behind_proxy && c3.trusted_proxy.is_none() && c3.public_port.is_none());
+        // 上次的证书在切到反向代理时清掉
+        let with_cert = SvcConfig { tls_cert: Some("/c.pem".into()), tls_key: Some("/k.pem".into()), ..c.clone() };
+        let c4 = SvcConfig::merge(Some(SvcConfig { behind_proxy: false, ..with_cert }), &Overrides { behind_proxy: Some(true), ..ov() }, d.clone()).unwrap();
+        assert!(c4.tls_cert.is_none() && c4.tls_key.is_none());
+        // 可信代理写错
+        assert!(SvcConfig::merge(None, &Overrides { behind_proxy: Some(true), trusted_proxy: Some("nginx".into()), ..ov() }, d).is_err());
+        // service.json 老文件没有这些字段
+        let old: SvcConfig = serde_json::from_str(r#"{"data_dir":"/x","port":8443}"#).unwrap();
+        assert!(!old.behind_proxy);
     }
 
     #[test]

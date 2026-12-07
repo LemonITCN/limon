@@ -42,7 +42,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 ```
 
 - 所有连接都由客户端（control、worker、浏览器）主动连服务器，worker 不用开端口。
-- 服务器只监听一个端口（默认 8443，TCP），TLS 1.3。默认自签证书 + 客户端固定指纹，也可以配正规证书（见 security.md）。
+- 服务器只监听一个端口（默认 8443，TCP），TLS 1.3。默认自签证书 + 客户端固定指纹，也可以配正规证书（见 security.md），或打开反向代理模式由 Nginx 等提供 HTTPS（见 reverse-proxy.md）。
 - 会话内容存在服务器数据库（服务器是自己的）；传输全程 TLS。
 - 大模型 Key 只在服务器（加密存库），worker 和客户端永远拿不到。
 - 数据库默认 SQLite（单文件，这类负载绰绰有余）；数据库访问集中在 `server/src/db.rs` 一层、SQL 保持可移植，以后可加 MySQL（含初始化向导），首版不做。

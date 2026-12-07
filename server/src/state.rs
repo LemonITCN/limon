@@ -161,6 +161,9 @@ pub struct AppState {
     pub db: Db,
     pub data_dir: PathBuf,
     pub keys: Keys,
+    /// 客户端实际连接的端口（反向代理模式默认 443）
+    pub public_port: u16,
+    pub behind_proxy: bool,
     pub settings: RwLock<Settings>,
     pub port: u16,
     pub http: reqwest::Client,
@@ -193,7 +196,12 @@ impl AppState {
     }
 
     pub fn client_address(&self) -> String {
-        client_address(&self.public_host(), self.port, if self.keys.self_signed { Some(&self.keys.fingerprint) } else { None })
+        client_address(&self.public_host(), self.public_port, if self.keys.self_signed { Some(&self.keys.fingerprint) } else { None })
+    }
+
+    /// 浏览器访问的网址前缀（443 不写端口）。
+    pub fn web_origin(&self) -> String {
+        web_origin(&self.public_host(), self.public_port)
     }
 
     pub fn conn_id(&self) -> u64 {
@@ -240,6 +248,15 @@ pub fn bracket_host(h: &str) -> String {
         format!("[{h}]")
     } else {
         h.to_string()
+    }
+}
+
+pub fn web_origin(host: &str, port: u16) -> String {
+    let host = if host.is_empty() { "localhost" } else { host };
+    if port == 443 {
+        format!("https://{}", bracket_host(host))
+    } else {
+        format!("https://{}:{port}", bracket_host(host))
     }
 }
 

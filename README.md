@@ -28,6 +28,7 @@ sudo ./limon-server install-service --public-host <你的域名或公网 IP>
 
 装好后会打印**初始化网址**与**客户端填写的服务器地址**（形如 `limon.example.com:8443#sha256-…`），之后随时用 `limon-server status` 再看。云服务器的安全组放行 TCP 8443。
 
+- 已有 Nginx 等反向代理、证书挂在代理上（比如 Let's Encrypt 每 3 个月续期）：加 `--behind-proxy`，服务器明文只听本机，见 [docs/reverse-proxy.md](docs/reverse-proxy.md)。
 - 在终端里不带参数运行 `limon-server` 进交互菜单：前台运行、装成服务、改端口与对外地址、创建管理员、检查更新等。
 - macOS、Windows 同样有命令行版，也有带窗口的 **Limon Server**（托盘 / 菜单栏）。
 - 升级：`sudo limon-server self-update`（验发布签名，装了服务会自动重启）。

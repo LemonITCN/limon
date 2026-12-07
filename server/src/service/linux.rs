@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn unit() {
-        let cfg = SvcConfig { data_dir: DATA_DIR.into(), port: 8443, public_host: Some("example.com".into()), bind: None, tls_cert: None, tls_key: None };
+        let cfg = SvcConfig { data_dir: DATA_DIR.into(), port: 8443, public_host: Some("example.com".into()), bind: None, ..Default::default() };
         let u = unit_text(&cfg);
         assert!(u.contains("ExecStart=/usr/local/bin/limon-server --data-dir /var/lib/limon-server --port 8443 --public-host example.com --log-file /var/lib/limon-server/logs/server.log run\n"));
         assert!(u.contains("Restart=always"));
