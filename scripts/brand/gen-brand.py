@@ -21,6 +21,8 @@ BG = '#1F2328'
 YELLOW = '#FFE73C'
 GREEN = '#5AD94C'
 BADGE = '#2C3238'
+# 图标主体（含角标）相对 1024 画布的缩放；安卓自适应图标在 control/android/scripts/gen_icon.py 里再按安全区缩一次
+ART_SCALE = 0.74
 
 
 # 主体：柠檬宝宝（圆滚滚的柠檬果，头顶一根绿色闪电嫩芽，大眼睛、绿腮红、小微笑）。
@@ -113,9 +115,9 @@ def icon_svg(kind, with_bg=True):
     if kind != 'control':
         body.append(badge(kind))
     bg = f'<rect width="1024" height="1024" rx="230" fill="{BG}"/>' if with_bg else ''
-    # 主体整体缩一点，留出系统图标网格的边距
+    # 主体整体缩小，四周留出内边距：柠檬（含嫩芽、两头）外框约占图标边长的 53%，与 Lemi / Lemon Note 的留白一致
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">{bg}'
-            f'<g transform="translate(512 512) scale(0.9) translate(-512 -512)">' + '\n'.join(body) + '</g></svg>')
+            f'<g transform="translate(512 512) scale({ART_SCALE}) translate(-512 -512)">' + '\n'.join(body) + '</g></svg>')
 
 
 def run(*cmd):

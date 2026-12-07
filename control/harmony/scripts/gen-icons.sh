@@ -8,8 +8,9 @@ cd "$(dirname "$0")/.."
 SVG=../../assets/brand/limon-foreground.svg
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-# 前景缩到 76% 居中：分层图标会被系统裁成圆角方形 / 圆形，外圈留出安全边距
-rsvg-convert -w 778 -h 778 "$SVG" -o "$TMP/fg.png"
+# 前景满幅：limon-foreground.svg 本身已按图标网格留了内边距（gen-brand.py 的 ART_SCALE），
+# 柠檬外框对角线一半约 380（< 512），系统裁成圆角方形 / 圆形都不会切到图形
+rsvg-convert -w 1024 -h 1024 "$SVG" -o "$TMP/fg.png"
 for dir in AppScope/resources/base/media entry/src/main/resources/base/media; do
   mkdir -p "$dir"
   magick -size 1024x1024 xc:none "$TMP/fg.png" -gravity center -composite "$dir/foreground.png"

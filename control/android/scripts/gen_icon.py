@@ -59,8 +59,13 @@ def vector(paths, scale, size="108dp", tint=None):
             + "\n".join(paths) + "\n    </group>\n</vector>\n")
 
 
+# 自适应图标只露出 108dp 画布中间的 72dp，前景再缩到 0.7，让可见区里的留白与其它端一致（同 Lemi 的 android_vector）
+ADAPTIVE_SCALE = 0.7
+
+
 def main():
     scale, items = parse()
+    scale = round(scale * ADAPTIVE_SCALE, 4)
     # 前景：原样
     fg = [path_xml(i["d"], i.get("fill"), i.get("stroke"), i.get("sw")) for i in items]
     # 单色：主体剪影（body）一律白色；最后一个 body（柠檬果身）与眼睛（hole）合成一条 evenOdd 路径，把眼睛挖空
