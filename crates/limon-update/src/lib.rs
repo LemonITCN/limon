@@ -24,8 +24,12 @@ pub mod source;
 pub use source::{latest, Asset, Release, Sources, DEFAULT_PORTAL, PORTAL_ENV, PORTAL_PAGE};
 
 async fn fetch_text(http: &reqwest::Client, url: &str) -> Result<String> {
-    Ok(http.get(url).header("cache-control", "no-cache").timeout(Duration::from_secs(60)).send().await?.error_for_status()?.text().await?)
+    Ok(http.get(url).header("cache-control", "no-cache").timeout(Duration::from_secs(30)).send().await?.error_for_status()?.text().await?)
 }
+
+/// 连上并拿到响应头最多等这么久；之后每段数据之间最多等 STALL（网络卡死不会无限等）。
+const RESPONSE_WAIT: Duration = Duration::from_secs(30);
+const STALL: Duration = Duration::from_secs(30);
 
 async fn sums_from(http: &reqwest::Client, sums_url: &str, sig_url: &str, comp: Component) -> Result<(String, String)> {
     let sums = fetch_text(http, sums_url).await?;
@@ -101,7 +105,7 @@ pub async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &s
     if have > 0 {
         rb = rb.header("range", format!("bytes={have}-"));
     }
-    let resp = rb.send().await?;
+    let resp = tokio::time::timeout(RESPONSE_WAIT, rb.send()).await.map_err(|_| anyhow!("连接 {} 超时", host_of(url)))??;
     let status = resp.status();
     if !status.is_success() {
         bail!("下载失败：{status}");
@@ -112,7 +116,7 @@ pub async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &s
     let mut done = if resumed { have } else { 0 };
     let mut stream = resp.bytes_stream();
     loop {
-        let c = tokio::time::timeout(Duration::from_secs(60), stream.next()).await.map_err(|_| anyhow!("下载 60 秒没有数据"))?;
+        let c = tokio::time::timeout(STALL, stream.next()).await.map_err(|_| anyhow!("从 {} 下载 {} 秒没有数据", host_of(url), STALL.as_secs()))?;
         let Some(c) = c else { break };
         let c = c?;
         f.write_all(&c).await?;
@@ -128,6 +132,10 @@ pub async fn download(http: &reqwest::Client, url: &str, dest: &Path, sha256: &s
     }
     tokio::fs::rename(&part, dest).await?;
     Ok(())
+}
+
+pub fn host_of(url: &str) -> String {
+    url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| url.to_string())
 }
 
 /// 从 tar.gz / zip 里取出程序文件。

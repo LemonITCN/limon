@@ -1138,7 +1138,7 @@ async fn server_info(State(st): State<St>, _a: Admin) -> Json<Value> {
 async fn server_update(State(st): State<St>, a: Admin) -> ApiResult<Json<Value>> {
     crate::audit::log(&st, &a.user.username, "server_update", "", "", String::new()).await;
     let src = crate::update::sources(&st.settings.read());
-    let r = crate::update::self_update(&src, false).await.map_err(|e| ApiErr::invalid(format!("升级失败：{e:#}")))?;
+    let r = crate::update::self_update(&src, false, false).await.map_err(|e| ApiErr::invalid(format!("升级失败：{e:#}")))?;
     match r {
         None => Ok(Json(json!({"updated": false, "message": "已是最新版本"}))),
         Some(u) => {

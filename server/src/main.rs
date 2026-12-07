@@ -371,12 +371,17 @@ fn real_main(double_click: bool) -> anyhow::Result<()> {
     match &cli.cmd {
         Some(Cmd::SelfUpdate { check }) => {
             let settings = if has_db { open_data(&ctx.data_dir, None)?.2 } else { state::Settings::default() };
-            let r = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(update::self_update(&update::sources(&settings), *check))?;
+            let r = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(update::self_update(&update::sources(&settings), *check, true))?;
             match r {
                 None => println!("已是最新版本 {}", limon_proto::version()),
                 Some(u) if *check => println!("有新版本 {}（当前 {}）。运行 limon-server self-update 升级", u.version, limon_proto::version()),
                 Some(u) => {
                     println!("已升级到 {}：{}", u.version, u.path.display());
+                    match &u.also {
+                        Some(Ok(p)) => println!("正在运行的这份 {} 也已换成 {}。", p.display(), u.version),
+                        Some(Err(e)) => println!("正在运行的这份程序没能一起换掉（{e}），它还是 {}；以后请直接运行 {}。", limon_proto::version(), u.path.display()),
+                        None => {}
+                    }
                     match service::restart_if_installed() {
                         Ok(true) => println!("已重启系统服务，新版本已生效。"),
                         Ok(false) => println!("请重启服务器让新版本生效。"),

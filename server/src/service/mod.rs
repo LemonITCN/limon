@@ -511,6 +511,40 @@ pub fn update_target() -> Option<PathBuf> {
     platform::update_target()
 }
 
+/// 读出某个 limon-server 程序文件的版本（运行它的 `version`）。
+pub fn binary_version(bin: &Path) -> Option<String> {
+    let out = std::process::Command::new(bin).arg("version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout);
+    out.status.success().then(|| s.trim().rsplit(' ').next().unwrap_or("").to_string()).filter(|v| !v.is_empty())
+}
+
+/// 系统服务装的那份程序比正在运行的这份新时，返回它的版本。
+/// 用来：安装/修改服务参数时不拿旧程序覆盖新程序；菜单里提醒用户运行的是旧版。
+pub fn installed_newer() -> Option<(PathBuf, String)> {
+    let target = update_target()?;
+    if let Ok(me) = std::env::current_exe() {
+        if matches!((std::fs::canonicalize(&me), std::fs::canonicalize(&target)), (Ok(a), Ok(b)) if a == b) {
+            return None;
+        }
+    }
+    let v = binary_version(&target)?;
+    limon_proto::release::version_newer(&v, limon_proto::version()).then_some((target, v))
+}
+
+/// 安装服务时要不要把正在运行的程序复制到服务的固定位置：不同文件、且不会把新版换成旧版。
+pub(crate) fn should_copy_self(src: &Path, target: &Path) -> bool {
+    if matches!((std::fs::canonicalize(src), std::fs::canonicalize(target)), (Ok(a), Ok(b)) if a == b) {
+        return false;
+    }
+    match binary_version(target) {
+        Some(v) if limon_proto::release::version_newer(&v, limon_proto::version()) => {
+            println!("系统服务的程序 {} 已是 {v}，比正在运行的这份（{}）新，不覆盖它，只改服务参数。", target.display(), limon_proto::version());
+            false
+        }
+        _ => true,
+    }
+}
+
 /// 装了服务就重启它。返回是否重启了。
 pub fn restart_if_installed() -> anyhow::Result<bool> {
     platform::restart_if_installed()

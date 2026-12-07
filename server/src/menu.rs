@@ -104,6 +104,13 @@ pub fn run(cli: &Cli) -> anyhow::Result<()> {
     };
     println!();
     println!("{}", bold(&tf!("Limon 服务器 {}", "Limon Server {}", limon_proto::version())));
+    if let Some((path, v)) = crate::service::installed_newer() {
+        println!("{}", tf!(
+            "注意：系统服务装的是 {v}（{}），比你正在运行的这份新。这份是旧程序，菜单里缺新功能；请退出后运行 {}，或运行一次 self-update 把这份也换成新版。",
+            "Note: the system service runs {v} ({}), newer than this copy. Quit and run {} instead, or run self-update once to refresh this copy.",
+            path.display(), path.display()
+        ));
+    }
     match m.main_menu() {
         Ok(Next::Quit) => Ok(()),
         Ok(Next::Foreground(ctx)) => {
@@ -791,7 +798,7 @@ impl Menu<'_> {
         let src = s.repo.clone().unwrap_or_else(|| crate::update::sources(&crate::state::Settings::default()));
         let from = src.describe();
         println!("{}", dim(&tf!("  正在检查 {from} 的最新发布…", "  Checking the latest release from {from}...")));
-        let r = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(crate::update::self_update(&src, true))?;
+        let r = tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(crate::update::self_update(&src, true, false))?;
         match r {
             None => {
                 println!("{}", green(&tf!("  已是最新版本 {}", "  Already up to date ({})", limon_proto::version())));

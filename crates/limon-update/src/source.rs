@@ -264,7 +264,7 @@ async fn check_github(http: &reqwest::Client, s: &Sources) -> Result<Option<Rele
         .get(&s.github_api)
         .header("accept", "application/vnd.github+json")
         .header("user-agent", format!("Limon/{}", limon_proto::version()))
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(20))
         .send()
         .await
         .map_err(|e| anyhow!("查 GitHub 失败：{e}"))?;
@@ -285,7 +285,22 @@ pub async fn latest(http: &reqwest::Client, s: &Sources) -> Result<Option<Releas
     if let Err(e) = &p {
         tracing::info!("查官网镜像失败，改用 GitHub：{e:#}");
     }
-    merge(p, g)
+    Ok(merge(p, g)?.map(|r| prefer_portal_files(r, &base)))
+}
+
+/// GitHub 版本更新（官网还在同步，current.json 要等全部文件到齐才写）：官网的版本目录里已经同步好的文件
+/// 先从官网下（国内 GitHub 常常连不上或极慢），官网还没有（404 等）再从 GitHub 下。清单都验签，来源不影响安全。
+pub fn prefer_portal_files(mut r: Release, base: &str) -> Release {
+    if r.source != "github" {
+        return r;
+    }
+    for a in r.assets.iter_mut() {
+        if a.fallback.is_none() {
+            let gh = std::mem::replace(&mut a.url, format!("{base}{}/{}", enc(&r.version), enc(&a.name)));
+            a.fallback = Some(gh);
+        }
+    }
+    r
 }
 
 /// 合并两边的结果：取版本号大的；一样新时用官网，并补上 GitHub 的备用地址与官网没有的文件。
@@ -355,6 +370,19 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    #[test]
+    fn github_更新时先从官网版本目录取文件() {
+        let g = parse_github(&gh_list(&["v0.1.3"]), &src()).unwrap();
+        let r = prefer_portal_files(g, DEFAULT_PORTAL);
+        let a = r.asset("SHA256SUMS.txt").unwrap();
+        assert_eq!(a.url, "https://product.lemonit.cn/limon/releases/0.1.3/SHA256SUMS.txt");
+        assert_eq!(a.fallback.as_deref(), Some("https://github.com/LemonITCN/limon/releases/download/v0.1.3/SHA256SUMS.txt"));
+        // 官网来源的不动
+        let p = parse_portal(&current("0.1.5"), DEFAULT_PORTAL, &src()).unwrap().unwrap();
+        let before = p.asset("SHA256SUMS.txt").unwrap().url.clone();
+        assert_eq!(prefer_portal_files(p, DEFAULT_PORTAL).asset("SHA256SUMS.txt").unwrap().url, before);
     }
 
     #[test]

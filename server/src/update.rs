@@ -233,22 +233,39 @@ async fn file(State(st): State<St>, headers: HeaderMap, Path((version, name)): P
 pub struct Updated {
     pub version: String,
     pub path: PathBuf,
+    /// 正在运行的这份程序不是服务那份时（比如在下载目录里运行 ./limon-server），也一并换掉：Ok(路径) 换成功，Err 换失败的说明
+    pub also: Option<Result<PathBuf, String>>,
 }
 
 /// 服务器自升级：从官网镜像或 GitHub（取新的）下最新版、验签、试跑、替换。`check_only` 只查不装。
-pub async fn self_update(src: &limon_update::Sources, check_only: bool) -> anyhow::Result<Option<Updated>> {
-    let http = reqwest::Client::builder().user_agent(format!("Limon/{}", limon_proto::version())).build()?;
+/// `verbose`：命令行用，在终端上显示查到的来源与下载进度。
+pub async fn self_update(src: &limon_update::Sources, check_only: bool, verbose: bool) -> anyhow::Result<Option<Updated>> {
+    use std::io::Write;
+    let http = reqwest::Client::builder().user_agent(format!("Limon/{}", limon_proto::version())).connect_timeout(Duration::from_secs(15)).build()?;
+    if verbose {
+        eprintln!("正在检查新版本（{}）…", src.describe());
+    }
     let Some(rel) = limon_update::latest(&http, src).await? else { return Ok(None) };
     if !limon_update::newer(&rel.version) {
         return Ok(None);
     }
+    // 官网 current.json 要等这一版全部文件同步完才换；之前查到的新版本来自 GitHub
+    let portal_lagging = rel.source == "github" && src.portal.is_some();
+    if verbose && !check_only {
+        if portal_lagging {
+            eprintln!("发现新版本 {}。官网镜像还在同步这一版，已同步的文件从官网下，其余从 GitHub 下（国内可能很慢）", rel.version);
+        } else {
+            eprintln!("发现新版本 {}，从{}下载", rel.version, if rel.source == "portal" { "官网" } else { " GitHub " });
+        }
+    }
+    let lag_hint = |e: anyhow::Error| if portal_lagging { e.context(format!("官网镜像还在同步 {}，通常发版后半小时到一小时内同步完，到时再运行一次就会走官网", rel.version)) } else { e };
     let target = crate::service::update_target().unwrap_or(std::env::current_exe()?);
     if check_only {
-        return Ok(Some(Updated { version: rel.version, path: target }));
+        return Ok(Some(Updated { version: rel.version, path: target, also: None }));
     }
     let sums = rel.asset("SHA256SUMS.txt").ok_or_else(|| anyhow::anyhow!("发布里没有 SHA256SUMS.txt"))?;
     let sig = rel.asset(&limon_update::sig_name(Component::Server)).ok_or_else(|| anyhow::anyhow!("发布里没有服务器签名"))?;
-    let (_, _, map) = limon_update::verified_sums(&http, sums, sig, Component::Server).await?;
+    let (_, _, map) = limon_update::verified_sums(&http, sums, sig, Component::Server).await.map_err(lag_hint)?;
     let os = limon_proto::release::current_os();
     let arch = limon_proto::release::current_arch();
     let ext: &[&str] = if cfg!(windows) { &["zip"] } else { &["tar.gz"] };
@@ -257,7 +274,29 @@ pub async fn self_update(src: &limon_update::Sources, check_only: bool) -> anyho
     let tmp = std::env::temp_dir().join(format!("limon-server-update-{}", rel.version));
     tokio::fs::create_dir_all(&tmp).await?;
     let archive = tmp.join(&name);
-    limon_update::download_asset(&http, asset, &archive, &map[&name], |_, _| {}).await?;
+    let last = std::sync::Mutex::new(std::time::Instant::now() - Duration::from_secs(1));
+    let show = |done: u64, total: u64| {
+        if !verbose {
+            return;
+        }
+        let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
+        if l.elapsed() < Duration::from_millis(300) && done < total {
+            return;
+        }
+        *l = std::time::Instant::now();
+        let mb = |b: u64| b as f64 / 1048576.0;
+        if total > 0 {
+            eprint!("\r下载 {name}  {:.1} / {:.1} MB  {:>3}%   ", mb(done), mb(total), done * 100 / total);
+        } else {
+            eprint!("\r下载 {name}  {:.1} MB   ", mb(done));
+        }
+        let _ = std::io::stderr().flush();
+    };
+    let r = limon_update::download_asset(&http, asset, &archive, &map[&name], show).await;
+    if verbose {
+        eprintln!();
+    }
+    r.map_err(lag_hint)?;
     let bin = if cfg!(windows) { "limon-server.exe" } else { "limon-server" };
     let new = limon_update::extract_binary(&archive, bin, &tmp.join("x"))?;
     #[cfg(unix)]
@@ -267,6 +306,15 @@ pub async fn self_update(src: &limon_update::Sources, check_only: bool) -> anyho
     }
     limon_update::try_run_version(&new, &rel.version)?;
     limon_update::replace_exe(&new, &target)?;
+    // 服务那份换了，用户手上运行的这份还是旧的，下次进菜单就还是旧版本（旧菜单再装服务甚至会把新版换回去），一起换掉
+    let also = std::env::current_exe().ok().filter(|me| !same_path(me, &target)).map(|me| limon_update::replace_exe(&new, &me).map(|_| me.clone()).map_err(|e| format!("{}：{e}", me.display())));
     let _ = tokio::fs::remove_dir_all(&tmp).await;
-    Ok(Some(Updated { version: rel.version, path: target }))
+    Ok(Some(Updated { version: rel.version, path: target, also }))
+}
+
+fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
 }
