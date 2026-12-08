@@ -57,6 +57,9 @@ for s in 256 512; do
   cmp -s "assets/brand/limon-mascot-$s.png" "control/apple/LimonKit/Sources/LimonKit/Resources/limon-mascot-$s.png" \
     || cp "assets/brand/limon-mascot-$s.png" "control/apple/LimonKit/Sources/LimonKit/Resources/"
 done
+# 内置浏览器注入脚本同步进 LimonKit 资源（不能用符号链接：打进 .app 后指向不存在的路径，签名失败）
+cmp -s control/shared/browser/agent.js control/apple/LimonKit/Sources/LimonKit/Resources/limon-agent.js \
+  || cp control/shared/browser/agent.js control/apple/LimonKit/Sources/LimonKit/Resources/limon-agent.js
 
 # ---------------- 2. 内核 LimonCore.xcframework ----------------
 if [ "$SKIP_FFI" = 0 ]; then
