@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import ApplicationServices
 import CoreGraphics
+@preconcurrency import UserNotifications
 
 /// 调用 App 包里的 limon-worker（docs/client-dev.md：界面只是它的外壳）。
 enum CLI {
@@ -154,7 +155,17 @@ final class WorkerModel: ObservableObject {
     @Published var busy = false
     @Published var message: String?
     @Published var messageIsError = false
-    @Published var latest: (String, URL)?
+    /// 升级状态（live.update；服务没在运行时为 nil）
+    @Published var update: UpdateInfo?
+    /// worker 配置 auto_update（默认打开）
+    @Published var autoUpdate = true
+    @Published var installKind = ""
+    /// 空闲了多少秒（live.idle_secs；正在执行工具调用时为 nil）
+    @Published var idleSecs: Int?
+    @Published var checkStarted: Date?
+    var checkSeen = false
+    var updateDoneChecked = false
+    var ticks = 0
     /// 内置浏览器设置（本机控制接口 GET /browser；服务没在运行时为 nil）
     @Published var browser: BrowserInfo?
     var timer: Timer?
@@ -162,9 +173,11 @@ final class WorkerModel: ObservableObject {
     init() {
         refreshPermissions()
         Task { await refresh() }
-        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.busy else { return }
+                self.ticks += 1
+                guard self.updateActive || self.ticks % 3 == 0 else { return }
                 await self.refresh()
             }
         }
@@ -194,7 +207,13 @@ final class WorkerModel: ObservableObject {
         running = o["running"] as? Bool ?? false
         hasGui = o["has_gui"] as? Bool ?? true
         dataDir = o["data_dir"] as? String ?? ""
+        autoUpdate = o["auto_update"] as? Bool ?? true
+        installKind = o["install_kind"] as? String ?? ""
         let live = o["live"] as? [String: Any]
+        update = (live?["update"] as? [String: Any]).map(UpdateInfo.init)
+        idleSecs = live?["idle_secs"] as? Int
+        followCheck()
+        consumeUpdateDone()
         // 授权状态由 worker 进程自己报（服务在跑时取它的，否则取命令行这次查的）
         if let p = (live?["permissions"] as? [String: Any]) ?? (o["permissions"] as? [String: Any]) {
             screenOK = p["screen_recording"] as? Bool ?? screenOK
@@ -349,39 +368,64 @@ final class WorkerModel: ObservableObject {
         return r.ok ? r.out : r.message
     }
 
-    /// 有头版不参与自动升级（docs/release.md）：同时查官网镜像与 GitHub 的最新正式版，取版本号大的（一样新用官网），
-    /// 有新版本时提示，下载页用官网下载页（官网查不到时用 GitHub 发布页）。
+    // MARK: 升级（docs/worker-update.md：由后台 limon-worker 下载验签并换上，界面只显示状态和发指令）
+
+    /// 检查更新：只检查下载，按自动升级规则换上。
     func checkUpdate() async {
         busy = true
         defer { busy = false }
-        async let p = UpdateSource.portalLatest()
-        async let g = UpdateSource.githubLatest()
-        let (portal, github) = await (p, g)
-        guard let best = UpdateSource.pick(portal: portal, github: github) else {
-            // 官网没有（还没上线或查不到）时，GitHub 查不了要报错，不能说成「已是最新」
-            if case .failure(let e) = github {
-                show("检查更新失败：\(e.localizedDescription)", error: true)
-            } else {
-                show("暂时查不到新版本", error: true)
-            }
-            return
+        do {
+            _ = try await Control.call(dataDir, "POST", "/update", ["check": true])
+            checkStarted = Date()
+            checkSeen = false
+        } catch {
+            show(error.localizedDescription, error: true)
         }
-        if newer(best.version, than: appVersion) {
-            latest = (best.version, best.page)
-            show("有新版本 \(best.version)")
-        } else {
-            latest = nil
-            show("已是最新版本")
-        }
+        await refresh()
     }
 
-    func newer(_ a: String, than b: String) -> Bool {
-        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
-        for i in 0..<max(x.count, y.count) {
-            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
-            if l != r { return l > r }
+    /// 立即升级：不看是否空闲，马上换。
+    func upgradeNow() async {
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await Control.call(dataDir, "POST", "/update", [:])
+        } catch {
+            show(error.localizedDescription, error: true)
         }
-        return false
+        await refresh()
+    }
+
+    func setAutoUpdate(_ on: Bool) async {
+        await exec(["auto-update", on ? "on" : "off"], okMessage: on ? "已打开自动升级" : "已关闭自动升级")
+    }
+
+    /// 正在检查、下载、升级时刷快一点。
+    var updateActive: Bool { ["checking", "downloading", "installing"].contains(update?.state ?? "") || checkStarted != nil }
+
+    /// 点了「检查更新」后，等这次检查结束给一句结果（有新版本、失败原因由版本区域显示）。
+    func followCheck() {
+        guard let t = checkStarted else { return }
+        let st = update?.state ?? ""
+        if st == "checking" || st == "downloading" { checkSeen = true; return }
+        if !checkSeen && (update?.checkedAt ?? 0) < Int64(t.timeIntervalSince1970 * 1000) {
+            if Date().timeIntervalSince(t) > 30 { checkStarted = nil }
+            return
+        }
+        checkStarted = nil
+        if st.isEmpty { show("已是最新版本") }
+    }
+
+    /// 升级后界面被重新打开时：数据目录里有 update-done.json 就发一条系统通知，然后删掉。
+    func consumeUpdateDone() {
+        guard !updateDoneChecked, !dataDir.isEmpty else { return }
+        updateDoneChecked = true
+        let f = URL(fileURLWithPath: dataDir).appendingPathComponent("update-done.json")
+        guard let d = try? Data(contentsOf: f) else { return }
+        try? FileManager.default.removeItem(at: f)
+        let o = (try? JSONSerialization.jsonObject(with: d) as? [String: Any]) ?? [:]
+        let to = o["to"] as? String ?? appVersion
+        UpdateNotice.post("Limon Worker 已升级到 \(to)")
     }
 
     // MARK: 授权
@@ -398,6 +442,48 @@ final class WorkerModel: ObservableObject {
 
     func openPane(_ p: String) {
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(p)") { NSWorkspace.shared.open(u) }
+    }
+}
+
+struct UpdateInfo: Equatable {
+    var state: String
+    var latest: String
+    var error: String
+    var checkedAt: Int64
+
+    init(_ v: [String: Any]) {
+        state = v["state"] as? String ?? ""
+        latest = v["latest"] as? String ?? ""
+        error = v["error"] as? String ?? ""
+        checkedAt = (v["checked_at"] as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// 有新版本：latest 不为空且已下载好或正在下载。
+    var hasNew: Bool { !latest.isEmpty && (state == "ready" || state == "downloading") }
+}
+
+/// 系统通知（UserNotifications）：第一次要授权，拒绝了就不发。没有打包成 .app（swift run）时通知中心不可用。
+@MainActor
+final class UpdateNotice: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = UpdateNotice()
+    static var usable: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app") }
+
+    static func post(_ body: String) {
+        guard usable else { return }
+        let c = UNUserNotificationCenter.current()
+        c.delegate = shared
+        c.requestAuthorization(options: [.alert, .sound]) { ok, _ in
+            guard ok else { return }
+            let n = UNMutableNotificationContent()
+            n.title = "Limon Worker"
+            n.body = body
+            n.sound = .default
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "limon-worker-updated", content: n, trigger: nil)) { _ in }
+        }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound, .list])
     }
 }
 

@@ -1,7 +1,8 @@
 //! Limon Worker 有头版（Linux）：托盘 + 小窗口。界面只调用 limon-worker 命令行（docs/client-dev.md）：
 //! `status --json`、`join`、`leave`、`install-service`、`uninstall-service`、`restart-service`、
 //! `mcp list --json`、`mcp add / rm / enable / disable`、`permission`、`logs`、
-//! `browser status / enable / disable / show-window / remove-site / clear-data`。
+//! `browser status / enable / disable / show-window / remove-site / clear-data`、
+//! `self-update [--check]`、`auto-update on|off`（升级规则见 docs/worker-update.md）。
 //! 服务运行时这些命令经本机控制接口生效；服务没运行时命令行直接改本地配置。
 
 /// 线条图标（与 control 共用同一份实现）
@@ -14,7 +15,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tray::{Item, Tray, TrayMsg, TrayState};
 
@@ -82,6 +83,10 @@ struct Ui {
     name: adw::ActionRow,
     server: adw::ActionRow,
     version: adw::ActionRow,
+    check_btn: gtk::Button,
+    upd_row: adw::ActionRow,
+    upd_btn: gtk::Button,
+    auto_upd: adw::SwitchRow,
     gui: adw::ActionRow,
     join_group: adw::PreferencesGroup,
     join_code: adw::EntryRow,
@@ -109,6 +114,14 @@ struct Ui {
     mcp: RefCell<Vec<Value>>,
     syncing: Cell<bool>,
     busy: Cell<bool>,
+    /// Linux 有头版：界面正在用 pkexec 装新版本（同一时间只跑一个）
+    installing: Cell<bool>,
+    /// 用户在密码框取消或安装失败的版本：不再自动装，直到用户点「立即升级」或有更新的版本
+    skip_ver: RefCell<Option<String>>,
+    /// 界面装新版本失败的原因（显示在升级行）
+    install_err: RefCell<Option<String>>,
+    /// 启动后是否已读过 update-done.json
+    done_checked: Cell<bool>,
 }
 
 fn dot(c: &str) -> gtk::Box {
@@ -127,7 +140,8 @@ const CSS: &str = "
 ";
 
 fn main() -> glib::ExitCode {
-    let background = std::env::args().any(|a| a == "--background");
+    // --hidden（升级后重开、登录自启）：只在托盘运行，不打开主窗口；--background 为旧写法
+    let background = std::env::args().any(|a| a == "--hidden" || a == "--background");
     let gapp = adw::Application::builder().application_id(APP_ID).build();
     gapp.connect_startup(|_| {
         let p = gtk::CssProvider::new();
@@ -150,7 +164,7 @@ fn main() -> glib::ExitCode {
             ui.win.present();
         }
     });
-    // 只把程序名交给 GApplication（--background 自己处理）
+    // 只把程序名交给 GApplication（--hidden 自己处理）
     gapp.run_with_args(&std::env::args().take(1).collect::<Vec<_>>())
 }
 
@@ -176,13 +190,33 @@ impl Ui {
         g1.add(&conn);
         let name = prop("名字");
         let server = prop("服务器");
-        let version = prop("版本");
         let gui = prop("图形会话");
         g1.add(&name);
         g1.add(&server);
-        g1.add(&version);
         g1.add(&gui);
         page.add(&g1);
+
+        // 升级（docs/worker-update.md 第 4 节）
+        let gu = adw::PreferencesGroup::new();
+        gu.set_title("升级");
+        let version = prop("版本");
+        let check_btn = gtk::Button::with_label("检查更新");
+        check_btn.set_valign(gtk::Align::Center);
+        version.add_suffix(&check_btn);
+        gu.add(&version);
+        let upd_row = adw::ActionRow::new();
+        let upd_btn = gtk::Button::with_label("立即升级");
+        upd_btn.add_css_class("suggested-action");
+        upd_btn.set_valign(gtk::Align::Center);
+        upd_row.add_suffix(&upd_btn);
+        upd_row.set_visible(false);
+        gu.add(&upd_row);
+        let auto_upd = adw::SwitchRow::new();
+        auto_upd.set_title("自动升级");
+        auto_upd.set_active(true);
+        auto_upd.add_suffix(&info_button("空闲超过 1 分钟时自动换上新版本。"));
+        gu.add(&auto_upd);
+        page.add(&gu);
 
         let join_group = adw::PreferencesGroup::new();
         join_group.set_title("加入服务器");
@@ -288,6 +322,10 @@ impl Ui {
             name,
             server,
             version,
+            check_btn,
+            upd_row,
+            upd_btn,
+            auto_upd,
             gui,
             join_group,
             join_code,
@@ -315,6 +353,10 @@ impl Ui {
             mcp: RefCell::new(vec![Value::Null]),
             syncing: Cell::new(false),
             busy: Cell::new(false),
+            installing: Cell::new(false),
+            skip_ver: RefCell::new(None),
+            install_err: RefCell::new(None),
+            done_checked: Cell::new(false),
         });
 
         // 托盘
@@ -350,6 +392,17 @@ impl Ui {
 
         let u = ui.clone();
         refresh.connect_clicked(move |_| u.refresh());
+        let u = ui.clone();
+        ui.check_btn.connect_clicked(move |_| u.check_update());
+        let u = ui.clone();
+        ui.upd_btn.connect_clicked(move |_| u.update_now());
+        let u = ui.clone();
+        ui.auto_upd.connect_active_notify(move |r| {
+            if u.syncing.get() {
+                return;
+            }
+            u.cli(args(&["auto-update", if r.is_active() { "on" } else { "off" }]), "");
+        });
         let u = ui.clone();
         ui.join_btn.connect_clicked(move |_| u.join());
         let u = ui.clone();
@@ -415,14 +468,15 @@ impl Ui {
         });
 
         ui.refresh();
-        // 窗口开着时 3 秒刷新一次，否则 15 秒（更新托盘）
+        // 窗口开着或正在检查 / 下载 / 升级时 3 秒刷新一次，否则 15 秒（更新托盘、判断自动升级）
         let w = Rc::downgrade(&ui);
         let tick = Rc::new(Cell::new(0u32));
         glib::timeout_add_seconds_local(3, move || {
             let Some(u) = w.upgrade() else { return glib::ControlFlow::Break };
             let n = tick.get() + 1;
             tick.set(n);
-            if u.win.is_visible() || n.is_multiple_of(5) {
+            let upd_busy = matches!(u.status.borrow()["live"]["update"]["state"].as_str(), Some("checking" | "downloading" | "installing"));
+            if u.win.is_visible() || upd_busy || n.is_multiple_of(5) {
                 u.refresh();
             }
             glib::ControlFlow::Continue
@@ -520,6 +574,8 @@ impl Ui {
         self.name.set_visible(joined);
         self.server.set_visible(joined);
         self.version.set_subtitle(&esc(&s(&v, "version")));
+        self.auto_upd.set_active(v["auto_update"].as_bool().unwrap_or(true));
+        self.auto_upd.set_sensitive(joined);
         self.gui.set_subtitle(if v["has_gui"].as_bool().unwrap_or(false) { "有（能截屏和操作鼠标键盘）" } else { "没有（不能截屏和操作鼠标键盘）" });
         self.join_group.set_visible(!joined);
         self.leave.set_visible(joined);
@@ -566,13 +622,132 @@ impl Ui {
                 self.mcp_list.append(&self.mcp_row(&m, running));
             }
         }
+        let uv = self.render_update(&v);
         if let Some(t) = self.tray.borrow().as_ref() {
+            let tooltip = match &uv.latest {
+                Some(l) => format!("{text} · 有新版本 {l}"),
+                None => text,
+            };
             t.update(TrayState {
-                tooltip: text,
+                tooltip,
                 items: vec![Item::new("打开 Limon Worker", "open", true), Item::new("重启后台服务", "restart", svc.is_some()), Item::sep(), Item::new("退出托盘", "quit", true)],
             });
         }
         self.status.replace(v);
+        self.notify_upgraded();
+        self.maybe_auto_install();
+    }
+
+    /// 画升级区域（版本行按钮、「有新版本」行）。
+    fn render_update(&self, v: &Value) -> UpdView {
+        let uv = update_view(v, self.installing.get(), self.install_err.borrow().as_deref());
+        self.check_btn.set_label(if uv.checking { "正在检查…" } else { "检查更新" });
+        self.check_btn.set_sensitive(!uv.checking && !self.installing.get() && v["joined"].as_bool().unwrap_or(false));
+        self.upd_row.set_visible(uv.visible);
+        self.upd_row.set_title(&esc(&uv.title));
+        self.upd_row.set_subtitle(&esc(&uv.note));
+        self.upd_btn.set_visible(uv.latest.is_some());
+        self.upd_btn.set_sensitive(uv.can_install);
+        uv
+    }
+
+    /// 「检查更新」：只检查下载，按自动规则换（self-update --check）。
+    fn check_update(self: &Rc<Self>) {
+        if !self.status.borrow()["running"].as_bool().unwrap_or(false) {
+            self.error("worker 没有在运行");
+            return;
+        }
+        self.install_err.replace(None);
+        self.check_btn.set_label("正在检查…");
+        self.check_btn.set_sensitive(false);
+        self.cli(args(&["self-update", "--check"]), "已开始检查更新");
+    }
+
+    /// 「立即升级」：Linux 有头版由界面装下载好的 deb；其他安装形式交给后台服务（self-update）。
+    fn update_now(self: &Rc<Self>) {
+        let v = self.status.borrow().clone();
+        let u = &v["live"]["update"];
+        if s(&v, "install_kind") == "linux_deb" {
+            let (pkg, latest) = (s(u, "package"), s(u, "latest"));
+            if s(u, "state") == "ready" && !pkg.is_empty() && !latest.is_empty() {
+                self.skip_ver.replace(None);
+                self.install_deb(pkg, latest);
+            }
+            return;
+        }
+        self.cli(args(&["self-update"]), "已开始升级");
+    }
+
+    /// Linux 有头版：服务下载好新版本后按自动条件（或管理员要求立即升级）弹系统密码框安装。
+    fn maybe_auto_install(self: &Rc<Self>) {
+        let v = self.status.borrow().clone();
+        if let Some((pkg, ver)) = auto_install_target(&v, self.skip_ver.borrow().as_deref()) {
+            self.install_deb(pkg, ver);
+        }
+    }
+
+    /// pkexec 装 deb → restart-service → 写 update-done.json → 重新启动界面自己（--hidden）。
+    fn install_deb(self: &Rc<Self>, pkg: String, to: String) {
+        if self.installing.replace(true) {
+            return;
+        }
+        self.install_err.replace(None);
+        let v = self.status.borrow().clone();
+        self.render_update(&v);
+        let (from, data_dir) = (s(&v, "version"), s(&v, "data_dir"));
+        let u = self.clone();
+        glib::spawn_future_local(async move {
+            let r = gio::spawn_blocking(move || pkexec_install(&pkg)).await.unwrap_or_else(|_| Err(InstallErr::Failed("执行失败".into())));
+            match r {
+                Ok(()) => {
+                    let o = run(args(&["restart-service"])).await;
+                    if !o.ok {
+                        eprintln!("重启后台服务失败：{}", o.message());
+                    }
+                    if !data_dir.is_empty() {
+                        let done = serde_json::json!({"from": from, "to": to, "at": now_ms()});
+                        let _ = std::fs::write(Path::new(&data_dir).join("update-done.json"), done.to_string());
+                    }
+                    let e = relaunch_hidden();
+                    // 走到这里说明没能重新启动：新版本已装好，提示用户自己重开
+                    u.installing.set(false);
+                    u.skip_ver.replace(Some(to));
+                    u.install_err.replace(Some(format!("已装好，但重新打开界面失败：{e}")));
+                }
+                Err(InstallErr::Canceled) => {
+                    u.installing.set(false);
+                    u.skip_ver.replace(Some(to));
+                }
+                Err(InstallErr::Failed(m)) => {
+                    u.installing.set(false);
+                    u.skip_ver.replace(Some(to));
+                    u.install_err.replace(Some(m));
+                }
+            }
+            let v = u.status.borrow().clone();
+            u.render_update(&v);
+            u.refresh();
+        });
+    }
+
+    /// 启动后第一次拿到状态时：数据目录里有 update-done.json 就发系统通知，然后删掉。
+    fn notify_upgraded(&self) {
+        if self.done_checked.replace(true) {
+            return;
+        }
+        let dir = s(&self.status.borrow(), "data_dir");
+        if dir.is_empty() {
+            return;
+        }
+        let p = Path::new(&dir).join("update-done.json");
+        let Ok(t) = std::fs::read_to_string(&p) else { return };
+        let _ = std::fs::remove_file(&p);
+        let to = serde_json::from_str::<Value>(&t).map(|x| s(&x, "to")).unwrap_or_default();
+        if to.is_empty() {
+            return;
+        }
+        let n = gio::Notification::new(&format!("Limon Worker 已升级到 {to}"));
+        self.app.send_notification(Some("update-done"), &n);
     }
 
     fn render_sites(self: &Rc<Self>, sites: Vec<String>) {
@@ -918,6 +1093,130 @@ fn parse_browser_status(t: &str) -> Option<BrowserInfo> {
     seen.then_some(b)
 }
 
+/// 升级区域要显示的内容（docs/worker-update.md 第 4 节）。
+#[derive(Debug, Default, PartialEq)]
+struct UpdView {
+    /// 正在检查 / 下载：「检查更新」显示进行中、不能点
+    checking: bool,
+    /// 「有新版本」行要不要显示
+    visible: bool,
+    title: String,
+    /// 状态说明：正在下载… / 空闲后自动升级 / 正在升级… / 失败原因
+    note: String,
+    /// 有新版本（显示「立即升级」）
+    latest: Option<String>,
+    /// 「立即升级」能不能点
+    can_install: bool,
+}
+
+/// 由 `status --json` 算升级区域的显示；`installing` / `err` 是界面自己装 deb 的进度与失败原因。
+fn update_view(v: &Value, installing: bool, err: Option<&str>) -> UpdView {
+    let u = &v["live"]["update"];
+    let state = s(u, "state");
+    let latest = Some(s(u, "latest")).filter(|x| !x.is_empty());
+    let auto = v["auto_update"].as_bool().unwrap_or(true);
+    let waiting = v["live"]["idle_secs"].as_u64().is_none_or(|x| x < 60);
+    let mut uv = UpdView { checking: matches!(state.as_str(), "checking" | "downloading"), ..Default::default() };
+    let has_new = latest.is_some() && matches!(state.as_str(), "ready" | "downloading" | "installing" | "failed");
+    if installing || state == "installing" {
+        uv.note = "正在升级…".into();
+    } else if let Some(e) = err {
+        uv.note = format!("升级失败：{e}");
+        uv.can_install = state == "ready";
+    } else {
+        match state.as_str() {
+            "downloading" => uv.note = "正在下载…".into(),
+            "ready" => {
+                uv.can_install = true;
+                if auto && waiting {
+                    uv.note = "空闲后自动升级".into();
+                }
+            }
+            "failed" => uv.note = format!("{}：{}", if has_new { "升级失败" } else { "检查更新失败" }, s(u, "error")),
+            _ => {}
+        }
+    }
+    if has_new || installing {
+        uv.latest = latest.clone();
+        uv.title = latest.map(|l| format!("有新版本 {l}")).unwrap_or_else(|| "正在升级".into());
+        uv.visible = true;
+    } else if state == "failed" {
+        uv.title = "检查更新".into();
+        uv.visible = true;
+    }
+    uv
+}
+
+/// Linux 有头版该不该现在自动装：返回 (deb 路径, 新版本)。
+/// 条件：服务已下载好（ready），且（开关打开并空闲满 1 分钟，或有人要求立即升级），且这个版本没被用户取消过。
+fn auto_install_target(v: &Value, skip: Option<&str>) -> Option<(String, String)> {
+    if s(v, "install_kind") != "linux_deb" {
+        return None;
+    }
+    let u = &v["live"]["update"];
+    let (pkg, latest) = (s(u, "package"), s(u, "latest"));
+    if s(u, "state") != "ready" || pkg.is_empty() || latest.is_empty() || skip == Some(latest.as_str()) {
+        return None;
+    }
+    let idle = v["live"]["idle_secs"].as_u64().is_some_and(|x| x >= 60);
+    let auto = v["auto_update"].as_bool().unwrap_or(true);
+    (u["install_requested"].as_bool().unwrap_or(false) || (auto && idle)).then_some((pkg, latest))
+}
+
+enum InstallErr {
+    /// pkexec 退出码 126 / 127：用户取消或没授权
+    Canceled,
+    Failed(String),
+}
+
+/// 用 pkexec 装 deb（弹系统密码框）：有 apt-get 用 `apt-get install -y`，否则 `dpkg -i`。在后台线程里跑。
+fn pkexec_install(pkg: &str) -> Result<(), InstallErr> {
+    let cmd: &[&str] = if Path::new("/usr/bin/apt-get").exists() { &["apt-get", "install", "-y"] } else { &["dpkg", "-i"] };
+    let o = std::process::Command::new("pkexec").args(cmd).arg(pkg).stdin(std::process::Stdio::null()).output().map_err(|e| InstallErr::Failed(format!("找不到 pkexec：{e}")))?;
+    match o.status.code() {
+        Some(0) => Ok(()),
+        Some(126 | 127) => Err(InstallErr::Canceled),
+        c => {
+            let err = String::from_utf8_lossy(&o.stderr);
+            let last = err.lines().map(str::trim).filter(|l| !l.is_empty()).next_back().unwrap_or("").to_string();
+            Err(InstallErr::Failed(if last.is_empty() { format!("安装程序退出码 {}", c.map(|c| c.to_string()).unwrap_or_else(|| "未知".into())) } else { last }))
+        }
+    }
+}
+
+/// 换成新装的界面（只在托盘运行）。成功不返回；返回值是失败原因。
+/// 经 sh 等 1 秒再启动：让本进程的 D-Bus 连接先断开，新界面才能拿到同一个应用 ID。
+fn relaunch_hidden() -> String {
+    use std::os::unix::process::CommandExt;
+    let exe = if Path::new("/usr/bin/limon-worker-gui").exists() { PathBuf::from("/usr/bin/limon-worker-gui") } else { std::env::current_exe().unwrap_or_else(|_| PathBuf::from("limon-worker-gui")) };
+    std::process::Command::new("/bin/sh").args(["-c", "sleep 1; exec \"$0\" --hidden"]).arg(exe).exec().to_string()
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// (i) 图标：点开弹出说明（与 control 的 util::info_button 一致，说明不堆在界面上）。
+fn info_button(text: &str) -> gtk::MenuButton {
+    let m = gtk::MenuButton::new();
+    m.set_child(Some(&icons::LIcon::new("info", 16)));
+    m.add_css_class("flat");
+    m.add_css_class("circular");
+    m.set_valign(gtk::Align::Center);
+    let pop = gtk::Popover::new();
+    let l = gtk::Label::new(Some(text));
+    l.set_wrap(true);
+    l.set_max_width_chars(36);
+    l.set_margin_top(8);
+    l.set_margin_bottom(8);
+    l.set_margin_start(8);
+    l.set_margin_end(8);
+    l.set_xalign(0.0);
+    pop.set_child(Some(&l));
+    m.set_popover(Some(&pop));
+    m
+}
+
 fn prop(title: &str) -> adw::ActionRow {
     let r = adw::ActionRow::new();
     r.set_title(title);
@@ -942,7 +1241,50 @@ fn set_autostart(on: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_browser_status;
+    use super::{auto_install_target, parse_browser_status, update_view};
+    use serde_json::json;
+
+    fn st(kind: &str, state: &str, latest: &str, auto: bool, idle: Option<u64>, requested: bool) -> serde_json::Value {
+        json!({"version": "0.1.7", "auto_update": auto, "install_kind": kind, "running": true,
+            "live": {"idle_secs": idle, "update": {"state": state, "latest": latest, "error": "网络不通", "package": "/tmp/w.deb", "install_requested": requested}}})
+    }
+
+    #[test]
+    fn auto_install() {
+        let t = |v| auto_install_target(&v, None).map(|x| x.1);
+        assert_eq!(t(st("linux_deb", "ready", "0.1.8", true, Some(60), false)), Some("0.1.8".into()));
+        assert_eq!(t(st("linux_deb", "ready", "0.1.8", true, Some(30), false)), None);
+        assert_eq!(t(st("linux_deb", "ready", "0.1.8", true, None, false)), None);
+        assert_eq!(t(st("linux_deb", "ready", "0.1.8", false, Some(600), false)), None);
+        assert_eq!(t(st("linux_deb", "ready", "0.1.8", false, None, true)), Some("0.1.8".into()));
+        assert_eq!(t(st("linux_deb", "downloading", "0.1.8", true, Some(600), true)), None);
+        assert_eq!(t(st("cli", "ready", "0.1.8", true, Some(600), true)), None);
+        // 取消过的版本不再自动弹，更新的版本照常
+        assert!(auto_install_target(&st("linux_deb", "ready", "0.1.8", true, Some(600), true), Some("0.1.8")).is_none());
+        assert!(auto_install_target(&st("linux_deb", "ready", "0.1.9", true, Some(600), false), Some("0.1.8")).is_some());
+    }
+
+    #[test]
+    fn update_display() {
+        let v = update_view(&st("linux_deb", "", "", true, Some(5), false), false, None);
+        assert!(!v.visible && !v.checking);
+        let v = update_view(&st("cli", "checking", "", true, Some(5), false), false, None);
+        assert!(v.checking && !v.visible);
+        let v = update_view(&st("cli", "downloading", "0.1.8", true, Some(5), false), false, None);
+        assert_eq!((v.title.as_str(), v.note.as_str(), v.can_install), ("有新版本 0.1.8", "正在下载…", false));
+        let v = update_view(&st("cli", "ready", "0.1.8", true, None, false), false, None);
+        assert_eq!((v.note.as_str(), v.can_install), ("空闲后自动升级", true));
+        let v = update_view(&st("cli", "ready", "0.1.8", false, None, false), false, None);
+        assert_eq!(v.note, "");
+        let v = update_view(&st("linux_deb", "ready", "0.1.8", true, Some(600), false), true, None);
+        assert_eq!((v.note.as_str(), v.can_install), ("正在升级…", false));
+        let v = update_view(&st("linux_deb", "ready", "0.1.8", true, Some(600), false), false, Some("依赖不满足"));
+        assert_eq!((v.note.as_str(), v.can_install), ("升级失败：依赖不满足", true));
+        let v = update_view(&st("cli", "failed", "", true, None, false), false, None);
+        assert_eq!((v.visible, v.title.as_str(), v.note.as_str()), (true, "检查更新", "检查更新失败：网络不通"));
+        let v = update_view(&st("cli", "failed", "0.1.8", true, None, false), false, None);
+        assert_eq!(v.note, "升级失败：网络不通");
+    }
 
     #[test]
     fn browser_status() {

@@ -188,8 +188,8 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 - 查新版本（`crates/limon-update/src/source.rs`）：每次同时查官网 `current.json` 与 GitHub 发布列表，只认正式版（`v` 开头、没有 `-` 预发布后缀），取版本号大的；一样新时用官网（国内快）；一边查失败用另一边，两边都失败（或官网没有而 GitHub 查不了）才报错。用官网版本时每个文件（含 `SHA256SUMS.txt` 与 `.sig`）都带备用地址 = GitHub 同一标签下的同名文件，官网下载失败或校验 / 验签不对就改从 GitHub 重下。两边都用编进程序的同一把公钥验签，镜像改不了内容。
 - 官网地址默认如上，服务器设置 `update_portal` 可改（空串不查官网，暂无后台界面），环境变量 `LIMON_UPDATE_PORTAL` 优先（`off` 关闭）。只允许 https，本机 127.0.0.1 / localhost 可用 http 便于测试。
 - 服务器每小时按上面的规则查一次，验签后把 worker 与桌面 control 的安装包镜像到数据目录，供 worker 和客户端经服务器下载（`/api/update/*`），worker 与客户端不直接查官网或 GitHub，所在网络连不上外网也能升级。服务器自己 `self-update` 或后台「升级服务器」同样按上面的规则取版本与下载。
-- 有头版桌面程序（如 macOS 的 Limon Worker）不自动升级，「检查更新」同样两边都查取新的，提示新版本时打开官网下载页 `https://product.lemonit.cn/limon/`（官网查不到、用的是 GitHub 版本时打开 GitHub 发布页）。
-- worker 默认自动升级（每小时查一次，有新版本就下载、验签、试跑 `version`、替换、重启；新版本 10 分钟内连不上服务器就换回旧版本）。管理员可在后台对单台 worker 点「立即升级」。
+- Limon Server 有头版不自动升级，「检查更新」同样两边都查取新的，提示新版本时打开官网下载页 `https://product.lemonit.cn/limon/`（官网查不到、用的是 GitHub 版本时打开 GitHub 发布页）。
+- worker（命令行版和三端 Limon Worker 有头版）默认自动升级：每小时经服务器查一次，有新版本先下载、验签、试跑 `version` 放好，空闲（没有正在执行的工具调用且超过 1 分钟）时替换并重启；正在工作时等空闲，或由用户在界面点「立即升级」、管理员在后台对单台 worker 点「立即升级」马上换。有头版整包替换（Linux deb 由界面弹系统密码框安装）。可以在设置里关掉自动升级。详见 [worker-update.md](worker-update.md)。
 - 桌面 control 启动时与每 6 小时查一次，提示「有新版本」，点了下载验签后替换重启。安卓下载 APK 交给系统安装器；iOS、鸿蒙只提示。
 
 ## 11. 签名（永不更换）

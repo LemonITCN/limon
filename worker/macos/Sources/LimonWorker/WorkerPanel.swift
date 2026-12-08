@@ -40,6 +40,7 @@ struct WorkerPanel: View {
                         section("加入服务器") { JoinForm(m: m) }
                     } else {
                         serviceSection
+                        updateSection
                         section("本机权限上限") {
                             HStack {
                                 Picker("", selection: Binding(get: { m.permission }, set: { p in Task { await m.setPermission(p) } })) {
@@ -132,6 +133,57 @@ struct WorkerPanel: View {
                 }
             }
         }
+    }
+
+    // MARK: 升级（docs/worker-update.md 4）
+
+    var updateSection: some View {
+        let u = m.update
+        let st = u?.state ?? ""
+        let checking = st == "checking" || st == "downloading"
+        return section("版本") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("版本 \(m.appVersion)").font(.lcBody)
+                    Spacer()
+                    if checking || m.checkStarted != nil { ProgressView().controlSize(.small) }
+                    Button("检查更新") { Task { await m.checkUpdate() } }
+                        .controlSize(.small)
+                        .disabled(m.busy || checking || st == "installing")
+                }
+                if let u, u.hasNew {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("有新版本 \(u.latest)").font(.lcBody).foregroundColor(LC.accent)
+                            if let note = updateNote(u) { Text(note).font(.lcSmall).foregroundColor(LC.text2) }
+                        }
+                        Spacer()
+                        Button("立即升级") { Task { await m.upgradeNow() } }
+                            .controlSize(.small)
+                            .disabled(m.busy || u.state != "ready")
+                    }
+                } else if st == "installing" {
+                    Text(u.map { $0.latest.isEmpty ? "正在升级…" : "正在升级到 \($0.latest)…" } ?? "正在升级…").font(.lcSmall).foregroundColor(LC.text2)
+                } else if let u, st == "failed" {
+                    Text((u.latest.isEmpty ? "检查更新失败：" : "升级失败：") + u.error)
+                        .font(.lcSmall).foregroundColor(LC.danger).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                Toggle(isOn: Binding(get: { m.autoUpdate }, set: { on in Task { await m.setAutoUpdate(on) } })) {
+                    HStack(spacing: 4) {
+                        Text("自动升级").font(.lcBody)
+                        InfoTip(text: "空闲超过 1 分钟时自动换上新版本。关掉后照样检查，有新版本时点「立即升级」。")
+                    }
+                }
+                .toggleStyle(.switch)
+                .disabled(m.busy)
+            }
+        }
+    }
+
+    func updateNote(_ u: UpdateInfo) -> String? {
+        if u.state == "downloading" { return "正在下载…" }
+        if u.state == "ready", m.autoUpdate, (m.idleSecs ?? 0) < 60 { return "空闲后自动升级" }
+        return nil
     }
 
     var mcpSection: some View {
@@ -253,14 +305,9 @@ struct WorkerPanel: View {
     var footer: some View {
         HStack(spacing: 14) {
             Button("日志") { page = .logs }
-            if let (v, u) = m.latest {
-                Button("下载 \(v)") { NSWorkspace.shared.open(u) }.foregroundColor(LC.accent)
-            } else {
-                Button("检查更新") { Task { await m.checkUpdate() } }
-            }
             if m.joined { Button("退出服务器") { page = .leave } }
             Spacer()
-            Text(m.appVersion).foregroundColor(LC.text2)
+            if !m.joined { Text(m.appVersion).foregroundColor(LC.text2) }
             Button { NSApp.terminate(nil) } label: { Icon(.power, size: 14) }.help("退出 Limon Worker")
         }
         .buttonStyle(.plain)

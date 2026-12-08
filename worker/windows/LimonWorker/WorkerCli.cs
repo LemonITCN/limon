@@ -21,6 +21,15 @@ internal sealed class WorkerStatus
     public string? ServerMaxPermission;
     public int PendingChanges;
     public List<JObj> Mcp = new();
+    /// <summary>自动升级开关（配置 auto_update，默认打开；docs/worker-update.md）</summary>
+    public bool AutoUpdate = true;
+    /// <summary>cli / macos_app / windows_app / linux_deb / managed</summary>
+    public string InstallKind = "";
+    /// <summary>升级状态 live.update：state、latest、error…；服务没运行时为空</summary>
+    public JObj Update = new();
+    /// <summary>空闲了多少秒；正在执行工具调用或服务没运行时为 null</summary>
+    public double? IdleSecs;
+    public int RunningTools;
 
     public static WorkerStatus Parse(string json)
     {
@@ -29,7 +38,7 @@ internal sealed class WorkerStatus
         {
             Version = o.Str("version"), Joined = o.Bool("joined"), Server = o.Str("server"), Name = o.Str("name"),
             LocalMaxPermission = o.Str("local_max_permission", "full"), Service = o["service"] as string, Running = o.Bool("running"),
-            DataDir = o.Str("data_dir"), HasGui = o.Bool("has_gui"),
+            DataDir = o.Str("data_dir"), HasGui = o.Bool("has_gui"), AutoUpdate = o.Bool("auto_update", true), InstallKind = o.Str("install_kind"),
         };
         if (o.Obj("live") is { } live)
         {
@@ -40,9 +49,23 @@ internal sealed class WorkerStatus
             s.PendingChanges = live.Int("pending_changes");
             s.Mcp = live.ArrOrEmpty("mcp").Objs().ToList();
             if (s.DataDir.Length == 0) s.DataDir = live.Str("data_dir");
+            s.Update = live.ObjOrEmpty("update");
+            s.IdleSecs = live["idle_secs"] is null ? null : live.Num("idle_secs");
+            s.RunningTools = st.Int("running_tools");
         }
         return s;
     }
+
+    public string UpdateState => Update.Str("state");
+
+    /// <summary>升级状态里的新版本（没有为空）</summary>
+    public string Latest => Update.Str("latest");
+
+    /// <summary>有新版本：latest 不为空且已下载好或正在下载</summary>
+    public bool HasNewVersion => Latest.Length > 0 && UpdateState is "ready" or "downloading";
+
+    /// <summary>正在检查、下载或升级（界面刷快一点）</summary>
+    public bool UpdateBusy => UpdateState is "checking" or "downloading" or "installing";
 
     /// <summary>托盘提示与状态行的文字</summary>
     public string Summary
@@ -92,6 +115,9 @@ internal static class WorkerCli
     public static Task<string> SetPermission(string level) => Ok("permission", level);
 
     public static Task<string> Logs() => Ok("logs");
+
+    /// <summary>自动升级开关（改配置文件，服务下次判断时生效）</summary>
+    public static Task<string> SetAutoUpdate(bool on) => Ok("auto-update", on ? "on" : "off");
 
     public static Task<string> McpRemove(string id) => Ok("mcp", "rm", id);
 
@@ -192,6 +218,11 @@ internal static class WorkerCli
 
     /// <summary>清除浏览器数据（Cookie、缓存、登录状态）</summary>
     public static Task BrowserClear(string dataDir) => Call(dataDir, HttpMethod.Post, "/browser/clear");
+
+    // ---------- 升级（docs/worker-update.md 第 3 节） ----------
+
+    /// <summary>检查更新（check）：只检查下载，按自动规则换；立即升级：马上换。服务没运行时抛「worker 服务没有在运行」</summary>
+    public static Task Update(string dataDir, bool check) => Call(dataDir, HttpMethod.Post, "/update", Json.O("check", check));
 
     /// <summary>编辑：服务运行时 PUT 控制接口（整体替换）；没运行时用 mcp edit（记为待同步）</summary>
     public static async Task McpUpdate(string dataDir, string id, JObj input)

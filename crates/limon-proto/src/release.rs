@@ -45,6 +45,28 @@ pub fn parse_asset_name(name: &str) -> Option<(Component, String, String, String
     Some((comp, version.to_string(), os, arch, ext.to_string()))
 }
 
+/// 有头版安装包：`Limon-Worker-App-<版本>-<平台>[-<架构>].<后缀>`，例如
+/// `Limon-Worker-App-0.1.8-macos.zip`、`Limon-Worker-App-0.1.8-windows-x86_64.zip`、`Limon-Worker-App-0.1.8-linux-x86_64.deb`。
+/// 只认 worker 的（Server 有头版不经服务器镜像）。返回（版本, 平台, 架构, 后缀）。
+pub fn parse_worker_app_name(name: &str) -> Option<(String, String, String, String)> {
+    let rest = name.strip_prefix("Limon-Worker-App-")?;
+    let (version, rest) = rest.split_once('-')?;
+    if !version.chars().next()?.is_ascii_digit() {
+        return None;
+    }
+    let (stem, ext) = split_ext(rest)?;
+    let (os, arch) = match stem.split_once('-') {
+        Some((o, a)) => (o.to_string(), a.to_string()),
+        None => (stem.to_string(), String::new()),
+    };
+    Some((version.to_string(), os, arch, ext.to_string()))
+}
+
+/// 发布文件属于哪个组件（含 worker 有头版安装包）。
+pub fn asset_component(name: &str) -> Option<Component> {
+    parse_asset_name(name).map(|(c, ..)| c).or_else(|| parse_worker_app_name(name).map(|_| Component::Worker))
+}
+
 fn split_ext(s: &str) -> Option<(&str, &str)> {
     for ext in [".tar.gz", ".zip", ".apk", ".ipa", ".dmg", ".deb", ".rpm", ".exe", ".msi", ".AppImage"] {
         if let Some(stem) = s.strip_suffix(ext) {
@@ -81,6 +103,16 @@ pub fn current_arch() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parse_app() {
+        let (v, o, a, e) = parse_worker_app_name("Limon-Worker-App-0.1.8-windows-x86_64.zip").unwrap();
+        assert_eq!((v.as_str(), o.as_str(), a.as_str(), e.as_str()), ("0.1.8", "windows", "x86_64", "zip"));
+        let (_, o, a, e) = parse_worker_app_name("Limon-Worker-App-0.1.8-macos.zip").unwrap();
+        assert_eq!((o.as_str(), a.as_str(), e.as_str()), ("macos", "", "zip"));
+        assert!(parse_worker_app_name("Limon-Server-App-0.1.8-macos.zip").is_none());
+        assert_eq!(asset_component("Limon-Worker-App-0.1.8-linux-x86_64.deb"), Some(Component::Worker));
+    }
+
     #[test]
     fn parse() {
         let (c, v, o, a, e) = parse_asset_name("limon-worker-0.1.12-linux-x86_64.tar.gz").unwrap();

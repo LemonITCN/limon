@@ -67,8 +67,13 @@ enum Cmd {
     Permission { level: String },
     /// 查看最近的日志
     Logs,
-    /// 立即检查并升级
-    SelfUpdate,
+    /// 立即检查并升级（--check 只检查：有新版本先下载好，空闲时按自动升级规则换上）
+    SelfUpdate {
+        #[arg(long)]
+        check: bool,
+    },
+    /// 自动升级：on / off（默认 on；空闲超过 1 分钟时自动换上新版本）
+    AutoUpdate { on_off: String },
     /// 显示版本
     Version,
 }
@@ -255,12 +260,26 @@ fn real_main() -> Result<()> {
             }
             Ok(())
         }
-        Some(Cmd::SelfUpdate) => {
+        Some(Cmd::AutoUpdate { on_off }) => {
+            let on = match on_off.as_str() {
+                "on" | "true" | "1" => true,
+                "off" | "false" | "0" => false,
+                _ => bail!("只能是 on 或 off"),
+            };
+            let mut c = Config::load(&dir).context("还没有加入服务器")?;
+            c.auto_update = on;
+            c.save(&dir)?;
+            println!("自动升级已{}。", if on { "打开" } else { "关闭" });
+            Ok(())
+        }
+        Some(Cmd::SelfUpdate { check }) => {
             if update::managed_elsewhere() {
-                bail!("这份 worker 由桌面应用或包管理器管理，请用它们升级");
+                bail!("这份 worker 由包管理器管理，请用它升级");
             }
-            match rt()?.block_on(control::call(&dir, "POST", "/update", None)) {
+            match rt()?.block_on(control::call(&dir, "POST", "/update", Some(json!({"check": check})))) {
+                Ok(_) if check => println!("已让后台服务检查更新，稍后用 limon-worker status 查看。"),
                 Ok(_) => println!("已让后台服务检查并升级，稍后用 limon-worker status 查看版本。"),
+                Err(_) if check => bail!("worker 没有在运行：先打开「登录时启动」（limon-worker install-service），再检查更新"),
                 Err(_) => {
                     let sh = conn::new_shared(dir.clone());
                     match rt()?.block_on(update::check_and_apply(&sh))? {
@@ -349,6 +368,8 @@ fn status_value(dir: &std::path::Path) -> Value {
         "server": cfg.as_ref().map(|c| c.server.clone()),
         "name": cfg.as_ref().map(|c| c.name.clone()),
         "local_max_permission": cfg.as_ref().map(|c| c.local_max_permission),
+        "auto_update": cfg.as_ref().map(|c| c.auto_update).unwrap_or(true),
+        "install_kind": update::kind().as_str(),
         "service": service::installed().map(|s| if s { "system" } else { "user" }),
         "running": running.is_some(),
         "live": running,

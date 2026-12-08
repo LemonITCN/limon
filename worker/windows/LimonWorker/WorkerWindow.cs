@@ -7,7 +7,7 @@ using System.Windows.Threading;
 namespace Limon;
 
 /// <summary>
-/// Limon Worker 主窗口（docs/client-dev.md）：加入服务器、连接状态、登录时启动（install-service 计划任务）、本机权限上限、本机 MCP、查看日志、退出服务器。
+/// Limon Worker 主窗口（docs/client-dev.md）：加入服务器、连接状态、登录时启动（install-service 计划任务）、本机权限上限、本机 MCP、版本与升级（docs/worker-update.md）、查看日志、退出服务器。
 /// 关闭窗口留在托盘；托盘菜单「退出」才退出界面（worker 服务照常在后台运行）。
 /// </summary>
 internal sealed class WorkerWindow : Window
@@ -23,6 +23,8 @@ internal sealed class WorkerWindow : Window
     private List<JObj>? mcpFull;
     /// <summary>内置浏览器设置（控制接口 GET /browser）；服务没运行或取不到时为 null</summary>
     private JObj? browser;
+    /// <summary>启动后读过数据目录里的 update-done.json 没有（只读一次）</summary>
+    private bool doneMarkerChecked;
 
     public WorkerWindow(bool startHidden)
     {
@@ -51,7 +53,7 @@ internal sealed class WorkerWindow : Window
             Render();
         };
         timer = Ui.Every(3000, () => Ui.Run(Refresh));
-        IsVisibleChanged += (_, _) => timer.Interval = TimeSpan.FromMilliseconds(IsVisible ? 3000 : 15000);
+        IsVisibleChanged += (_, _) => UpdateInterval();
         Ui.Run(Refresh);
         if (!startHidden) Show();
     }
@@ -71,6 +73,14 @@ internal sealed class WorkerWindow : Window
         Application.Current.Shutdown();
     }
 
+    /// <summary>刷新间隔：窗口开着 3 秒、在托盘 15 秒；正在检查、下载、升级时 1 秒 / 3 秒</summary>
+    private void UpdateInterval()
+    {
+        var fast = status?.UpdateBusy == true;
+        var ms = IsVisible ? (fast ? 1000 : 3000) : (fast ? 3000 : 15000);
+        if (timer.Interval.TotalMilliseconds != ms) timer.Interval = TimeSpan.FromMilliseconds(ms);
+    }
+
     private void UpdateTrayMenu()
     {
         var items = new List<(string, Action?)>
@@ -83,7 +93,7 @@ internal sealed class WorkerWindow : Window
         items.Add(("-", null));
         items.Add(("退出界面（服务继续运行）", Quit));
         tray.SetMenu(items);
-        tray.Text = "Limon Worker：" + (status?.Summary ?? "");
+        tray.Text = "Limon Worker：" + (status?.Summary ?? "") + (status?.HasNewVersion == true ? " · 有新版本 " + status.Latest : "");
     }
 
     private async Task Refresh()
@@ -95,6 +105,11 @@ internal sealed class WorkerWindow : Window
             if (!System.IO.File.Exists(WorkerCli.Exe)) throw new Exception("找不到 limon-worker.exe，请重新安装 Limon Worker");
             status = await WorkerCli.Status();
             error = null;
+            if (!doneMarkerChecked)
+            {
+                doneMarkerChecked = true;
+                NotifyUpgraded(status.DataDir);
+            }
             browser = null;
             if (status.Joined && status.Running)
             {
@@ -105,7 +120,23 @@ internal sealed class WorkerWindow : Window
         catch (Exception e) { error = e.Message; }
         finally { refreshing = false; }
         UpdateTrayMenu();
+        UpdateInterval();
         if (IsVisible) Render();
+    }
+
+    /// <summary>升级换完后 worker 写下 update-done.json（{from, to, at}）并在后台重开界面：读到就发托盘通知，然后删掉</summary>
+    private void NotifyUpgraded(string dataDir)
+    {
+        if (dataDir.Length == 0) return;
+        var p = IOPath.Combine(dataDir, "update-done.json");
+        try
+        {
+            if (!System.IO.File.Exists(p)) return;
+            var to = Json.TryParse(System.IO.File.ReadAllText(p), out var v) && v is JObj o ? o.Str("to") : "";
+            System.IO.File.Delete(p);
+            if (to.Length > 0) tray.Notify("Limon Worker", "Limon Worker 已升级到 " + to);
+        }
+        catch (Exception e) { Log.Error("读取 update-done.json 失败：" + e.Message); }
     }
 
     /// <summary>执行一个命令，完成后刷新；出错弹框</summary>
@@ -132,7 +163,8 @@ internal sealed class WorkerWindow : Window
     {
         // 状态没变时不重建（避免每 3 秒打断输入）
         var shape = (status == null ? "" : Json.Stringify(Json.O("j", status.Joined, "s", status.Service, "r", status.Running, "c", status.Connected, "e", status.LastError,
-            "p", status.LocalMaxPermission, "sp", status.ServerMaxPermission, "n", status.Name, "m", Json.A(status.Mcp), "pc", status.PendingChanges, "b", browser))) + "|" + error + "|" + busy;
+            "p", status.LocalMaxPermission, "sp", status.ServerMaxPermission, "n", status.Name, "m", Json.A(status.Mcp), "pc", status.PendingChanges, "b", browser,
+            "au", status.AutoUpdate, "u", status.Update, "w", Working(status)))) + "|" + error + "|" + busy;
         if (!force && shape == lastShape) return;
         lastShape = shape;
         col.Children.Clear();
@@ -170,6 +202,7 @@ internal sealed class WorkerWindow : Window
             status.ServerMaxPermission != null ? K.SettingRow("管理员设的上限", K.Text(PermLabel(status.ServerMaxPermission), 13.5, Th.Text2)) : null), 0, 18, 0, 0));
 
         col.Children.Add(K.Margin(BrowserSection(), 0, 18, 0, 0));
+        col.Children.Add(K.Margin(UpdateSection(), 0, 18, 0, 0));
 
         // MCP
         var mcpHost = new StackPanel();
@@ -246,6 +279,51 @@ internal sealed class WorkerWindow : Window
             K.SettingRow("内核", K.Text(st.Str("engine"), 13.5, Th.Text2)),
             sites,
             K.SettingRow("清除浏览器数据", clear));
+    }
+
+    /// <summary>正在工作：有正在执行的工具调用，或最近一次调用开始或结束还不到 1 分钟</summary>
+    private static bool Working(WorkerStatus s) => s.Running && (s.RunningTools > 0 || s.IdleSecs is not { } idle || idle < 60);
+
+    /// <summary>「版本」一节（docs/worker-update.md 第 4 节）：版本 + 检查更新、有新版本 + 状态 + 立即升级、自动升级开关；检查与升级走本机控制接口 POST /update</summary>
+    private FrameworkElement UpdateSection()
+    {
+        var s = status!;
+        var dataDir = s.DataDir;
+        var state = s.UpdateState;
+        var checking = state is "checking" or "downloading";
+        var check = K.Btn(state == "checking" ? "正在检查…" : state == "downloading" ? "正在下载…" : "检查更新", () => Do(async () =>
+        {
+            await WorkerCli.Update(dataDir, check: true);
+            return "";
+        }), "secondary", "refresh");
+        check.IsEnabled = !busy && !checking && state != "installing";
+        UIElement? newRow = null;
+        if (s.HasNewVersion)
+        {
+            string? note = state == "downloading" ? "正在下载…" : s.AutoUpdate && Working(s) ? "空闲后自动升级" : null;
+            var now = K.Btn("立即升级", () => Do(async () =>
+            {
+                await WorkerCli.Update(dataDir, check: false);
+                return "";
+            }), "primary");
+            now.IsEnabled = !busy && state == "ready";
+            newRow = K.SettingRow("有新版本 " + s.Latest, now, sub: note);
+        }
+        else if (state == "installing")
+        {
+            newRow = K.SettingRow("正在升级…", K.Spinner(16));
+        }
+        else if (state == "failed")
+        {
+            var err = s.Update.Str("error");
+            newRow = K.Margin(K.ErrorBar((s.Latest.Length > 0 ? "升级失败：" : "检查更新失败：") + err), 14, 10, 14, 10);
+        }
+        var auto = K.Switch(s.AutoUpdate, on => Do(() => WorkerCli.SetAutoUpdate(on)));
+        auto.IsEnabled = !busy;
+        return K.Section("版本",
+            K.SettingRow("版本 " + s.Version, check),
+            newRow,
+            K.SettingRow("自动升级", auto, "空闲超过 1 分钟时自动换上新版本；关掉后有新版本时要点「立即升级」"));
     }
 
     private static string PermLabel(string p) => p switch { "readonly" => "只读", "confirm" => "危险操作需确认", _ => "完全信任" };

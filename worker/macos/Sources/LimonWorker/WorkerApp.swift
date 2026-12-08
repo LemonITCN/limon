@@ -50,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 WorkerSelfTest.snapshot(model, dir: dir)
                 return
             }
+            // --hidden（升级后由 worker 重新打开）：只在菜单栏运行，不弹窗口
+            if CommandLine.arguments.contains("--hidden") { return }
             // 首次启动（或缺授权、没加入服务器）时弹引导窗口
             let first = !UserDefaults.standard.bool(forKey: "onboarded")
             if first || !CGPreflightScreenCaptureAccess() || !AXIsProcessTrusted() {

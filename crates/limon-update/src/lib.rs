@@ -138,22 +138,41 @@ pub fn host_of(url: &str) -> String {
     url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| url.to_string())
 }
 
-/// 从 tar.gz / zip 里取出程序文件。
-pub fn extract_binary(archive: &Path, bin_name: &str, out_dir: &Path) -> Result<PathBuf> {
+/// 解开 tar.gz / zip 到目录（macOS 的 zip 用 ditto，保留 App 包的符号链接与扩展属性）。
+pub fn extract_all(archive: &Path, out_dir: &Path) -> Result<()> {
     std::fs::create_dir_all(out_dir)?;
     let name = archive.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let target = out_dir.join(bin_name);
-    if name.ends_with(".tar.gz") {
-        let st = std::process::Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(out_dir).status()?;
-        anyhow::ensure!(st.success(), "解压失败");
+    let st = if name.ends_with(".tar.gz") {
+        std::process::Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(out_dir).status()?
     } else if name.ends_with(".zip") {
         #[cfg(windows)]
         let st = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command", &format!("Expand-Archive -Force -LiteralPath '{}' -DestinationPath '{}'", archive.display(), out_dir.display())])
             .status()?;
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        let st = std::process::Command::new("ditto").arg("-x").arg("-k").arg(archive).arg(out_dir).status()?;
+        #[cfg(all(unix, not(target_os = "macos")))]
         let st = std::process::Command::new("unzip").arg("-o").arg("-q").arg(archive).arg("-d").arg(out_dir).status()?;
-        anyhow::ensure!(st.success(), "解压失败");
+        st
+    } else {
+        bail!("不认识的安装包格式：{name}");
+    };
+    anyhow::ensure!(st.success(), "解压失败");
+    Ok(())
+}
+
+/// 在目录里（含子目录）找某个文件。
+pub fn find_file(dir: &Path, file_name: &str) -> Option<PathBuf> {
+    walk(dir).into_iter().find(|e| e.file_name().and_then(|n| n.to_str()) == Some(file_name))
+}
+
+/// 从 tar.gz / zip 里取出程序文件。
+pub fn extract_binary(archive: &Path, bin_name: &str, out_dir: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(out_dir)?;
+    let name = archive.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let target = out_dir.join(bin_name);
+    if name.ends_with(".tar.gz") || name.ends_with(".zip") {
+        extract_all(archive, out_dir)?;
     } else {
         std::fs::copy(archive, &target)?;
     }
@@ -161,12 +180,7 @@ pub fn extract_binary(archive: &Path, bin_name: &str, out_dir: &Path) -> Result<
     if target.exists() {
         return Ok(target);
     }
-    for e in walk(out_dir) {
-        if e.file_name().and_then(|n| n.to_str()) == Some(bin_name) {
-            return Ok(e);
-        }
-    }
-    bail!("安装包里没有 {bin_name}")
+    find_file(out_dir, bin_name).ok_or_else(|| anyhow!("安装包里没有 {bin_name}"))
 }
 
 fn walk(d: &Path) -> Vec<PathBuf> {

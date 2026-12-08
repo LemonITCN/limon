@@ -9,7 +9,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use limon_proto::api::{UpdateFile, UpdateLatest};
-use limon_proto::release::{parse_asset_name, Component};
+use limon_proto::release::{asset_component, parse_asset_name, parse_worker_app_name, Component};
 use parking_lot::RwLock;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -121,18 +121,23 @@ pub async fn check(st: &St) -> anyhow::Result<()> {
         tokio::fs::write(dir.join(limon_update::sig_name(comp)), sig_text).await?;
         sums_text = text;
         for (n, h) in map {
-            if parse_asset_name(&n).map(|(c, ..)| c == comp).unwrap_or(false) {
+            if asset_component(&n) == Some(comp) {
                 all.insert(n, h);
             }
         }
     }
     anyhow::ensure!(!sums_text.is_empty(), "发布没有签名");
     tokio::fs::write(dir.join("SHA256SUMS.txt"), &sums_text).await?;
-    // 只镜像 worker 与桌面客户端（服务器自己升级直接从发布来源下）
+    // 只镜像 worker（含有头版安装包）与桌面客户端（服务器自己升级直接从发布来源下）
     let mut mirrored = HashMap::new();
     for (name, sha) in &all {
-        let Some((c, _, os, ..)) = parse_asset_name(name) else { continue };
-        let want = c == Component::Worker || (c == Component::Control && ["macos", "windows", "linux", "android"].contains(&os.as_str()));
+        let want = if let Some((c, _, os, ..)) = parse_asset_name(name) {
+            c == Component::Worker || (c == Component::Control && ["macos", "windows", "linux", "android"].contains(&os.as_str()))
+        } else if let Some((_, os, ..)) = parse_worker_app_name(name) {
+            ["macos", "windows", "linux"].contains(&os.as_str())
+        } else {
+            false
+        };
         if !want {
             continue;
         }
@@ -188,7 +193,7 @@ async fn latest(State(st): State<St>, headers: HeaderMap, Query(q): Query<Latest
         .files
         .read()
         .iter()
-        .filter(|(n, _)| parse_asset_name(n).map(|(c, ..)| c.as_str() == q.component && c != Component::Server).unwrap_or(false))
+        .filter(|(n, _)| asset_component(n).map(|c| c.as_str() == q.component && c != Component::Server).unwrap_or(false))
         .map(|(n, h)| UpdateFile { name: n.clone(), size: std::fs::metadata(mirror_dir(&st).join(&version).join(n)).map(|m| m.len() as i64).unwrap_or(0), sha256: h.clone(), url: format!("/api/update/files/{version}/{n}") })
         .collect();
     if files.is_empty() {

@@ -1,56 +1,499 @@
-//! worker 自升级（docs/spec.md 10）：经服务器镜像取新版本，验 worker 发布签名，试跑后替换并重启。
-//! 装在桌面应用里（macOS .app、Windows 带界面的目录）或由包管理器装的（/usr/bin），由桌面应用 / 包管理器负责升级。
+//! worker 自升级（docs/spec.md 10、docs/worker-update.md）：经服务器镜像取新版本，验 worker 发布签名，先下载好，
+//! 空闲（没有正在执行的工具调用、超过 1 分钟没有新调用）时自动换上并重启；正在工作时等空闲，或由用户 / 管理员点「立即升级」。
+//!
+//! 按安装形式分四种：
+//! - 命令行（单个 limon-worker）：换程序文件。
+//! - macOS 有头版（Limon Worker.app）：整包替换 .app，有界面在运行就关掉重开。
+//! - Windows 有头版（LimonWorker.exe 同目录）：把目录里的文件逐个换掉（运行中的文件先改名），界面在运行就关掉重开。
+//! - Linux 有头版（deb，/usr/bin）：只下载验签，由界面用 pkexec 弹系统密码框安装（服务里弹不出密码框）。
+//!
+//! 其他由包管理器装的（/usr/bin 里没有界面程序）不自己升级。
 
 use crate::conn::Shared;
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use limon_net::ServerAddr;
 use limon_proto::release::Component;
-use std::path::PathBuf;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// 空闲多久后自动换上新版本。
+pub const IDLE_BEFORE_INSTALL: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    Cli,
+    /// .app 包的路径
+    MacApp(PathBuf),
+    /// 程序目录
+    WinApp(PathBuf),
+    LinuxDeb,
+    Managed,
+}
+
+impl Kind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Kind::Cli => "cli",
+            Kind::MacApp(_) => "macos_app",
+            Kind::WinApp(_) => "windows_app",
+            Kind::LinuxDeb => "linux_deb",
+            Kind::Managed => "managed",
+        }
+    }
+}
+
+pub fn kind() -> Kind {
+    let Ok(exe) = std::env::current_exe() else { return Kind::Managed };
+    let exe = exe.canonicalize().unwrap_or(exe);
+    kind_of(&exe, |p| p.exists())
+}
+
+fn kind_of(exe: &Path, exists: impl Fn(&Path) -> bool) -> Kind {
+    if let Some(app) = exe.ancestors().find(|a| a.extension().map(|e| e == "app").unwrap_or(false)) {
+        if exe.display().to_string().contains(".app/Contents/") {
+            return Kind::MacApp(app.to_path_buf());
+        }
+    }
+    let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+    if exists(&dir.join("LimonWorker.exe")) {
+        return Kind::WinApp(dir);
+    }
+    let s = exe.display().to_string();
+    if s.starts_with("/usr/bin/") {
+        return if exists(Path::new("/usr/bin/limon-worker-gui")) { Kind::LinuxDeb } else { Kind::Managed };
+    }
+    if exists(&dir.join("limon-worker-gui")) {
+        return Kind::Managed;
+    }
+    Kind::Cli
+}
 
 pub fn managed_elsewhere() -> bool {
-    let Ok(exe) = std::env::current_exe() else { return true };
-    let s = exe.display().to_string();
-    if s.contains(".app/Contents/") || s.starts_with("/usr/bin/") {
-        return true;
+    kind() == Kind::Managed
+}
+
+/// 升级状态（本机控制接口 /status 的 update 字段，界面据此显示「有新版本」与「立即升级」）。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UpdateStatus {
+    /// ""（没有新版本）/ checking / downloading / ready（已下载好，等空闲或用户点）/ installing / failed
+    pub state: String,
+    /// 找到的新版本
+    pub latest: Option<String>,
+    pub notes: String,
+    pub error: String,
+    /// cli / macos_app / windows_app / linux_deb / managed
+    pub kind: String,
+    /// Linux 有头版：下载好的 deb（界面用 pkexec 装）
+    pub package: String,
+    /// Linux 有头版：用户或管理员要求立即升级（界面看到后马上装）
+    pub install_requested: bool,
+    /// 上次检查时间（毫秒）
+    pub checked_at: i64,
+}
+
+/// 准备好的新版本。
+#[derive(Clone)]
+struct Staged {
+    version: String,
+    /// 命令行：新程序；macOS：新的 .app；Windows：新程序目录；Linux：deb
+    path: PathBuf,
+}
+
+/// 升级完成后写给界面的记号（界面启动时读到就发系统通知「已升级到 x」，然后删掉）。
+pub fn done_marker(dir: &Path) -> PathBuf {
+    dir.join("update-done.json")
+}
+
+fn set(sh: &Shared, f: impl FnOnce(&mut UpdateStatus)) {
+    f(&mut sh.update.lock());
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// 没有正在执行的工具调用的时长（有正在执行的返回 None）。
+pub fn idle_for(sh: &Shared) -> Option<Duration> {
+    if !sh.running.lock().is_empty() {
+        return None;
     }
-    exe.parent().map(|d| d.join("LimonWorker.exe").exists() || d.join("limon-worker-gui").exists()).unwrap_or(false)
+    Some(sh.last_busy.lock().elapsed())
 }
 
 pub async fn run(sh: Arc<Shared>) {
-    tokio::time::sleep(Duration::from_secs(600)).await;
+    let k = kind();
+    set(&sh, |u| u.kind = k.as_str().into());
+    cleanup_old(&k);
+    let supervised = std::env::var("LIMON_SUPERVISED").is_ok();
+    let mut next_check = Instant::now() + Duration::from_secs(600);
+    let mut staged: Option<Staged> = None;
     loop {
-        let auto = sh.config().map(|c| c.auto_update).unwrap_or(false);
-        if auto && std::env::var("LIMON_SUPERVISED").is_ok() {
-            match check_and_apply(&sh).await {
-                Ok(Some(v)) => {
-                    tracing::info!("已升级到 {v}，重启");
-                    restart();
+        // manual：0 定时，1 只检查（界面「检查更新」），2 立即升级（界面「立即升级」、管理员后台）
+        let manual = tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(15)) => 0,
+            _ = sh.check_now.notified() => 1,
+            _ = sh.update_now.notified() => 2,
+        };
+        let auto = sh.config().map(|c| c.auto_update).unwrap_or(false) && supervised;
+        if manual > 0 || (Instant::now() >= next_check && supervised) {
+            next_check = Instant::now() + Duration::from_secs(3600);
+            match prepare(&sh, &k, staged.as_ref()).await {
+                Ok(s) => staged = s,
+                Err(e) => {
+                    tracing::info!("检查更新失败：{e:#}");
+                    set(&sh, |u| {
+                        u.state = "failed".into();
+                        u.error = format!("{e:#}");
+                    });
                 }
-                Ok(None) => {}
-                Err(e) => tracing::info!("自动升级失败：{e:#}"),
             }
         }
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(3600)) => {}
-            _ = sh.update_now.notified() => {
-                match check_and_apply(&sh).await {
-                    Ok(Some(v)) => { tracing::info!("已升级到 {v}，重启"); restart(); }
-                    Ok(None) => tracing::info!("已是最新版本"),
-                    Err(e) => tracing::warn!("升级失败：{e:#}"),
+        let Some(s) = staged.clone() else { continue };
+        let idle = idle_for(&sh).map(|d| d >= IDLE_BEFORE_INSTALL).unwrap_or(false);
+        if manual == 2 || (auto && idle) {
+            if k == Kind::LinuxDeb {
+                // 服务里弹不出密码框：交给界面装
+                if manual == 2 {
+                    set(&sh, |u| u.install_requested = true);
+                }
+                continue;
+            }
+            set(&sh, |u| u.state = "installing".into());
+            tracing::info!("开始升级到 {}", s.version);
+            match install(&sh, &k, &s) {
+                Ok(()) => {
+                    tracing::info!("已升级到 {}，重启", s.version);
+                    restart(&k);
+                }
+                Err(e) => {
+                    tracing::warn!("升级失败：{e:#}");
+                    staged = None;
+                    set(&sh, |u| {
+                        u.state = "failed".into();
+                        u.error = format!("{e:#}");
+                    });
                 }
             }
         }
+    }
+}
+
+/// 查新版本，有就下载验签放好；已经准备好同一版本就不重复下。
+async fn prepare(sh: &Shared, k: &Kind, have: Option<&Staged>) -> Result<Option<Staged>> {
+    if *k == Kind::Managed {
+        bail!("这份 worker 由包管理器管理，请用它升级");
+    }
+    set(sh, |u| {
+        u.state = "checking".into();
+        u.error.clear();
+    });
+    let c = sh.config().ok_or_else(|| anyhow!("还没有加入服务器"))?;
+    let addr = ServerAddr::parse(&c.server)?;
+    let http = addr.http_client(Some(Duration::from_secs(3600)))?;
+    let base = addr.base_url();
+    let hdr = auth_header(sh)?;
+    let latest: limon_proto::api::UpdateLatest = http.get(format!("{base}/api/update/latest?component=worker")).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.json().await?;
+    set(sh, |u| u.checked_at = now_ms());
+    let version = match latest.version {
+        Some(v) if limon_update::newer(&v) => v,
+        _ => {
+            set(sh, |u| {
+                u.state.clear();
+                u.latest = None;
+            });
+            return Ok(None);
+        }
+    };
+    if let Some(s) = have.filter(|s| s.version == version && s.path.exists()) {
+        set(sh, |u| u.state = "ready".into());
+        return Ok(Some(s.clone()));
+    }
+    set(sh, |u| {
+        u.state = "downloading".into();
+        u.latest = Some(version.clone());
+        u.notes = latest.notes.clone();
+        u.install_requested = false;
+    });
+    // 验签名清单（经服务器转来，但签名私钥不在服务器上）
+    let sums = http.get(format!("{base}{}", latest.sums_url)).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.text().await?;
+    let sig = http.get(format!("{base}{}", latest.sig_url)).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.text().await?;
+    limon_crypto::verify_release(&limon_update::public_key(Component::Worker), sums.as_bytes(), &sig).map_err(|_| anyhow!("发布签名不对，拒绝升级"))?;
+    let map: std::collections::HashMap<String, String> = limon_crypto::parse_sums(&sums).into_iter().map(|(h, n)| (n, h)).collect();
+    let os = limon_proto::release::current_os();
+    let arch = limon_proto::release::current_arch();
+    let name = match k {
+        Kind::Cli => {
+            let ext: &[&str] = if cfg!(windows) { &["zip"] } else { &["tar.gz"] };
+            let variant = if cfg!(feature = "gui") { "" } else { "_headless" };
+            limon_update::pick(map.keys(), Component::Worker, &version, os, arch, ext, variant)
+        }
+        _ => {
+            let (want_os, ext) = match k {
+                Kind::MacApp(_) => ("macos", "zip"),
+                Kind::WinApp(_) => ("windows", "zip"),
+                _ => ("linux", "deb"),
+            };
+            map.keys()
+                .find(|n| {
+                    limon_proto::release::parse_worker_app_name(n)
+                        .map(|(v, o, a, e)| v == version && o == want_os && e == ext && (a.is_empty() || a == arch || a == "universal"))
+                        .unwrap_or(false)
+                })
+                .cloned()
+        }
+    }
+    .ok_or_else(|| anyhow!("发布里没有这台电脑（{os} {arch}）的 Limon Worker 安装包"))?;
+    let file = latest.files.iter().find(|f| f.name == name).ok_or_else(|| {
+        if name.starts_with("Limon-Worker-App-") {
+            anyhow!("服务器没有镜像有头版安装包 {name}（服务器需要升级到支持有头版升级的版本）")
+        } else {
+            anyhow!("服务器没有镜像 {name}")
+        }
+    })?;
+    let tmp: PathBuf = sh.dir.join("update").join(&version);
+    // 换版本时清掉别的版本的下载
+    if let Ok(rd) = std::fs::read_dir(sh.dir.join("update")) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy() != version.as_str() {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    let x = tmp.join("x");
+    let _ = std::fs::remove_dir_all(&x);
+    tokio::fs::create_dir_all(&tmp).await?;
+    let archive = tmp.join(&name);
+    if !archive.exists() {
+        limon_update::download(&http, &format!("{base}{}", file.url), &archive, &map[&name], &[hdr.clone()], |_, _| {}).await?;
+    }
+    let bin = if cfg!(windows) { "limon-worker.exe" } else { "limon-worker" };
+    let path = match k {
+        Kind::Cli => {
+            let new = limon_update::extract_binary(&archive, bin, &x)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+            }
+            limon_update::try_run_version(&new, &version)?;
+            new
+        }
+        Kind::MacApp(_) => {
+            limon_update::extract_all(&archive, &x)?;
+            let app = std::fs::read_dir(&x)?.flatten().map(|e| e.path()).find(|p| p.extension().map(|e| e == "app").unwrap_or(false)).ok_or_else(|| anyhow!("安装包里没有 .app"))?;
+            limon_update::try_run_version(&limon_update::find_file(&app, bin).ok_or_else(|| anyhow!("安装包里没有 {bin}"))?, &version)?;
+            app
+        }
+        Kind::WinApp(_) => {
+            limon_update::extract_all(&archive, &x)?;
+            let gui = limon_update::find_file(&x, "LimonWorker.exe").ok_or_else(|| anyhow!("安装包里没有 LimonWorker.exe"))?;
+            let d = gui.parent().unwrap_or(&x).to_path_buf();
+            limon_update::try_run_version(&d.join(bin), &version)?;
+            d
+        }
+        _ => archive.clone(),
+    };
+    tracing::info!("新版本 {version} 已下载并验签");
+    set(sh, |u| {
+        u.state = "ready".into();
+        if *k == Kind::LinuxDeb {
+            u.package = path.display().to_string();
+        }
+    });
+    Ok(Some(Staged { version, path }))
+}
+
+fn write_marker(sh: &Shared, to: &str) {
+    let v = serde_json::json!({"from": limon_proto::version(), "to": to, "at": now_ms()});
+    let _ = std::fs::write(done_marker(&sh.dir), v.to_string());
+}
+
+fn install(sh: &Shared, k: &Kind, s: &Staged) -> Result<()> {
+    match k {
+        Kind::Cli => limon_update::replace_exe(&s.path, &std::env::current_exe()?),
+        Kind::MacApp(app) => {
+            install_mac_app(&s.path, app)?;
+            write_marker(sh, &s.version);
+            reopen_gui(k);
+            Ok(())
+        }
+        Kind::WinApp(dir) => {
+            let gui_running = close_gui(k);
+            if let Err(e) = replace_tree(&s.path, dir) {
+                if gui_running {
+                    reopen_gui(k);
+                }
+                return Err(e);
+            }
+            write_marker(sh, &s.version);
+            if gui_running {
+                reopen_gui(k);
+            }
+            Ok(())
+        }
+        _ => bail!("这种安装方式不能自己升级"),
+    }
+    .map(|_| {
+        let _ = std::fs::remove_dir_all(sh.dir.join("update"));
+    })
+}
+
+/// 整包替换 .app：先复制到同目录的临时名，再两次改名（同一卷上是原子的），失败时换回旧的。
+fn install_mac_app(new: &Path, app: &Path) -> Result<()> {
+    let parent = app.parent().ok_or_else(|| anyhow!("找不到 App 所在目录"))?;
+    let name = app.file_name().and_then(|n| n.to_str()).unwrap_or("Limon Worker.app");
+    let tmp_new = parent.join(format!(".{name}.new"));
+    let tmp_old = parent.join(format!(".{name}.old"));
+    let _ = std::fs::remove_dir_all(&tmp_new);
+    let _ = std::fs::remove_dir_all(&tmp_old);
+    let st = std::process::Command::new("ditto").arg(new).arg(&tmp_new).status().context("复制新版本失败")?;
+    if !st.success() {
+        let _ = std::fs::remove_dir_all(&tmp_new);
+        bail!("没有权限写入 {}，请从官网下载新版覆盖", parent.display());
+    }
+    std::fs::rename(app, &tmp_old).with_context(|| format!("没有权限替换 {}", app.display()))?;
+    if let Err(e) = std::fs::rename(&tmp_new, app) {
+        let _ = std::fs::rename(&tmp_old, app);
+        let _ = std::fs::remove_dir_all(&tmp_new);
+        return Err(e).context("替换 App 失败");
+    }
+    let _ = std::fs::remove_dir_all(&tmp_old);
+    Ok(())
+}
+
+/// Windows：把新目录里的文件逐个复制过去；目标已存在的先改名为 *.old（运行中的程序和库可以改名不能覆盖），下次启动时清掉。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn replace_tree(from: &Path, to: &Path) -> Result<()> {
+    let probe = to.join(".limon-write-test");
+    std::fs::write(&probe, b"").map_err(|_| anyhow!("程序目录 {} 没有写权限（装在 Program Files 等位置时），请从官网下载新版覆盖", to.display()))?;
+    let _ = std::fs::remove_file(&probe);
+    let mut done: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+    let r = (|| -> Result<()> {
+        for f in files_under(from) {
+            let rel = f.strip_prefix(from)?;
+            let dest = to.join(rel);
+            if let Some(d) = dest.parent() {
+                std::fs::create_dir_all(d)?;
+            }
+            let mut old = None;
+            if dest.exists() {
+                let o = old_name(&dest);
+                std::fs::rename(&dest, &o).with_context(|| format!("替换 {} 失败", dest.display()))?;
+                old = Some(o);
+            }
+            done.push((dest.clone(), old));
+            std::fs::copy(&f, &dest).with_context(|| format!("写入 {} 失败", dest.display()))?;
+        }
+        Ok(())
+    })();
+    if r.is_err() {
+        // 换回旧文件
+        for (dest, old) in done.into_iter().rev() {
+            let _ = std::fs::remove_file(&dest);
+            if let Some(o) = old {
+                let _ = std::fs::rename(&o, &dest);
+            }
+        }
+    }
+    r
+}
+
+fn old_name(p: &Path) -> PathBuf {
+    let base = format!("{}.old", p.display());
+    if !Path::new(&base).exists() || std::fs::remove_file(&base).is_ok() {
+        return PathBuf::from(base);
+    }
+    PathBuf::from(format!("{base}-{}", now_ms()))
+}
+
+fn files_under(d: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(d) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.extend(files_under(&p));
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// 启动时清掉上次升级留下的旧文件。
+fn cleanup_old(k: &Kind) {
+    match k {
+        Kind::WinApp(dir) => {
+            for f in files_under(dir) {
+                let n = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if n.ends_with(".old") || n.contains(".old-") {
+                    let _ = std::fs::remove_file(&f);
+                }
+            }
+        }
+        Kind::MacApp(app) => {
+            if let (Some(parent), Some(name)) = (app.parent(), app.file_name().and_then(|n| n.to_str())) {
+                let _ = std::fs::remove_dir_all(parent.join(format!(".{name}.old")));
+                let _ = std::fs::remove_dir_all(parent.join(format!(".{name}.new")));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 关掉正在运行的界面，返回之前是否在运行。
+fn close_gui(k: &Kind) -> bool {
+    match k {
+        Kind::WinApp(_) => {
+            let running = std::process::Command::new("tasklist")
+                .args(["/FI", "IMAGENAME eq LimonWorker.exe", "/NH"])
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains("limonworker.exe"))
+                .unwrap_or(false);
+            if running {
+                let _ = std::process::Command::new("taskkill").args(["/F", "/IM", "LimonWorker.exe"]).output();
+                std::thread::sleep(Duration::from_millis(800));
+            }
+            running
+        }
+        Kind::MacApp(app) => {
+            let pat = app.join("Contents/MacOS/LimonWorker").display().to_string();
+            let running = std::process::Command::new("pgrep").args(["-f", &pat]).output().map(|o| o.status.success()).unwrap_or(false);
+            if running {
+                let _ = std::process::Command::new("pkill").args(["-f", &pat]).status();
+                std::thread::sleep(Duration::from_millis(800));
+            }
+            running
+        }
+        _ => false,
+    }
+}
+
+/// 界面在运行就关掉、换好后在后台重新打开（不弹窗口，由界面发「已升级」通知）。
+fn reopen_gui(k: &Kind) {
+    match k {
+        Kind::MacApp(app) => {
+            // 替换前界面的程序文件已经被换走，按路径找旧进程
+            if close_gui(k) {
+                let _ = std::process::Command::new("open").arg("-g").arg(app).args(["--args", "--hidden"]).status();
+            }
+        }
+        Kind::WinApp(dir) => {
+            let _ = std::process::Command::new(dir.join("LimonWorker.exe")).arg("--hidden").spawn();
+        }
+        _ => {}
     }
 }
 
 /// 退出让服务管理器重启（launchd / systemd 会拉起；Windows 计划任务不会，先起新进程）。
-fn restart() {
+fn restart(_k: &Kind) {
     #[cfg(windows)]
     {
         if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).arg("run").spawn();
+            let _ = std::process::Command::new(exe).args(["run", "--supervised"]).spawn();
         }
     }
     std::process::exit(75);
@@ -64,45 +507,50 @@ pub fn auth_header(sh: &Shared) -> Result<(String, String)> {
     Ok(("x-limon-worker".into(), format!("{}.{ts}.{}", c.worker_id, limon_crypto::b64url(&sig))))
 }
 
-/// 有新版本就装上，返回新版本号。
+/// 没有后台服务时在当前进程里检查并升级（只用于命令行版的 `limon-worker self-update`）。
 pub async fn check_and_apply(sh: &Shared) -> Result<Option<String>> {
-    if managed_elsewhere() {
-        bail!("这份 worker 由桌面应用或包管理器管理，请用它们升级");
+    let k = kind();
+    if k != Kind::Cli {
+        bail!("worker 没有在运行：先打开「登录时启动」（limon-worker install-service），再检查更新");
     }
-    let c = sh.config().ok_or_else(|| anyhow!("还没有加入服务器"))?;
-    let addr = ServerAddr::parse(&c.server)?;
-    let http = addr.http_client(Some(Duration::from_secs(3600)))?;
-    let base = addr.base_url();
-    let hdr = auth_header(sh)?;
-    let latest: limon_proto::api::UpdateLatest = http.get(format!("{base}/api/update/latest?component=worker")).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.json().await?;
-    let Some(version) = latest.version else { return Ok(None) };
-    if !limon_update::newer(&version) {
-        return Ok(None);
+    match prepare(sh, &k, None).await? {
+        Some(s) => {
+            install(sh, &k, &s)?;
+            Ok(Some(s.version))
+        }
+        None => Ok(None),
     }
-    // 验签名清单（经服务器转来，但签名私钥不在服务器上）
-    let sums = http.get(format!("{base}{}", latest.sums_url)).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.text().await?;
-    let sig = http.get(format!("{base}{}", latest.sig_url)).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.text().await?;
-    limon_crypto::verify_release(&limon_update::public_key(Component::Worker), sums.as_bytes(), &sig).map_err(|_| anyhow!("发布签名不对，拒绝升级"))?;
-    let map: std::collections::HashMap<String, String> = limon_crypto::parse_sums(&sums).into_iter().map(|(h, n)| (n, h)).collect();
-    let os = limon_proto::release::current_os();
-    let arch = limon_proto::release::current_arch();
-    let ext: &[&str] = if cfg!(windows) { &["zip"] } else { &["tar.gz"] };
-    let variant = if cfg!(feature = "gui") { "" } else { "_headless" };
-    let name = limon_update::pick(map.keys(), Component::Worker, &version, os, arch, ext, variant).ok_or_else(|| anyhow!("没有 {os} {arch} 的 worker 安装包"))?;
-    let file = latest.files.iter().find(|f| f.name == name).ok_or_else(|| anyhow!("服务器没有镜像 {name}"))?;
-    let tmp: PathBuf = sh.dir.join("update").join(&version);
-    tokio::fs::create_dir_all(&tmp).await?;
-    let archive = tmp.join(&name);
-    limon_update::download(&http, &format!("{base}{}", file.url), &archive, &map[&name], &[hdr.clone()], |_, _| {}).await?;
-    let bin = if cfg!(windows) { "limon-worker.exe" } else { "limon-worker" };
-    let new = limon_update::extract_binary(&archive, bin, &tmp.join("x"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kinds() {
+        let none = |_: &Path| false;
+        assert_eq!(kind_of(Path::new("/Applications/Limon Worker.app/Contents/MacOS/limon-worker"), none), Kind::MacApp(PathBuf::from("/Applications/Limon Worker.app")));
+        assert_eq!(kind_of(Path::new("/usr/bin/limon-worker"), |p: &Path| p == Path::new("/usr/bin/limon-worker-gui")), Kind::LinuxDeb);
+        assert_eq!(kind_of(Path::new("/usr/bin/limon-worker"), none), Kind::Managed);
+        assert_eq!(kind_of(Path::new("/opt/w/limon-worker"), |p: &Path| p == Path::new("/opt/w/LimonWorker.exe")), Kind::WinApp(PathBuf::from("/opt/w")));
+        assert_eq!(kind_of(Path::new("/home/a/limon-worker"), none), Kind::Cli);
     }
-    limon_update::try_run_version(&new, &version)?;
-    limon_update::replace_exe(&new, &std::env::current_exe()?)?;
-    let _ = tokio::fs::remove_dir_all(&tmp).await;
-    Ok(Some(version))
+
+    #[test]
+    fn tree_replace() {
+        let d = std::env::temp_dir().join(format!("limon-upd-{}", now_ms()));
+        let (from, to) = (d.join("new"), d.join("app"));
+        std::fs::create_dir_all(from.join("sub")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("a.exe"), b"new").unwrap();
+        std::fs::write(from.join("sub/b.dll"), b"new").unwrap();
+        std::fs::write(to.join("a.exe"), b"old").unwrap();
+        replace_tree(&from, &to).unwrap();
+        assert_eq!(std::fs::read(to.join("a.exe")).unwrap(), b"new");
+        assert_eq!(std::fs::read(to.join("sub/b.dll")).unwrap(), b"new");
+        assert_eq!(std::fs::read(to.join("a.exe.old")).unwrap(), b"old");
+        cleanup_old(&Kind::WinApp(to.clone()));
+        assert!(!to.join("a.exe.old").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

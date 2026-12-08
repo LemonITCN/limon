@@ -3,7 +3,7 @@
     Limon Worker 有头版（Windows 托盘应用，docs/client-dev.md）：WPF，.NET Framework 4.8，Windows 10 起，x64。
     界面全部用 C# 代码构建（macOS 上的 .NET SDK 也能编译检查）；所有操作都调用同目录的 limon-worker.exe 命令行（status、join、install-service、mcp 等子命令），
     worker 服务运行时编辑 MCP 直接走它的本机控制接口（数据目录 control.json）。
-    程序名必须是 LimonWorker.exe：limon-worker 发现同目录有它时不自己升级（worker/cli/src/update.rs managed_elsewhere）。
+    程序名必须是 LimonWorker.exe：limon-worker 发现同目录有它时按有头版整包升级（install_kind windows_app，docs/worker-update.md），界面只显示状态、发检查 / 升级请求。
   -->
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>

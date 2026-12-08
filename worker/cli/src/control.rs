@@ -66,7 +66,9 @@ pub fn status_value(sh: &Shared) -> Value {
         .collect();
     let pending = config::load_pending(&sh.dir).len();
     let (screen, access) = limon_tools::permissions();
-    json!({"status": s, "mcp": mcp, "pending_changes": pending, "data_dir": sh.dir.display().to_string(), "permissions": {"screen_recording": screen, "accessibility": access}})
+    let idle_secs = crate::update::idle_for(sh).map(|d| d.as_secs());
+    let auto_update = sh.config().map(|c| c.auto_update).unwrap_or(true);
+    json!({"status": s, "update": sh.update.lock().clone(), "auto_update": auto_update, "idle_secs": idle_secs, "mcp": mcp, "pending_changes": pending, "data_dir": sh.dir.display().to_string(), "permissions": {"screen_recording": screen, "accessibility": access}})
 }
 
 async fn status(State(c): State<Ctl>, h: HeaderMap) -> Response {
@@ -127,11 +129,22 @@ async fn set_permission(State(c): State<Ctl>, h: HeaderMap, Json(p): Json<PermRe
     Json(json!({"ok": true})).into_response()
 }
 
-async fn update(State(c): State<Ctl>, h: HeaderMap) -> Response {
+#[derive(Deserialize, Default)]
+struct UpdateReq {
+    /// true：只检查（有新版本就下载好，按自动升级规则换）；默认立即升级
+    #[serde(default)]
+    check: bool,
+}
+
+async fn update(State(c): State<Ctl>, h: HeaderMap, body: Option<Json<UpdateReq>>) -> Response {
     if let Err(r) = check(&c, &h) {
         return r;
     }
-    c.sh.update_now.notify_one();
+    if body.map(|b| b.0.check).unwrap_or(false) {
+        c.sh.check_now.notify_one();
+    } else {
+        c.sh.update_now.notify_one();
+    }
     Json(json!({"ok": true})).into_response()
 }
 

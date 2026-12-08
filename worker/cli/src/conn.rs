@@ -40,6 +40,11 @@ pub struct Shared {
     pub tx: Mutex<Option<mpsc::UnboundedSender<WorkerToServer>>>,
     pub running: Mutex<HashMap<String, tokio::task::AbortHandle>>,
     pub update_now: tokio::sync::Notify,
+    /// 界面点「检查更新」：只检查、下载，不立即换
+    pub check_now: tokio::sync::Notify,
+    /// 最近一次开始或结束工具调用的时间（判断空闲，自动升级用）
+    pub last_busy: Mutex<std::time::Instant>,
+    pub update: Mutex<crate::update::UpdateStatus>,
     pub stop: tokio::sync::Notify,
     pub browser: Arc<crate::browser::Browser>,
 }
@@ -114,6 +119,9 @@ pub fn new_shared(dir: PathBuf) -> Arc<Shared> {
         tx: Mutex::new(None),
         running: Default::default(),
         update_now: Default::default(),
+        check_now: Default::default(),
+        last_busy: Mutex::new(std::time::Instant::now()),
+        update: Default::default(),
         stop: Default::default(),
         browser: crate::browser::Browser::new(dir_for_browser),
     });
@@ -259,14 +267,19 @@ async fn session(sh: &Arc<Shared>, cfg: &Config) -> Result<Ended> {
                         let h = tokio::spawn(async move {
                             let r = execute(&sh2, *req).await;
                             sh2.running.lock().remove(&r.call_id);
+                            *sh2.last_busy.lock() = std::time::Instant::now();
+                            sh2.status.lock().running_tools = sh2.running.lock().len();
                             sh2.send(WorkerToServer::ToolResult(Box::new(r)));
                         });
                         sh.running.lock().insert(call_id, h.abort_handle());
+                        *sh.last_busy.lock() = std::time::Instant::now();
                         sh.status.lock().running_tools = sh.running.lock().len();
                     }
                     ServerToWorker::Cancel { call_id } => {
                         if let Some(h) = sh.running.lock().remove(&call_id) {
                             h.abort();
+                            *sh.last_busy.lock() = std::time::Instant::now();
+                            sh.status.lock().running_tools = sh.running.lock().len();
                             sh.send(WorkerToServer::ToolResult(Box::new(ToolResult { call_id, ok: false, text: "已取消".into(), ..Default::default() })));
                         }
                     }

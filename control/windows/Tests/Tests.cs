@@ -362,6 +362,19 @@ public class WorkerCliTests
         var idle = WorkerStatus.Parse("""{"version":"0.1.3","joined":false,"server":null,"name":null,"service":null,"running":false,"live":null,"data_dir":"d","has_gui":true}""");
         Assert.Null(idle.Service);
         Assert.Equal("还没有加入服务器", idle.Summary);
+        Assert.True(idle.AutoUpdate);
+    }
+
+    [Fact]
+    public void ParsesWorkerUpdate()
+    {
+        var s = WorkerStatus.Parse("""{"version":"0.1.7","joined":true,"auto_update":false,"install_kind":"windows_app","service":"user","running":true,"data_dir":"d","has_gui":true,"live":{"status":{"connected":true,"running_tools":1},"idle_secs":null,"update":{"state":"ready","latest":"0.1.8","error":"","kind":"windows_app"}}}""");
+        Assert.False(s.AutoUpdate);
+        Assert.Equal("windows_app", s.InstallKind);
+        Assert.Null(s.IdleSecs);
+        Assert.True(s.HasNewVersion);
+        Assert.False(s.UpdateBusy);
+        Assert.Equal("0.1.8", s.Latest);
     }
 
     [Fact]
