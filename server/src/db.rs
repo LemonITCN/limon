@@ -345,7 +345,8 @@ CREATE TABLE IF NOT EXISTS search_providers (
   last_ok_at INTEGER NOT NULL DEFAULT 0,
   last_error TEXT NOT NULL DEFAULT '',
   last_error_at INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  base_url TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS audit (
@@ -369,6 +370,9 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     };
     if !has("sessions", "web_search")? {
         c.execute_batch("ALTER TABLE sessions ADD COLUMN web_search INTEGER NOT NULL DEFAULT 1;")?;
+    }
+    if !has("search_providers", "base_url")? {
+        c.execute_batch("ALTER TABLE search_providers ADD COLUMN base_url TEXT NOT NULL DEFAULT '';")?;
     }
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS browser_credentials (

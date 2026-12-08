@@ -389,6 +389,8 @@ export interface SearchProvider {
   kind: string
   kind_label: string
   key_hint: string
+  /** SearXNG 的地址，其余服务商为空 */
+  base_url: string
   enabled: boolean
   sort: number
   last_ok_at: number
@@ -403,8 +405,8 @@ export interface SearchTest {
   results: { title: string; url: string; site: string; published: string; content: string }[]
 }
 export const searchProviders = () => get<{ providers: SearchProvider[]; kinds: { kind: string; label: string }[] }>('/admin/search')
-export const addSearchProvider = (p: { kind: string; name: string; api_key: string }) => post<{ id: string }>('/admin/search', p)
-export const updateSearchProvider = (id: string, p: { name?: string; api_key?: string; enabled?: boolean }) => put('/admin/search/' + id, p)
+export const addSearchProvider = (p: { kind: string; name: string; api_key: string; base_url?: string }) => post<{ id: string }>('/admin/search', p)
+export const updateSearchProvider = (id: string, p: { name?: string; api_key?: string; enabled?: boolean; base_url?: string }) => put('/admin/search/' + id, p)
 export const deleteSearchProvider = (id: string) => del('/admin/search/' + id)
 export const orderSearchProviders = (ids: string[]) => put('/admin/search/order', { ids })
 export const testSearchProvider = (id: string, query: string) => post<SearchTest>(`/admin/search/${id}/test`, { query }, { silent: true })

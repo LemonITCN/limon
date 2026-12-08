@@ -906,17 +906,20 @@ struct SearchInput {
     api_key: Option<String>,
     #[serde(default)]
     enabled: Option<bool>,
+    /// SearXNG 的地址
+    #[serde(default)]
+    base_url: Option<String>,
 }
 
 async fn search_add(State(st): State<St>, a: Admin, Json(p): Json<SearchInput>) -> ApiResult<Json<Value>> {
-    let id = crate::search::add(&st, p.name.as_deref().unwrap_or(""), &p.kind, p.api_key.as_deref().unwrap_or("")).await?;
+    let id = crate::search::add(&st, p.name.as_deref().unwrap_or(""), &p.kind, p.api_key.as_deref().unwrap_or(""), p.base_url.as_deref().unwrap_or("")).await?;
     crate::audit::log(&st, &a.user.username, "search_add", &id, &p.kind, String::new()).await;
     Ok(Json(json!({"id": id})))
 }
 
 async fn search_update(State(st): State<St>, a: Admin, Path(id): Path<String>, Json(p): Json<SearchInput>) -> ApiResult<Json<Value>> {
     let key_changed = p.api_key.as_deref().map(|k| !k.trim().is_empty()).unwrap_or(false);
-    crate::search::update(&st, &id, p.name, p.api_key, p.enabled).await?;
+    crate::search::update(&st, &id, p.name, p.api_key, p.enabled, p.base_url).await?;
     crate::audit::log(&st, &a.user.username, if key_changed { "search_update_key" } else { "search_update" }, &id, "", String::new()).await;
     Ok(Json(json!({})))
 }

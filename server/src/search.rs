@@ -1,4 +1,4 @@
-//! 联网搜索服务商：火山引擎联网搜索（Custom 版、Global 版）、博查 Web Search。
+//! 联网搜索服务商：火山引擎联网搜索（Custom 版、Global 版）、博查 Web Search、自建的 SearXNG。
 //!
 //! 管理员在后台添加多个服务商并排顺序，搜索时按顺序主备：前一个欠费、限流、超时、报错就自动换下一个。
 //! Key 加密存储（keys 的 "search:<id>" 域）。
@@ -9,13 +9,14 @@ use crate::state::{now_ms, St};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-pub const KINDS: [&str; 3] = ["volc_custom", "volc_global", "bocha"];
+pub const KINDS: [&str; 4] = ["volc_custom", "volc_global", "bocha", "searxng"];
 
 pub fn kind_label(k: &str) -> &'static str {
     match k {
         "volc_custom" => "火山引擎联网搜索（Custom 版）",
         "volc_global" => "火山引擎联网搜索（Global 版）",
         "bocha" => "博查 Web Search",
+        "searxng" => "SearXNG（自建）",
         _ => "未知",
     }
 }
@@ -63,6 +64,7 @@ struct Row {
     name: String,
     kind: String,
     key_enc: String,
+    base_url: String,
 }
 
 /// 有没有启用的搜索服务商。
@@ -74,8 +76,8 @@ async fn enabled_rows(st: &St, only: Option<String>) -> ApiResult<Vec<Row>> {
     Ok(st
         .db
         .call(move |c| {
-            let mut q = c.prepare("SELECT id, name, kind, api_key_enc FROM search_providers WHERE (?1 IS NULL AND enabled = 1) OR id = ?1 ORDER BY sort, created_at")?;
-            let v = q.query_map(params![only], |r| Ok(Row { id: r.get(0)?, name: r.get(1)?, kind: r.get(2)?, key_enc: r.get(3)? }))?.collect::<Result<Vec<_>, _>>()?;
+            let mut q = c.prepare("SELECT id, name, kind, api_key_enc, base_url FROM search_providers WHERE (?1 IS NULL AND enabled = 1) OR id = ?1 ORDER BY sort, created_at")?;
+            let v = q.query_map(params![only], |r| Ok(Row { id: r.get(0)?, name: r.get(1)?, kind: r.get(2)?, key_enc: r.get(3)?, base_url: r.get(4)? }))?.collect::<Result<Vec<_>, _>>()?;
             Ok(v)
         })
         .await?)
@@ -111,6 +113,7 @@ pub async fn search(st: &St, q: &Query, only: Option<&str>) -> Result<Outcome, S
             "volc_custom" => volc_custom(st, &key, q).await.map(|h| (h, vec![])),
             "volc_global" => volc_global(st, &key, q).await,
             "bocha" => bocha(st, &key, q).await.map(|h| (h, vec![])),
+            "searxng" => searxng(st, &r.base_url, &key, q).await,
             _ => Err("不支持的服务商类型".into()),
         };
         match res {
@@ -275,6 +278,99 @@ async fn bocha(st: &St, key: &str, q: &Query) -> Result<Vec<Hit>, String> {
     Ok(parse_bocha(&v))
 }
 
+/// 自建 SearXNG：GET <地址>/search?format=json。Key 选填，填了就放在 `Authorization: Bearer <Key>` 里（SearXNG 本身没有 Key，一般由前面的反向代理校验）。
+async fn searxng(st: &St, base: &str, key: &str, q: &Query) -> Result<(Vec<Hit>, Vec<&'static str>), String> {
+    let mut ignored = Vec::new();
+    // SearXNG 没有站点参数：只限一个站点时在搜索词后加 site:（必应、百度、谷歌等认这个写法），其余忽略
+    let mut query = q.query.clone();
+    match q.sites.as_slice() {
+        [] => {}
+        [one] => query = format!("{query} site:{one}"),
+        _ => ignored.push("多个站点限定"),
+    }
+    if !q.exclude.is_empty() {
+        ignored.push("排除站点");
+    }
+    let mut params: Vec<(&str, String)> = vec![("q", query), ("format", "json".into())];
+    if !q.freshness.is_empty() {
+        params.push(("time_range", q.freshness.clone()));
+    }
+    let mut req = st.http.get(format!("{}/search", base.trim_end_matches('/'))).query(&params).timeout(Duration::from_secs(30)); // 自建实例里个别引擎会拖到 20 秒
+    if !key.is_empty() {
+        req = req.bearer_auth(key);
+    }
+    let resp = req.send().await.map_err(|e| {
+        if e.is_timeout() {
+            "请求超时".to_string()
+        } else if e.is_connect() {
+            format!("连不上 {base}")
+        } else {
+            "请求搜索服务失败".to_string()
+        }
+    })?;
+    let status = resp.status().as_u16();
+    let text = resp.text().await.map_err(|_| "读取搜索结果失败".to_string())?;
+    match status {
+        200..=299 => {}
+        401 => return Err("Key 不对，被拒绝（401）".into()),
+        403 => return Err("被拒绝（403）：Key 不对，或 SearXNG 没开 JSON 格式（settings.yml 的 search.formats 要加上 json）".into()),
+        429 => return Err("请求太频繁，被 SearXNG 限流（429），可以在 settings.yml 关掉 server.limiter".into()),
+        _ => return Err(format!("搜索服务返回 {status}：{}", clip_chars(&text, 200))),
+    }
+    let v: Value = serde_json::from_str(&text).map_err(|_| format!("返回的不是 JSON，地址填对了吗？{}", clip_chars(&text, 120)))?;
+    let (mut hits, failed) = parse_searxng(&v);
+    if hits.is_empty() && !failed.is_empty() {
+        // 引擎全挂了：当失败处理，让后面的服务商接手
+        return Err(format!("各搜索引擎都没有返回结果（{}）", failed.join("，")));
+    }
+    hits.truncate(q.count.max(1));
+    Ok((hits, ignored))
+}
+
+/// 返回结果与失败的引擎（「引擎：原因」）。
+fn parse_searxng(v: &Value) -> (Vec<Hit>, Vec<String>) {
+    let s = |x: &Value, k: &str| x.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let hits = v
+        .get("results")
+        .and_then(|x| x.as_array())
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(|x| {
+            let url = s(x, "url");
+            let site = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string())).unwrap_or_default();
+            Hit { title: s(x, "title"), site, published: s(x, "publishedDate"), content: s(x, "content"), authority: String::new(), url }
+        })
+        .filter(|h| h.url.starts_with("http"))
+        .collect();
+    let failed = v
+        .get("unresponsive_engines")
+        .and_then(|x| x.as_array())
+        .map(|a| a.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| {
+            let p = e.as_array()?;
+            Some(format!("{}：{}", p.first()?.as_str()?, p.get(1).and_then(|r| r.as_str()).unwrap_or("失败")))
+        })
+        .collect();
+    (hits, failed)
+}
+
+/// 规范 SearXNG 地址：只要 http(s)://主机[:端口][/路径]，去掉末尾的 / 与 /search。
+pub fn normalize_base_url(u: &str) -> Result<String, String> {
+    let t = u.trim().trim_end_matches('/');
+    let t = t.strip_suffix("/search").unwrap_or(t).trim_end_matches('/');
+    let p = url::Url::parse(t).map_err(|_| "地址格式不对，要像 https://search.example.com".to_string())?;
+    if !matches!(p.scheme(), "http" | "https") || p.host_str().is_none() {
+        return Err("地址要以 http:// 或 https:// 开头".into());
+    }
+    if p.query().is_some() || p.fragment().is_some() {
+        return Err("地址里不要带 ? 或 # 后面的内容".into());
+    }
+    Ok(t.to_string())
+}
+
 fn parse_volc_custom(v: &Value) -> Vec<Hit> {
     let arr = v.pointer("/Result/WebResults").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let s = |x: &Value, k: &str| x.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -389,14 +485,14 @@ pub async fn list(st: &St) -> ApiResult<Vec<Value>> {
     Ok(st
         .db
         .call(|c| {
-            let mut q = c.prepare("SELECT id, name, kind, key_hint, enabled, sort, last_ok_at, last_error, last_error_at, created_at FROM search_providers ORDER BY sort, created_at")?;
+            let mut q = c.prepare("SELECT id, name, kind, key_hint, enabled, sort, last_ok_at, last_error, last_error_at, created_at, base_url FROM search_providers ORDER BY sort, created_at")?;
             let v = q
                 .query_map([], |r| {
                     let kind: String = r.get(2)?;
                     Ok(json!({
                         "id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "kind_label": kind_label(&kind), "kind": kind,
                         "key_hint": r.get::<_, String>(3)?, "enabled": r.get::<_, i64>(4)? != 0, "sort": r.get::<_, i64>(5)?,
-                        "last_ok_at": r.get::<_, i64>(6)?, "last_error": r.get::<_, String>(7)?, "last_error_at": r.get::<_, i64>(8)?, "created_at": r.get::<_, i64>(9)?,
+                        "last_ok_at": r.get::<_, i64>(6)?, "last_error": r.get::<_, String>(7)?, "last_error_at": r.get::<_, i64>(8)?, "created_at": r.get::<_, i64>(9)?, "base_url": r.get::<_, String>(10)?,
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -405,11 +501,13 @@ pub async fn list(st: &St) -> ApiResult<Vec<Value>> {
         .await?)
 }
 
-pub async fn add(st: &St, name: &str, kind: &str, key: &str) -> ApiResult<String> {
+pub async fn add(st: &St, name: &str, kind: &str, key: &str, base_url: &str) -> ApiResult<String> {
     if !KINDS.contains(&kind) {
         return Err(ApiErr::invalid("不支持的搜索服务类型"));
     }
-    if key.trim().is_empty() {
+    // SearXNG 要地址、Key 选填；其余服务商地址固定、Key 必填
+    let base_url = if kind == "searxng" { normalize_base_url(base_url).map_err(ApiErr::invalid)? } else { String::new() };
+    if key.trim().is_empty() && kind != "searxng" {
         return Err(ApiErr::invalid("请填写 API Key"));
     }
     let name = if name.trim().is_empty() { kind_label(kind).to_string() } else { crate::auth::clip(name, 40) };
@@ -419,18 +517,22 @@ pub async fn add(st: &St, name: &str, kind: &str, key: &str) -> ApiResult<String
     st.db
         .call(move |c| {
             let sort: i64 = c.query_row("SELECT COALESCE(MAX(sort), 0) + 1 FROM search_providers", [], |r| r.get(0))?;
-            c.execute("INSERT INTO search_providers(id, name, kind, api_key_enc, key_hint, enabled, sort, created_at) VALUES(?1,?2,?3,?4,?5,1,?6,?7)", params![id2, name, kind, enc, hint, sort, now])
+            c.execute("INSERT INTO search_providers(id, name, kind, api_key_enc, key_hint, enabled, sort, created_at, base_url) VALUES(?1,?2,?3,?4,?5,1,?6,?7,?8)", params![id2, name, kind, enc, hint, sort, now, base_url])
         })
         .await?;
     Ok(id)
 }
 
-pub async fn update(st: &St, id: &str, name: Option<String>, key: Option<String>, enabled: Option<bool>) -> ApiResult<()> {
-    let exists: Option<String> = {
+pub async fn update(st: &St, id: &str, name: Option<String>, key: Option<String>, enabled: Option<bool>, base_url: Option<String>) -> ApiResult<()> {
+    let kind: Option<String> = {
         let id = id.to_string();
-        st.db.call(move |c| c.query_row("SELECT id FROM search_providers WHERE id = ?1", params![id], |r| r.get(0)).optional()).await?
+        st.db.call(move |c| c.query_row("SELECT kind FROM search_providers WHERE id = ?1", params![id], |r| r.get(0)).optional()).await?
     };
-    exists.ok_or_else(|| ApiErr::not_found("搜索服务"))?;
+    let kind = kind.ok_or_else(|| ApiErr::not_found("搜索服务"))?;
+    let base_url = match base_url.filter(|u| !u.trim().is_empty()) {
+        Some(u) if kind == "searxng" => Some(normalize_base_url(&u).map_err(ApiErr::invalid)?),
+        _ => None,
+    };
     let enc = key.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(|k| (st.keys.seal(&format!("search:{id}"), k.as_bytes()), key_hint(k)));
     let name = name.map(|n| crate::auth::clip(&n, 40)).filter(|n| !n.is_empty());
     let id = id.to_string();
@@ -444,6 +546,9 @@ pub async fn update(st: &St, id: &str, name: Option<String>, key: Option<String>
             }
             if let Some(e) = enabled {
                 c.execute("UPDATE search_providers SET enabled = ?1 WHERE id = ?2", params![e as i64, id])?;
+            }
+            if let Some(u) = base_url {
+                c.execute("UPDATE search_providers SET base_url = ?1, last_error = '' WHERE id = ?2", params![u, id])?;
             }
             Ok(())
         })
@@ -474,7 +579,9 @@ pub async fn reorder(st: &St, ids: Vec<String>) -> ApiResult<()> {
 
 fn key_hint(k: &str) -> String {
     let k = k.trim();
-    if k.len() <= 8 || !k.is_ascii() {
+    if k.is_empty() {
+        String::new()
+    } else if k.len() <= 8 || !k.is_ascii() {
         "••••".into()
     } else {
         format!("{}••••{}", &k[..4], &k[k.len() - 4..])
@@ -523,6 +630,28 @@ mod tests {
         ]}}});
         let h = parse_bocha(&v);
         assert_eq!((h[0].content.as_str(), h[0].published.as_str()), ("片段", "2024-07-22T00:00:00+08:00"));
+    }
+
+    #[test]
+    fn parses_searxng() {
+        let v = json!({"query": "x", "results": [
+            {"url": "https://www.rust-lang.org/learn", "title": "Learn Rust", "content": "摘要", "engine": "bing", "publishedDate": null},
+            {"url": "javascript:alert(1)", "title": "坏的"}
+        ], "unresponsive_engines": [["baidu", "parsing error"], ["google", "timeout"]]});
+        let (h, failed) = parse_searxng(&v);
+        assert_eq!(h.len(), 1);
+        assert_eq!((h[0].site.as_str(), h[0].content.as_str(), h[0].published.as_str()), ("rust-lang.org", "摘要", ""));
+        assert_eq!(failed, vec!["baidu：parsing error", "google：timeout"]);
+    }
+
+    #[test]
+    fn searxng_url_normalized() {
+        assert_eq!(normalize_base_url(" https://s.example.com/search/ ").unwrap(), "https://s.example.com");
+        assert_eq!(normalize_base_url("http://10.0.0.2:8080/searx/").unwrap(), "http://10.0.0.2:8080/searx");
+        assert!(normalize_base_url("s.example.com").is_err());
+        assert!(normalize_base_url("ftp://s.example.com").is_err());
+        assert!(normalize_base_url("https://s.example.com/?q=1").is_err());
+        assert_eq!(key_hint(""), "");
     }
 
     #[test]

@@ -14,7 +14,9 @@ const KIND_TIPS: Record<string, string> = {
   volc_custom: '火山引擎控制台「联网搜索 → API Key 管理」创建。国内内容效果好、时延低，支持时间范围与站点限定，订阅套餐 Key 与按量 Key 都能用。',
   volc_global: '覆盖全球站点，适合搜海外、英文内容。只能用「按量后付费」的 Key；不支持时间范围与站点限定（会被忽略）。',
   bocha: '博查开放平台（open.bochaai.com）创建 API Key。国内内容，支持时间范围与站点限定，按次计费。',
+  searxng: '自己部署的 SearXNG 聚合搜索，免费。settings.yml 的 search.formats 要加上 json。支持时间范围；站点限定只支持一个站点，排除站点会被忽略。',
 }
+const KEY_TIP_SEARXNG = 'SearXNG 本身没有 Key。前面加了反向代理校验 Key 时填这里，请求会带上 Authorization: Bearer <Key>；没有就留空。Key 只保存在服务器，加密存储。'
 
 async function load() {
   loading.value = true
@@ -35,18 +37,19 @@ const kindOptions = computed(() => kinds.value.map((k) => ({ value: k.kind, labe
 const labelOf = (k: string) => kinds.value.find((x) => x.kind === k)?.label ?? k
 
 // ---------- 添加 ----------
-const add = reactive({ open: false, kind: 'volc_custom', name: '', key: '', busy: false })
+const add = reactive({ open: false, kind: 'volc_custom', name: '', key: '', url: '', busy: false })
+const addReady = computed(() => (add.kind === 'searxng' ? !!add.url.trim() : !!add.key.trim()))
 function openAdd() {
-  Object.assign(add, { open: true, kind: 'volc_custom', name: labelOf('volc_custom'), key: '', busy: false })
+  Object.assign(add, { open: true, kind: 'volc_custom', name: labelOf('volc_custom'), key: '', url: '', busy: false })
 }
 function onKind() {
   if (!add.name || kinds.value.some((k) => k.label === add.name)) add.name = labelOf(add.kind)
 }
 async function submitAdd() {
-  if (!add.key.trim()) return
+  if (!addReady.value) return
   add.busy = true
   try {
-    const r = await api.addSearchProvider({ kind: add.kind, name: add.name.trim(), api_key: add.key.trim() })
+    const r = await api.addSearchProvider({ kind: add.kind, name: add.name.trim(), api_key: add.key.trim(), base_url: add.kind === 'searxng' ? add.url.trim() : undefined })
     add.open = false
     add.key = ''
     await load()
@@ -60,15 +63,15 @@ async function submitAdd() {
 }
 
 // ---------- 改名 / 换 Key ----------
-const edit = reactive({ open: false, p: null as api.SearchProvider | null, name: '', key: '', busy: false })
+const edit = reactive({ open: false, p: null as api.SearchProvider | null, name: '', key: '', url: '', busy: false })
 function openEdit(p: api.SearchProvider) {
-  Object.assign(edit, { open: true, p, name: p.name, key: '', busy: false })
+  Object.assign(edit, { open: true, p, name: p.name, key: '', url: p.base_url, busy: false })
 }
 async function submitEdit() {
   if (!edit.p || !edit.name.trim()) return
   edit.busy = true
   try {
-    await api.updateSearchProvider(edit.p.id, { name: edit.name.trim(), api_key: edit.key.trim() })
+    await api.updateSearchProvider(edit.p.id, { name: edit.name.trim(), api_key: edit.key.trim(), base_url: edit.p.kind === 'searxng' ? edit.url.trim() : undefined })
     toast.success('已保存')
     edit.open = false
     edit.key = ''
@@ -164,11 +167,13 @@ async function runTest() {
             <a-tag :bordered="false">{{ p.kind_label }}</a-tag>
             <div class="spacer" />
             <a-button size="small" @click="test(p)"><Play :size="14" /><span>测试</span></a-button>
-            <a-button size="small" @click="openEdit(p)"><KeyRound :size="14" /><span>改名 / 换 Key</span></a-button>
+            <a-button size="small" @click="openEdit(p)"><KeyRound :size="14" /><span>{{ p.kind === 'searxng' ? '编辑' : '改名 / 换 Key' }}</span></a-button>
             <a-button size="small" danger aria-label="删除" @click="remove(p)"><Trash2 :size="14" /></a-button>
           </div>
           <div class="meta">
-            <span>Key <code class="mono">{{ p.key_hint }}</code></span>
+            <span v-if="p.base_url">地址 <code class="mono">{{ p.base_url }}</code></span>
+            <span v-if="p.key_hint">Key <code class="mono">{{ p.key_hint }}</code></span>
+            <span v-else-if="p.kind === 'searxng'">不带 Key</span>
             <span v-if="p.last_ok_at">最近成功 {{ ago(p.last_ok_at) }}</span>
             <span v-else>还没有成功搜索过</span>
           </div>
@@ -178,7 +183,7 @@ async function runTest() {
     </a-spin>
 
     <!-- 添加 -->
-    <a-modal v-model:open="add.open" title="添加搜索服务" ok-text="添加并测试" cancel-text="取消" :confirm-loading="add.busy" :ok-button-props="{ disabled: !add.key.trim() }" @ok="submitAdd">
+    <a-modal v-model:open="add.open" title="添加搜索服务" ok-text="添加并测试" cancel-text="取消" :confirm-loading="add.busy" :ok-button-props="{ disabled: !addReady }" @ok="submitAdd">
       <a-form layout="vertical">
         <a-form-item label="服务">
           <a-radio-group v-model:value="add.kind" class="kinds" @change="onKind">
@@ -190,7 +195,14 @@ async function runTest() {
         <a-form-item label="名字">
           <a-input v-model:value="add.name" :maxlength="40" />
         </a-form-item>
-        <a-form-item>
+        <a-form-item v-if="add.kind === 'searxng'" label="地址">
+          <a-input v-model:value="add.url" autocomplete="off" class="mono" placeholder="https://search.example.com" @press-enter="submitAdd" />
+        </a-form-item>
+        <a-form-item v-if="add.kind === 'searxng'">
+          <template #label>API Key（选填） <InfoTip :text="KEY_TIP_SEARXNG" /></template>
+          <a-input-password v-model:value="add.key" autocomplete="off" class="mono" @press-enter="submitAdd" />
+        </a-form-item>
+        <a-form-item v-else>
           <template #label>API Key <InfoTip text="Key 只保存在服务器，用主密钥加密存储；后台只显示前后 4 位，不会下发给 worker 与客户端。" /></template>
           <a-input-password v-model:value="add.key" autocomplete="off" class="mono" @press-enter="submitAdd" />
         </a-form-item>
@@ -202,6 +214,9 @@ async function runTest() {
       <a-form layout="vertical">
         <a-form-item label="名字">
           <a-input v-model:value="edit.name" :maxlength="40" />
+        </a-form-item>
+        <a-form-item v-if="edit.p?.kind === 'searxng'" label="地址">
+          <a-input v-model:value="edit.url" autocomplete="off" class="mono" placeholder="https://search.example.com" />
         </a-form-item>
         <a-form-item>
           <template #label>新的 API Key <InfoTip text="留空则不更换。" /></template>
