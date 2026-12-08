@@ -183,6 +183,12 @@ class ServerE2eTest {
         assertTrue(!s2.useMemory && !s2.contributeMemory)
         val s2p = api.patchSession(s2.id, useMemory = true) ?: api.session(s2.id)
         assertTrue(s2p.useMemory)
+        // 联网搜索：新会话默认开，可在创建时关、再 PATCH 打开
+        val sw = api.createSession(chat.ref, "full", emptyList(), emptyList(), webSearch = false)
+        assertTrue(!sw.webSearch)
+        val swp = api.patchSession(sw.id, webSearch = true) ?: api.session(sw.id)
+        assertTrue(swp.webSearch)
+        api.deleteSession(sw.id)
         // 翻页：before_seq
         val latest = api.messagesBefore(s.id, Long.MAX_VALUE, 1)
         assertEquals(1, latest.size)

@@ -2,7 +2,7 @@ import { webview } from '@kit.ArkWeb';
 import { app, SessionSink } from '../../model/AppModel';
 import { prefs } from '../../model/Prefs';
 import {
-  AgentDef, AttachmentInfo, ConfirmReq, FileRef, McpServer, PatchMemoryFlags, Message, ModelInfo, ModelRef, NewSessionReq, PatchDisabledMcp, PatchModel, PatchPermission,
+  AgentDef, AttachmentInfo, ConfirmReq, SecretAnswer, FileRef, McpServer, PatchMemoryFlags, PatchWebSearch, Message, ModelInfo, ModelRef, NewSessionReq, PatchDisabledMcp, PatchModel, PatchPermission,
   PatchTitle, PatchWorkers, SendMessageReq, Session, SessionEvent, UiAnswerReq, uiAnswerPath, UploadResp, WorkerInfo
 } from '../../model/Types';
 import { enc, errorText } from '../../core/Api';
@@ -18,6 +18,8 @@ import { FsBrowser } from './FsBrowser';
 import { askText, confirmDialog } from '../../components/Dialogs';
 import { leadingIcon } from '../main/Nav';
 import { viewer } from './ImageViewer';
+import { browser } from '../../browser/BrowserModel';
+import { BrowserChatBar } from '../../browser/BrowserView';
 
 /** 渲染器发来的消息（docs/renderer.md「网页 → 宿主」）。 */
 interface HostMsg {
@@ -31,6 +33,10 @@ interface HostMsg {
   atBottom?: boolean;
   /** uiAnswer：交互组件的作答内容（任意 JSON，原样转发给服务器） */
   value?: Object | null;
+  /** confirm：选项卡片的选择（once / session / always / deny 等），没有选项时不带 */
+  choice?: string;
+  /** secret：填写登录信息卡片的作答，原样作为 /secret 的请求体 */
+  answer?: SecretAnswer;
 }
 
 /** javaScriptProxy 注册的对象：window.limonHarmony.postMessage(json)。 */
@@ -128,6 +134,7 @@ export struct SessionView {
   @Local agentId: string = '';
   @Local useMemory: boolean = true;
   @Local contributeMemory: boolean = true;
+  @Local webSearch: boolean = true;
   @Local refs: FileRef[] = [];
   @Local deliverOn: boolean = false;
   @Local deliverWorker: string = '';
@@ -230,6 +237,7 @@ export struct SessionView {
     this.agentId = s.agent_id ?? '';
     this.useMemory = s.use_memory !== false;
     this.contributeMemory = s.contribute_memory !== false;
+    this.webSearch = s.web_search !== false;
     this.workers = s.workers;
     this.modelKey = s.model.provider_id + '|' + s.model.model_id;
     this.permission = s.permission;
@@ -452,7 +460,12 @@ export struct SessionView {
         this.openImage(m.id ?? '', m.name ?? '');
         break;
       case 'confirm':
-        this.confirm(m.id ?? '', m.approve === true);
+        this.confirm(m.id ?? '', m.approve === true, m.choice);
+        break;
+      case 'secret':
+        if (m.answer !== undefined && m.answer !== null) {
+          this.secret(m.answer);
+        }
         break;
       case 'uiAnswer':
         this.uiAnswer(m.id ?? '', m.value ?? null);
@@ -543,14 +556,30 @@ export struct SessionView {
     }
   }
 
-  private async confirm(id: string, approve: boolean): Promise<void> {
+  private async confirm(id: string, approve: boolean, choice?: string): Promise<void> {
     const api = app.api;
     if (api === null || this.sid.length === 0) {
       return;
     }
     try {
       const req: ConfirmReq = { confirm_id: id, approve: approve };
+      if (choice !== undefined && choice !== null && choice.length > 0) {
+        req.choice = choice;
+      }
       await api.post<Object>('/api/sessions/' + enc(this.sid) + '/confirm', req);
+    } catch (e) {
+      app.showError(e as Object);
+    }
+  }
+
+  /** 「填写登录信息」卡片提交（docs/worker-browser.md 3.4）。answer 含密码：只经内存转发，不写日志。 */
+  private async secret(answer: SecretAnswer): Promise<void> {
+    const api = app.api;
+    if (api === null || this.sid.length === 0) {
+      return;
+    }
+    try {
+      await api.post<Object>('/api/sessions/' + enc(this.sid) + '/secret', answer);
     } catch (e) {
       app.showError(e as Object);
     }
@@ -613,7 +642,8 @@ export struct SessionView {
       workers: this.computerAllowed() ? this.workers : [],
       disabled_mcp: this.disabledMcp,
       use_memory: this.useMemory,
-      contribute_memory: this.contributeMemory
+      contribute_memory: this.contributeMemory,
+      web_search: this.webSearch
     };
     if (this.agentId.length > 0) {
       req.agent_id = this.agentId;
@@ -760,6 +790,16 @@ export struct SessionView {
     return a === undefined || a.capabilities.computer;
   }
 
+  /** 服务器配了搜索服务、当前智能体允许联网时才显示联网搜索开关。 */
+  private webSearchShown(): boolean {
+    const me = app.me;
+    if (me === null || me.web_search_available !== true) {
+      return false;
+    }
+    const a = this.currentAgent();
+    return a === undefined || a.capabilities.web !== false;
+  }
+
   private memoryAllowed(): boolean {
     const a = this.currentAgent();
     return a === undefined || a.capabilities.memory;
@@ -774,6 +814,7 @@ export struct SessionView {
       this.workers = prefs.lastWorkers.filter((id: string) => app.workerById(id) !== undefined);
       this.useMemory = true;
       this.contributeMemory = true;
+      this.webSearch = true;
     } else {
       const m = a.model;
       if (m !== undefined && m !== null && app.modelOf(m.provider_id, m.model_id) !== undefined) {
@@ -818,6 +859,21 @@ export struct SessionView {
       } catch (e) {
         this.useMemory = oldU;
         this.contributeMemory = oldC;
+        app.showError(e as Object);
+      }
+    }
+  }
+
+  private async setWebSearch(v: boolean): Promise<void> {
+    const old = this.webSearch;
+    this.webSearch = v;
+    const api = app.api;
+    if (this.sid.length > 0 && api !== null) {
+      try {
+        const body: PatchWebSearch = { web_search: v };
+        await api.patch<Object>('/api/sessions/' + enc(this.sid), body);
+      } catch (e) {
+        this.webSearch = old;
         app.showError(e as Object);
       }
     }
@@ -964,6 +1020,9 @@ export struct SessionView {
 
   @Builder
   topActions() {
+    if (browser.enabled) {
+      IconButton({ d: Lucide.globe, onTap: () => { browser.open = true; } })
+    }
     IconButton({ d: Lucide.panelRight, onTap: () => this.openSettings() })
     if (this.session !== null) {
       IconButton({ d: Lucide.ellipsis })
@@ -1473,6 +1532,22 @@ export struct SessionView {
           .width('100%').height(40)
           .onClick(() => { this.setPermission(p.key); })
         }, (p: PermissionOption) => p.key + (p.key === this.permission))
+        if (this.webSearchShown()) {
+          Text('联网').fontSize(Type.sub).fontColor(theme.c.text2).width('100%').padding({ top: 12 })
+          Row({ space: 10 }) {
+            Text('联网搜索').fontSize(Type.body).fontColor(theme.c.text).layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.webSearch })
+              .selectedColor(theme.c.green)
+              .onChange((v: boolean) => {
+                if (v !== this.webSearch) {
+                  this.setWebSearch(v);
+                }
+              })
+          }
+          .width('100%').height(40)
+          Text('需要时上网搜索最新信息，回答会注明来源；关闭后你发来的网址仍可打开')
+            .fontSize(Type.small).fontColor(theme.c.text3).width('100%')
+        }
         Text('记忆').fontSize(Type.sub).fontColor(theme.c.text2).width('100%').padding({ top: 12 })
         Row({ space: 10 }) {
           Text('使用记忆').fontSize(Type.body).fontColor(theme.c.text).layoutWeight(1)
@@ -1564,6 +1639,7 @@ export struct SessionView {
         onLeading: () => { app.toggleSidebar(); },
         onTitle: () => { this.rename(); }
       })
+      BrowserChatBar()
       Row() {
         Column() {
           Stack() {

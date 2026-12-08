@@ -43,11 +43,12 @@ impl SettingsPage {
             let prefs = app::req("GET", "/api/me/notify-prefs", None).await.unwrap_or(Value::Null);
             let mcps = app::req("GET", "/api/mcp", None).await.unwrap_or(Value::Null);
             let info = app::req("GET", "/api/info", None).await.unwrap_or(Value::Null);
-            me.render(&m, &tokens, &prefs, &mcps, &info);
+            let creds = app::req("GET", "/api/me/credentials", None).await.unwrap_or(Value::Null);
+            me.render(&m, &tokens, &prefs, &mcps, &info, &creds);
         });
     }
 
-    fn render(self: &Rc<Self>, me_v: &Value, tokens: &Value, prefs: &Value, mcps: &Value, info: &Value) {
+    fn render(self: &Rc<Self>, me_v: &Value, tokens: &Value, prefs: &Value, mcps: &Value, info: &Value, creds: &Value) {
         let page = adw::PreferencesPage::new();
         let user = &me_v["user"];
         let sec = &me_v["security"];
@@ -293,6 +294,106 @@ impl SettingsPage {
             gn.add(&r);
         }
         page.add(&gn);
+
+        // ---- 内置浏览器（docs/browser.md 1）：开关存设备本地，改了报给服务器 ----
+        let gw = adw::PreferencesGroup::new();
+        gw.set_title("内置浏览器");
+        let bsw = adw::SwitchRow::new();
+        bsw.set_title("内置浏览器");
+        bsw.set_active(!app().cfg.borrow().browser_off);
+        bsw.connect_active_notify(|r| {
+            let a = app();
+            a.cfg.borrow_mut().browser_off = !r.is_active();
+            a.save_cfg();
+            crate::browser::report();
+        });
+        gw.add(&bsw);
+        let clr = adw::ActionRow::new();
+        clr.set_title("清除内置浏览器数据");
+        clr.set_subtitle("Cookie、缓存与网站登录状态");
+        let cb = gtk::Button::with_label("清除");
+        cb.set_valign(gtk::Align::Center);
+        cb.add_css_class("destructive-action");
+        cb.connect_clicked(|_| {
+            let d = adw::AlertDialog::new(Some("清除内置浏览器数据？"), Some("内置浏览器里登录过的网站都需要重新登录。"));
+            d.add_responses(&[("cancel", "取消"), ("clear", "清除")]);
+            d.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
+            d.set_close_response("cancel");
+            d.connect_response(None, |_, r| {
+                if r == "clear" {
+                    crate::browser::clear_data(|ok| toast(if ok { "已清除" } else { "清除失败" }));
+                }
+            });
+            d.present(Some(&app().win));
+        });
+        clr.add_suffix(&cb);
+        gw.add(&clr);
+        let sites = adw::ExpanderRow::new();
+        sites.set_title("已允许的网站");
+        let list = app().cfg.borrow().browser_sites.clone();
+        sites.set_subtitle(&if list.is_empty() { "没有".to_string() } else { format!("{} 个", list.len()) });
+        sites.set_enable_expansion(!list.is_empty());
+        for site in list {
+            let r = adw::ActionRow::new();
+            r.set_title(&mcp::glib_escape(&site));
+            let del = icons::button("trash", "删除");
+            let (rr, ex) = (r.clone(), sites.clone());
+            del.connect_clicked(move |_| {
+                let a = app();
+                let left = {
+                    let mut c = a.cfg.borrow_mut();
+                    c.browser_sites.retain(|x| x != &site);
+                    c.browser_sites.len()
+                };
+                a.save_cfg();
+                ex.remove(&rr);
+                ex.set_subtitle(&if left == 0 { "没有".to_string() } else { format!("{left} 个") });
+                if left == 0 {
+                    ex.set_enable_expansion(false);
+                }
+            });
+            r.add_suffix(&del);
+            sites.add_row(&r);
+        }
+        gw.add(&sites);
+        page.add(&gw);
+
+        // ---- 已保存的网站密码（docs/worker-browser.md 3.5）：worker 浏览器填登录信息时保存的账号 ----
+        let gc = adw::PreferencesGroup::new();
+        gc.set_title("已保存的网站密码");
+        let list = creds.as_array().cloned().unwrap_or_default();
+        if list.is_empty() {
+            let r = adw::ActionRow::new();
+            r.set_title("还没有");
+            gc.add(&r);
+        }
+        for c in list {
+            let r = adw::ActionRow::new();
+            r.set_title(&mcp::glib_escape(&s(&c, "origin")));
+            let used = util::fmt_time(i(&c, "last_used_at"));
+            let sub = if used.is_empty() { s(&c, "username") } else { format!("{} · 上次使用 {used}", s(&c, "username")) };
+            r.set_subtitle(&mcp::glib_escape(&sub));
+            r.add_prefix(&LIcon::new("lock", 20));
+            let del = icons::button("trash", "删除");
+            let (id, what, sp) = (s(&c, "id"), format!("{} · {}", s(&c, "origin"), s(&c, "username")), self.clone());
+            del.connect_clicked(move |_| {
+                let d = adw::AlertDialog::new(Some("删除这个密码？"), Some(what.as_str()));
+                d.add_responses(&[("cancel", "取消"), ("del", "删除")]);
+                d.set_response_appearance("del", adw::ResponseAppearance::Destructive);
+                d.set_close_response("cancel");
+                let (id, sp) = (id.clone(), sp.clone());
+                d.connect_response(None, move |_, rsp| {
+                    if rsp == "del" {
+                        let sp = sp.clone();
+                        call("DELETE", format!("/api/me/credentials/{}", crate::net::encode_query(&id)), None, move |_| sp.reload());
+                    }
+                });
+                d.present(Some(&app().win));
+            });
+            r.add_suffix(&del);
+            gc.add(&r);
+        }
+        page.add(&gc);
 
         // ---- 外观 ----
         let ga = adw::PreferencesGroup::new();

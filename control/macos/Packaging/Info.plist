@@ -42,5 +42,10 @@
 	<string>用触控 ID 解锁 Limon。</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© LemonIT · MIT License</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

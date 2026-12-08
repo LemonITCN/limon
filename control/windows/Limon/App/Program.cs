@@ -80,6 +80,12 @@ internal static class Program
             }
             catch (Exception e) { bad.Add($"柠檬宝宝 {px}（{Mascot.FilePath(px)}）：{e.Message}"); }
         }
+        // 内置浏览器的注入脚本（control/shared/browser/agent.js，嵌入资源）
+        try
+        {
+            if (!BrowserPanel.AgentScript.Contains("__limonAgent")) bad.Add("内置浏览器注入脚本内容不对");
+        }
+        catch (Exception e) { bad.Add("内置浏览器注入脚本：" + e.Message); }
         try { LimonClientMethods.CoreVersion(); } catch (Exception e) { bad.Add("内核：" + (e.InnerException ?? e).Message); }
         foreach (var b in bad) Console.Error.WriteLine(b);
         Console.WriteLine(bad.Count == 0 ? "selftest ok" : $"selftest 失败 {bad.Count} 项");

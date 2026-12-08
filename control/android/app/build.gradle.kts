@@ -165,6 +165,16 @@ val syncRenderer by tasks.registering {
     }
 }
 
+// 内置浏览器的页面注入脚本（docs/browser.md 5）：原样从 control/shared/browser/agent.js 复制到生成的 assets/browser/agent.js
+val browserAssets = layout.buildDirectory.dir("generated/browser-assets")
+val syncBrowserAgent by tasks.registering(Copy::class) {
+    description = "复制 control/shared/browser/agent.js 到 assets/browser/"
+    group = "limon"
+    from(repoRoot.resolve("control/shared/browser/agent.js"))
+    into(browserAssets.map { it.dir("browser") })
+    doFirst { require(repoRoot.resolve("control/shared/browser/agent.js").isFile) { "找不到 control/shared/browser/agent.js" } }
+}
+
 // ---------------- 签名 ----------------
 // 发布包必须用正式签名（永不更换），从环境变量读：
 //   LIMON_ANDROID_KEYSTORE（keystore 文件路径）或 LIMON_ANDROID_KEYSTORE_BASE64（keystore 的 base64）
@@ -245,6 +255,7 @@ android {
     }
 
     sourceSets["main"].java.srcDir(if (skipRust) "src/nocore/java" else "src/core/java")
+    sourceSets["main"].assets.srcDir(browserAssets)
     if (!skipRust) {
         sourceSets["main"].jniLibs.srcDir(rustJniLibs)
         sourceSets["main"].java.srcDir(generateUniffiKotlin.map { uniffiKotlinDir.get() })
@@ -298,7 +309,7 @@ kotlin {
 }
 
 tasks.named("preBuild") {
-    dependsOn(syncRenderer)
+    dependsOn(syncRenderer, syncBrowserAgent)
     if (!skipRust) dependsOn(copyRustCore, generateUniffiKotlin)
 }
 

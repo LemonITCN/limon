@@ -68,6 +68,11 @@
     <None Include="..\..\..\assets\brand\limon-mascot-*.png" Link="Resources\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- 内置浏览器的页面注入脚本（docs/browser.md 5）：直接引用共享源文件编进 exe（嵌入资源），不复制、不改 -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\shared\browser\agent.js" Link="Resources\agent.js" LogicalName="Limon.Browser.agent.js" />
+  </ItemGroup>
+
   <Target Name="CheckGeneratedBindings" BeforeTargets="CoreCompile">
     <Error Condition="!Exists('$(MSBuildProjectDirectory)\Core\Generated\limon_client.cs')"
            Text="缺少内核绑定 Core/Generated/limon_client.cs，请先运行 scripts/build-windows.sh（或 scripts/build-windows.sh --check）" />

@@ -43,8 +43,10 @@ import cn.lemonit.limon.app.UpdateState
 import cn.lemonit.limon.backend.Core
 import cn.lemonit.limon.data.McpServer
 import cn.lemonit.limon.data.NotifyPrefs
+import cn.lemonit.limon.data.SavedCredential
 import cn.lemonit.limon.data.TokenInfo
 import cn.lemonit.limon.ui.components.ConfirmDialog
+import cn.lemonit.limon.ui.components.EmptyState
 import cn.lemonit.limon.ui.components.ErrorBar
 import cn.lemonit.limon.ui.components.Field
 import cn.lemonit.limon.ui.components.FieldLabel
@@ -110,6 +112,10 @@ fun SettingsScreen(app: AppModel, nav: Navigator) {
                 ListRow("通知", icon = Lucide.Bell, chevron = true, onClick = { nav.push(Route.NotifyPrefs) })
                 RowDivider(48.dp)
                 ListRow("外观", icon = Lucide.Palette, value = themeLabel(settings.theme), chevron = true, onClick = { nav.push(Route.Appearance) })
+                RowDivider(48.dp)
+                ListRow("内置浏览器", icon = Lucide.Globe, value = if (settings.browserEnabled) "已开启" else "已关闭", chevron = true, onClick = { nav.push(Route.BrowserSettings) })
+                RowDivider(48.dp)
+                ListRow("已保存的网站密码", icon = Lucide.KeyRound, chevron = true, onClick = { nav.push(Route.SavedPasswords) })
                 RowDivider(48.dp)
                 ListRow("关于", icon = Lucide.Info, chevron = true, onClick = { nav.push(Route.About) }, trailing = {
                     if (update is UpdateState.Available) Tag("有新版本", color = Limon.colors.accent)
@@ -225,6 +231,55 @@ fun DevicesScreen(app: AppModel, onBack: (() -> Unit)?) {
             val api = app.api ?: return@ConfirmDialog
             scope.launch { runCatching { api.revokeToken(t.id) }.onFailure { error = app.handle(it) }; load() }
         }, onDismiss = { revoking = null }, danger = true)
+    }
+}
+
+/** 已保存的网站密码：worker 内置浏览器「填写登录信息」时保存的账号（docs/worker-browser.md 3.5），只能查看和删除。 */
+@Composable
+fun SavedPasswordsScreen(app: AppModel, onBack: (() -> Unit)?) {
+    val list = remember { mutableStateListOf<SavedCredential>() }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<SavedCredential?>(null) }
+    val scope = rememberCoroutineScope()
+    suspend fun load() {
+        val api = app.api ?: return
+        runCatching { api.credentials() }.onSuccess { list.clear(); list.addAll(it); error = null }.onFailure { error = app.handle(it) }
+        loading = false
+    }
+    LaunchedEffect(Unit) { load() }
+    Column(Modifier.fillMaxSize()) {
+        TopBar("已保存的网站密码", onBack = onBack)
+        error?.let { ErrorBar(it, Modifier.padding(16.dp)) }
+        if (loading) {
+            LoadingBox()
+            return@Column
+        }
+        if (list.isEmpty()) {
+            EmptyState("没有保存的网站密码")
+            return@Column
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
+            Section {
+                list.forEachIndexed { i, c ->
+                    if (i > 0) RowDivider(48.dp)
+                    ListRow(
+                        c.origin,
+                        icon = Lucide.Globe,
+                        subtitle = listOf(c.username, if (c.lastUsedAt > 0) "上次使用 " + TimeFormat.short(c.lastUsedAt) else "").filter { it.isNotBlank() }.joinToString(" · "),
+                        trailing = {
+                            IconBtn(Lucide.Trash2, "删除", { deleting = c }, tint = Limon.colors.text2, size = 32.dp, iconSize = 18.dp)
+                        },
+                    )
+                }
+            }
+        }
+    }
+    deleting?.let { c ->
+        ConfirmDialog("删除「${c.origin}」的密码？", c.username.ifBlank { null }, "删除", onConfirm = {
+            val api = app.api ?: return@ConfirmDialog
+            scope.launch { runCatching { api.deleteCredential(c.id) }.onFailure { error = app.handle(it) }; load() }
+        }, onDismiss = { deleting = null }, danger = true)
     }
 }
 

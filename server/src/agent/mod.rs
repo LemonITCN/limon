@@ -3,6 +3,8 @@
 mod files;
 mod prompt;
 pub mod tools;
+pub mod web;
+pub mod browser;
 pub mod ui;
 
 use crate::db::params;
@@ -56,6 +58,8 @@ async fn to_openai(st: &St, history: &[Message], vision: bool, skills: &[crate::
             }
         }
     }
+    // 浏览器结果（页面快照很长）只有最近几条发全文
+    let recent_browser: HashSet<String> = history.iter().rev().filter(|m| m.role == MsgRole::Tool && m.tool_name.starts_with(browser::PREFIX)).take(browser::KEEP_FULL).map(|m| m.tool_call_id.clone()).collect();
     let image_part = |data: &[u8], mime: &str| json!({"type": "image_url", "image_url": {"url": format!("data:{mime};base64,{}", limon_crypto::b64(data))}});
     let mut out: Vec<Value> = Vec::new();
     let mut pending_images: Vec<Value> = Vec::new();
@@ -148,7 +152,7 @@ async fn to_openai(st: &St, history: &[Message], vision: bool, skills: &[crate::
                 } else {
                     continue; // 孤立的工具结果
                 }
-                let mut text = m.text.clone();
+                let mut text = if m.tool_name.starts_with(browser::PREFIX) && !recent_browser.contains(&m.tool_call_id) { browser::shorten_old(&m.text) } else { m.text.clone() };
                 for a in &m.attachments {
                     if vision && recent.contains(&a.id) {
                         if let Some(d) = crate::sessions::read_attachment(st, &a.id).await {
@@ -287,6 +291,8 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
         worker_mcp.extend(crate::mcp::worker_records(st, &w.id).await.map_err(|e| anyhow!(e.message))?);
     }
     let can_draw = st.settings.read().default_image_model.is_some();
+    let is_task_run = s.source == "task" || st.runs.lock().get(session_id).map(|r| r.task_run_id.is_some()).unwrap_or(false);
+    let web_search = caps.web && s.web_search && crate::search::available(st).await;
     let ctx = tools::ExecCtx {
         st,
         session_id,
@@ -312,6 +318,15 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
             return Ok(());
         }
         // 每步重建工具与提示词（引用的 worker、MCP 状态、记忆可能变了）
+        // 内置浏览器：最后发消息的设备开着浏览器且在线（docs/browser.md 4.1）
+        let browser_token = if caps.web && !is_task_run { browser::device(st, session_id).await } else { None };
+        // worker 浏览器：引用的、在线的、开着浏览器的 worker（docs/worker-browser.md）
+        let browser_workers: Vec<String> = if caps.web && caps.computer {
+            let wb = st.worker_browser.read();
+            referenced.iter().filter(|id| st.worker_online(id) && wb.get(*id).map(|b| b.enabled).unwrap_or(false)).cloned().collect()
+        } else {
+            vec![]
+        };
         let mut reg = tools::build(
             st,
             &tools::BuildInput {
@@ -325,6 +340,9 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
                 skills: &skills,
                 memory_read,
                 memory_write,
+                web_search,
+                browser_token: browser_token.clone(),
+                browser_workers: &browser_workers,
             },
         );
         let memory_index = if memory_read {
@@ -345,6 +363,10 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
                 .map(|r| (reg.labels.get(r.worker_id.as_deref().unwrap_or("")).cloned().unwrap_or_default(), r.config.name.clone(), String::new()))
                 .collect(),
             can_draw: can_draw && caps.draw,
+            web_search,
+            web_fetch: caps.web,
+            browser: browser_token.is_some(),
+            worker_browser: !browser_workers.is_empty(),
             vision,
             computer: caps.computer,
             global_instructions: &global_instr,

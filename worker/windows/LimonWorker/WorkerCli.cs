@@ -157,7 +157,12 @@ internal static class WorkerCli
         try { resp = await Http.SendAsync(req); }
         catch (Exception) { throw new Exception("worker 服务没有在运行"); }
         var text = await resp.Content.ReadAsStringAsync();
-        if (!resp.IsSuccessStatusCode) throw new Exception($"worker 服务返回 {(int)resp.StatusCode}");
+        if (!resp.IsSuccessStatusCode)
+        {
+            // 出错时控制接口回 {error}，有就显示它
+            var msg = Json.TryParse(text, out var ev) && ev is JObj eo ? eo.Str("error") : "";
+            throw new Exception(msg.Length > 0 ? msg : $"worker 服务返回 {(int)resp.StatusCode}");
+        }
         return Json.TryParse(text, out var v) ? v : null;
     }
 
@@ -173,6 +178,20 @@ internal static class WorkerCli
         if (r.Ok && Json.TryParse(r.Out, out var v) && v is JArr arr) return arr.Objs().ToList();
         return new List<JObj>();
     }
+
+    // ---------- 内置浏览器（docs/worker-browser.md；服务运行时走控制接口） ----------
+
+    /// <summary>{status:{enabled, engine, headed, can_show, running}, always_sites, profile_dir}；服务没运行时抛异常</summary>
+    public static async Task<JObj> Browser(string dataDir) => await Call(dataDir, HttpMethod.Get, "/browser") as JObj ?? new JObj();
+
+    /// <summary>改「允许 AI 使用浏览器」/「显示浏览器窗口」：body 只带要改的 enabled、headed</summary>
+    public static async Task<JObj> BrowserSet(string dataDir, JObj body) => await Call(dataDir, HttpMethod.Put, "/browser", body) as JObj ?? new JObj();
+
+    /// <summary>从「一直允许的网站」里删掉一个</summary>
+    public static async Task<JObj> BrowserRemoveSite(string dataDir, string site) => await Call(dataDir, HttpMethod.Delete, "/browser/sites/" + Uri.EscapeDataString(site)) as JObj ?? new JObj();
+
+    /// <summary>清除浏览器数据（Cookie、缓存、登录状态）</summary>
+    public static Task BrowserClear(string dataDir) => Call(dataDir, HttpMethod.Post, "/browser/clear");
 
     /// <summary>编辑：服务运行时 PUT 控制接口（整体替换）；没运行时用 mcp edit（记为待同步）</summary>
     public static async Task McpUpdate(string dataDir, string id, JObj input)

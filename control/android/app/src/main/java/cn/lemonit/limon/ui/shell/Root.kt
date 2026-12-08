@@ -26,6 +26,11 @@ import cn.lemonit.limon.app.AppModel
 import cn.lemonit.limon.app.Navigator
 import cn.lemonit.limon.app.Phase
 import cn.lemonit.limon.app.UpdateState
+import cn.lemonit.limon.browser.BrowserLayer
+import cn.lemonit.limon.browser.BrowserManager
+import cn.lemonit.limon.browser.LocalBrowser
+import cn.lemonit.limon.browser.blockTouchesBelow
+import androidx.compose.ui.zIndex
 import cn.lemonit.limon.ui.chat.LocalRendererHost
 import cn.lemonit.limon.ui.chat.RendererHost
 import cn.lemonit.limon.ui.components.LDialog
@@ -45,7 +50,7 @@ import kotlinx.coroutines.launch
 
 /** 整个界面的根：按 [Phase] 显示登录、改密码、解锁或主界面。 */
 @Composable
-fun LimonRoot(app: AppModel, nav: Navigator, rendererHost: RendererHost?, toaster: Toaster = remember { Toaster() }) {
+fun LimonRoot(app: AppModel, nav: Navigator, rendererHost: RendererHost?, toaster: Toaster = remember { Toaster() }, browser: BrowserManager? = null) {
     val phase by app.phase.collectAsState()
     val settings by app.settings.collectAsState()
     val dark = when (settings.theme) {
@@ -55,7 +60,7 @@ fun LimonRoot(app: AppModel, nav: Navigator, rendererHost: RendererHost?, toaste
     }
     LaunchedEffect(phase) { if (phase == Phase.Login) nav.reset() }
     LimonTheme(dark) {
-        CompositionLocalProvider(LocalToaster provides toaster, LocalRendererHost provides rendererHost) {
+        CompositionLocalProvider(LocalToaster provides toaster, LocalRendererHost provides rendererHost, LocalBrowser provides browser) {
             Box(Modifier.fillMaxSize().background(Limon.colors.bg)) {
                 when (phase) {
                     Phase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LimonMascot(96.dp) }
@@ -63,7 +68,11 @@ fun LimonRoot(app: AppModel, nav: Navigator, rendererHost: RendererHost?, toaste
                     Phase.ChangePassword -> ChangePasswordScreen(app, forced = true, onDone = { app.passwordChanged() })
                     Phase.Locked -> UnlockScreen(app)
                     Phase.Ready -> {
-                        MainShell(app, nav)
+                        // 内置浏览器关着时垫在主界面下面（仍挂在窗口上，AI 能在后面操作、截图），打开时提到最上层
+                        Box(Modifier.fillMaxSize().zIndex(1f).blockTouchesBelow()) { MainShell(app, nav) }
+                        if (browser != null && (browser.pageOpen || browser.tabs.isNotEmpty())) {
+                            BrowserLayer(browser, Modifier.fillMaxSize().zIndex(if (browser.pageOpen) 2f else 0f))
+                        }
                         UpdatePrompt(app)
                     }
                 }

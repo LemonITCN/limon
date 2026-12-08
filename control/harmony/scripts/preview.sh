@@ -1,6 +1,6 @@
 #!/bin/bash
 # 用 DevEco 自带的预览器（Previewer）给界面截图：构建预览包（临时把 preview/Gallery 加进 main_pages），
-# 跑预览器显示 Gallery 页（示例数据，每 2.5 秒换一个场景（共 19 个）），把推来的每一帧存到输出目录。
+# 跑预览器显示 Gallery 页（示例数据，每 2.5 秒换一个场景（共 20 个）），把推来的每一帧存到输出目录。
 #   scripts/preview.sh [phone|tablet] [输出目录]
 # 预览器里没有内核与网页组件，对话区是空白；只看原生界面的布局。
 set -euo pipefail

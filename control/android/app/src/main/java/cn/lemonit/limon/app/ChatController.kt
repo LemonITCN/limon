@@ -25,6 +25,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
@@ -84,6 +85,9 @@ class ChatController(
     /** 新会话的「无痕」：不用也不贡献记忆 */
     var draftIncognito by mutableStateOf(false)
 
+    /** 新会话的「联网搜索」（默认开） */
+    var draftWebSearch by mutableStateOf(true)
+
     /** 引用的 worker 上的文件 / 文件夹（发送时作为 refs） */
     val refs = mutableStateListOf<FileRef>()
 
@@ -140,6 +144,9 @@ class ChatController(
     val memoryAllowed: Boolean get() = agent()?.capabilities?.memory ?: true
     val useMemory: Boolean get() = memoryAllowed && (session?.useMemory ?: !draftIncognito)
     val contributeMemory: Boolean get() = memoryAllowed && (session?.contributeMemory ?: !draftIncognito)
+    /** 「联网搜索」开关只在服务器配了搜索服务、且智能体没关联网能力时显示 */
+    val webSearchShown: Boolean get() = (app.me.value?.webSearchAvailable ?: false) && (agent()?.capabilities?.web ?: true)
+    val webSearch: Boolean get() = if (sessionId != null) session?.webSearch ?: true else draftWebSearch
 
     /** 实际要「同时存到」的电脑（有附件且引用了 worker 时才有） */
     val effectiveDeliver: String? get() =
@@ -171,6 +178,12 @@ class ChatController(
         val id = sessionId ?: return
         session = session?.copy(useMemory = on)
         patch { it.patchSession(id, useMemory = on) }
+    }
+
+    fun setWebSearch(on: Boolean) {
+        val id = sessionId ?: run { draftWebSearch = on; return }
+        session = session?.copy(webSearch = on)
+        patch { it.patchSession(id, webSearch = on) }
     }
 
     fun setContributeMemory(on: Boolean) {
@@ -334,7 +347,13 @@ class ChatController(
             "openImage" -> viewer = o.str("id") to o.str("name")
             "confirm" -> if (id != null) {
                 val approve = (o["approve"] as? JsonPrimitive)?.booleanOrNull ?: false
-                app.scope.launch { runCatching { api.confirm(id, o.str("id"), approve) }.onFailure { error = app.handle(it) } }
+                val choice = (o["choice"] as? JsonPrimitive)?.contentOrNull
+                app.scope.launch { runCatching { api.confirm(id, o.str("id"), approve, choice) }.onFailure { error = app.handle(it) } }
+            }
+            // 填写登录信息卡片：answer 原样提交（含密码，不记日志、不落盘）
+            "secret" -> if (id != null) {
+                val answer = o["answer"] as? JsonObject ?: return
+                app.scope.launch { runCatching { api.submitSecret(id, answer) }.onFailure { error = app.handle(it) } }
             }
             "uiAnswer" -> {
                 val (uiId, value) = parseUiAnswer(o) ?: return
@@ -402,6 +421,7 @@ class ChatController(
                     val s = api.createSession(
                         m, draftPermission, draftWorkers.toList(), draftDisabledMcp.toList(),
                         agentId = draftAgentId, useMemory = useMemory, contributeMemory = contributeMemory,
+                        webSearch = draftWebSearch,
                     )
                     id = s.id
                     session = s

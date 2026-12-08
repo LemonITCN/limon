@@ -43,6 +43,9 @@ internal static class AppInfo
 
     public static string WebViewDir => IOPath.Combine(LocalDir, "WebView2");
 
+    /// <summary>内置浏览器的独立配置（Cookie、缓存、登录态），与对话区的 WebView2 数据分开</summary>
+    public static string BrowserProfileDir => IOPath.Combine(LocalDir, "BrowserProfile");
+
     public static string ClientName => "windows/" + Version;
 
     public static void EnsureDirs()

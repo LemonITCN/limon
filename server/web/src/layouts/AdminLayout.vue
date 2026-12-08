@@ -21,6 +21,7 @@ import {
   Server,
   Settings,
   Sparkles,
+  Globe,
   Sun,
   SunMoon,
   UserRound,
@@ -49,6 +50,7 @@ const menuItems = [
       { key: '/admin/agents', icon: icon(Bot), label: '智能体' },
       { key: '/admin/skills', icon: icon(BookOpen), label: 'Skills' },
       { key: '/admin/providers', icon: icon(Sparkles), label: '模型供应商' },
+      { key: '/admin/search', icon: icon(Globe), label: '联网搜索' },
     ],
   },
   {

@@ -51,6 +51,16 @@ export interface SessionSink {
   onReconnected: () => void;
 }
 
+/** 内置浏览器（browser/BrowserModel.ets）挂进来的回调：免得两个模块互相导入。 */
+export interface BrowserHook {
+  /** 事件流上的 browser_call / browser_cancel（原始 JSON） */
+  onMessage: (type: string, json: string) => void;
+  /** 登录后、每次连上事件流：上报本机开关 */
+  onConnected: () => void;
+  /** 退出登录：清掉内存里的授权 */
+  onSignedOut: () => void;
+}
+
 export class Toast {
   text: string;
   error: boolean;
@@ -109,6 +119,7 @@ export class AppModel {
   private sink: SessionSink | null = null;
   private toastSeq: number = 0;
   private wasConnected: boolean = false;
+  browserHook: BrowserHook | null = null;
 
   // ---------------- 布局 ----------------
 
@@ -290,6 +301,9 @@ export class AppModel {
     }
     this.connect();
     this.loadAll();
+    if (this.browserHook !== null) {
+      this.browserHook.onConnected();
+    }
     if (prefs.systemNotify) {
       Notifier.requestPermission();
     }
@@ -357,6 +371,9 @@ export class AppModel {
     if (prefs.bioAlias.length > 0) {
       deleteBiometricKey(prefs.bioAlias);
       prefs.setBio('', '');
+    }
+    if (this.browserHook !== null) {
+      this.browserHook.onSignedOut();
     }
     this.me = null;
     this.sessions = [];
@@ -608,6 +625,9 @@ export class AppModel {
         }
       }
       this.wasConnected = true;
+      if (this.browserHook !== null) {
+        this.browserHook.onConnected();
+      }
     }
   }
 
@@ -653,6 +673,12 @@ export class AppModel {
       case 'notification':
         if (m.notification !== undefined) {
           this.onNotification(m.notification);
+        }
+        break;
+      case 'browser_call':
+      case 'browser_cancel':
+        if (this.browserHook !== null) {
+          this.browserHook.onMessage(m.type, json);
         }
         break;
       default:

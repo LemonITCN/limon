@@ -38,10 +38,14 @@
 | GET | `/api/me/tokens` | 登录的设备列表（`current` 标出本机） |
 | DELETE | `/api/me/tokens/{id}` | |
 | GET / PUT | `/api/me/notify-prefs` | `{email: {task_done, task_failed, confirm, session_error}}` |
+| PUT | `/api/me/browser` | `{enabled}` → `{}`：这台设备（当前令牌）的内置浏览器开关（docs/browser.md 3.1）。各端登录后、每次连上事件流、改开关时上报；没上报过的令牌（网页聊天）算关 |
+| GET | `/api/me/credentials` | → `[{id, origin, username, created_at, last_used_at}]`：保存的网站账号（worker 内置浏览器「填写登录信息」时保存，docs/worker-browser.md 3.5）。`origin` 是 `主机名:端口`（默认端口不写）；不返回密码 |
+| DELETE | `/api/me/credentials/{id}` | → `{}`：删除一个保存的网站账号 |
+| POST | `/api/browser/calls/{call_id}/result` | `{ok, text, image?, image_mime?, url?, title?}`（`image` 为 base64，请求体上限 24 MB）→ `{}`：回报 `browser_call` 的结果。只认收到那一步的设备；已超时或取消的静默忽略 |
 
 `LoginResult`：`{token, user: User, must_change_password}` 或 `{need_totp: true, ticket}`。
 
-`Me`：`{user: User, security: {totp_enabled, twofa_mode, launch_method, lock_after_s, biometric_keys: [...]}, locked, must_change_password, token_id}`。
+`Me`：`{user: User, security: {totp_enabled, twofa_mode, launch_method, lock_after_s, biometric_keys: [...]}, locked, must_change_password, token_id, max_upload_mb, web_search_available, browser}`（`browser`：当前令牌记的内置浏览器开关）。
 
 ## 3. 模型、worker、MCP
 
@@ -67,20 +71,21 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/sessions?before=<updated_at>&limit=50` | 我的会话，按更新时间倒序（置顶的在最前） |
-| POST | `/api/sessions` | `{title?, model: {provider_id, model_id}, permission?, workers?: [id], disabled_mcp?: [id]}` → `Session` |
+| POST | `/api/sessions` | `{title?, model: {provider_id, model_id}, permission?, workers?: [id], disabled_mcp?: [id], web_search?: bool}` → `Session` |
 | GET | `/api/sessions/{sid}` | `Session` |
-| PATCH | `/api/sessions/{sid}` | `{title?, model?, permission?, pinned?, workers?, disabled_mcp?}` |
+| PATCH | `/api/sessions/{sid}` | `{title?, model?, permission?, pinned?, workers?, disabled_mcp?, web_search?}` |
 | DELETE | `/api/sessions/{sid}` | 删除会话与消息、附件 |
 | GET | `/api/sessions/{sid}/mcp` | 这个会话可选的全部 MCP（服务器的 + 引用的每台 worker 的），每项带 `enabled_in_session` |
 | GET | `/api/sessions/{sid}/messages?after_seq=0&limit=200` | `[Message]` 按 seq 正序；`before_seq=<seq>` 取这条之前最近的 limit 条（先用很大的 before_seq 取最新一页，再往前翻） |
 | POST | `/api/sessions/{sid}/messages` | `{text, attachments: [attachment_id], model?}` → `Message`（正在跑时排队，返回的消息 `queued: true`） |
 | POST | `/api/sessions/{sid}/cancel` | 停止当前一轮并清空排队 |
-| POST | `/api/sessions/{sid}/confirm` | `{confirm_id, approve}` |
+| POST | `/api/sessions/{sid}/confirm` | `{confirm_id, approve, choice?}`：确认卡片有 `choices` 时带上选了哪个 `value`（拒绝类选项发 `approve: false`）；不带 `choice` 的同意按第一个选项算。`browser_secret` 卡片不能用它同意，只能用它取消（`approve: false`） |
+| POST | `/api/sessions/{sid}/secret` | `{confirm_id, credential_id?, username?, password?, save, values: {字段序号: 值}}` → `{}`：提交「填写登录信息」卡片（docs/worker-browser.md 3.4）。选保存过的账号时只带 `credential_id`；新填时带 `username`、`password`，`save` 为保存这个账号；验证码等其他字段按 `secret.fields` 里的序号（从 0 起）放进 `values`。内容只经内存送到 worker 浏览器，不进对话记录 |
 | POST | `/api/sessions/{id}/ui/{ui_id}/answer` | `{value}` 作答交互组件（docs/ui-components.md）→ 生成的用户消息 `Message`；组件消息随后以 `message` 事件推送更新（带 `ui.answer`） |
 | POST | `/api/attachments` | multipart `file` → `{id, name, mime, size}` |
 | GET | `/api/attachments/{id}` | 文件内容（只有会话所有者与管理员能取）；`?thumb=1` 长边 512 的缩略图 |
 
-`Session`：`{id, title, model: {provider_id, model_id}, permission, workers: [id], disabled_mcp: [id], status, source: "chat"|"task", task_id, pinned, created_at, updated_at, last_message_preview, pending_confirm}`。
+`Session`：`{id, title, model: {provider_id, model_id}, permission, workers: [id], disabled_mcp: [id], web_search, status, source: "chat"|"task", task_id, pinned, created_at, updated_at, last_message_preview, pending_confirm}`。
 
 `Message`：`{id, session_id, seq, role: "user"|"assistant"|"tool"|"compaction"|"notice", text, reasoning, tool_calls: [{id, name, arguments, summary, worker_id}], tool_call_id, tool_name, worker_id, ok, attachments: [{id, name, mime, size}], model, usage: {prompt, completion}, created_at}`。
 - `tool` 消息的 `text` 是工具结果（已截断与遮蔽），`attachments` 是截图等图片，`worker_id` 是在哪台 worker 上执行的（服务器工具为空）。
@@ -126,6 +131,8 @@
 - `{"type": "worker", "worker": WorkerInfo}`：分配给我的 worker 上下线、改名。
 - `{"type": "notification", "notification": Notification}`。
 - `{"type": "locked"}`：令牌被锁，随后断开。
+- `{"type": "browser_call", "call_id", "session_id", "tool", "args", "timeout_ms"}`：让这台设备的内置浏览器执行一步，只发给这个会话最后发消息的设备（docs/browser.md 3.2）。`timeout_ms` 是这一步的总时限（含等用户授权网站），超过后服务器按失败处理。
+- `{"type": "browser_cancel", "call_id"}`：用户停止了这一轮，或这一步超时，设备尽快放弃。
 
 `SessionEvent`（`kind` 区分）：
 
@@ -137,7 +144,7 @@
 | `tool_call` | `run_id, call: {id, name, arguments, summary, worker_id}` |
 | `tool_result` | `run_id, call_id, ok, summary` |
 | `message` | `message: Message`（落库后的完整消息，客户端用它替换流式拼出来的临时内容） |
-| `confirm` | `run_id, confirm: {id, kind: "danger"|"use_worker", tool, worker_id, summary, reason, expires_at}` |
+| `confirm` | `run_id, confirm: {id, kind: "danger"|"use_worker"|"browser_site"|"browser_secret", tool, worker_id, summary, reason, expires_at, choices?, secret?}`。`choices: [{value, label, primary, danger}]`：有时按它画按钮（如网站授权的「仅这次 / 本会话 / 一直允许 / 拒绝」），没有时画「拒绝 / 允许」。`secret: {origin, fields: [{kind: "username"|"password"|"code"|"text", label}], saved: [{id, username, last_used_at}]}`：填写登录信息卡片，提交走 `/secret` |
 | `confirm_resolved` | `confirm_id, approved, by` |
 | `run_finished` | `run_id, status: "done"|"cancelled"|"error", error` |
 
@@ -169,6 +176,7 @@ Cookie 会话 + `X-Limon-CSRF`。
 - Worker：`GET /api/admin/workers`，`PUT /api/admin/workers/{id} {name, max_permission, users}`，`DELETE /api/admin/workers/{id}`，`POST /api/admin/workers/{id}/upgrade`，worker 的 MCP：`/api/admin/workers/{id}/mcp`（同第 3 节）。注册码：`GET/POST /api/admin/enrollments`（`{name, users, ttl_hours}` → `{id, code, expires_at}`），`DELETE /api/admin/enrollments/{id}`。
 - 服务器 MCP：`GET/POST /api/admin/mcp`，`PUT/DELETE /api/admin/mcp/{id}`（`McpServerInput` 加 `{all_users, users: [id]}`）；`GET /api/admin/mcp?scope=user` 查看用户私有的。
 - 供应商：`GET/POST /api/admin/providers`（`{name, kind: "opencode_go", api_key}`），`PUT/DELETE /api/admin/providers/{id}`，`POST /api/admin/providers/{id}/refresh`，`PUT /api/admin/providers/{id}/models/{model_id} {enabled}`。
+- 联网搜索服务：`GET /api/admin/search` → `{providers: [{id, name, kind, kind_label, key_hint, enabled, sort, last_ok_at, last_error, last_error_at}], kinds: [{kind, label}]}`；`POST /api/admin/search {kind: "volc_custom"|"volc_global"|"bocha", name?, api_key}`；`PUT /api/admin/search/{id} {name?, api_key?, enabled?}`；`DELETE /api/admin/search/{id}`；`PUT /api/admin/search/order {ids}`（按顺序主备）；`POST /api/admin/search/{id}/test {query}` → `{ok, ms, results | error}`。
 - 审计与统计：`GET /api/admin/sessions?user_id=`，`GET /api/admin/sessions/{id}/messages`，`GET /api/admin/tasks`，`GET /api/admin/usage?group=user|model|day&from=&to=`，`GET /api/admin/audit?before=&limit=`。
 - 设置：`GET/PUT /api/admin/settings {public_host, smtp: {host, port, security: "starttls"|"tls"|"none", username, password, from}}`，`POST /api/admin/settings/smtp-test {to}`。
 - 服务器：`GET /api/admin/server`（版本、证书指纹、客户端地址、数据目录、最新版本），`POST /api/admin/server/update`，`POST /api/admin/me/recovery-codes`（重新生成）。

@@ -24,6 +24,9 @@ export class Prefs {
   lastModel: string = '';
   lastWorkers: string[] = [];
   lastPermission: string = 'confirm';
+  /** 内置浏览器开关（本机，默认开）与「一直允许」的网站 */
+  browserEnabled: boolean = true;
+  browserSites: string[] = [];
 
   load(context: common.Context): void {
     this.store = preferences.getPreferencesSync(context, { name: 'limon' } as preferences.Options);
@@ -39,6 +42,8 @@ export class Prefs {
     this.lastModel = s.getSync('last_model', '') as string;
     this.lastWorkers = parseList(s.getSync('last_workers', '[]') as string);
     this.lastPermission = s.getSync('last_permission', 'confirm') as string;
+    this.browserEnabled = s.getSync('browser_enabled', true) as boolean;
+    this.browserSites = parseList(s.getSync('browser_sites', '[]') as string);
   }
 
   private put(key: string, value: preferences.ValueType): void {
@@ -71,6 +76,8 @@ export class Prefs {
   setLastModel(v: string): void { this.lastModel = v; this.put('last_model', v); }
   setLastWorkers(v: string[]): void { this.lastWorkers = v; this.put('last_workers', JSON.stringify(v)); }
   setLastPermission(v: string): void { this.lastPermission = v; this.put('last_permission', v); }
+  setBrowserEnabled(v: boolean): void { this.browserEnabled = v; this.put('browser_enabled', v); }
+  setBrowserSites(v: string[]): void { this.browserSites = v; this.put('browser_sites', JSON.stringify(v)); }
 }
 
 function parseList(s: string): string[] {

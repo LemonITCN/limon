@@ -1,6 +1,7 @@
 //! Limon（control）Linux 客户端入口。
 
 mod app;
+mod browser;
 mod chat;
 mod fsbrowser;
 mod icons;

@@ -16,6 +16,8 @@ pub enum ToolKind {
     Worker(&'static str),
     ServerMcp { mcp_id: String, tool: String, trusted: bool, label: String },
     WorkerMcp { worker_id: String, mcp_id: String, tool: String, trusted: bool, label: String },
+    /// 内置浏览器（不带 browser_ 前缀的名字，docs/browser.md）
+    Browser(&'static str),
 }
 
 pub struct Registry {
@@ -25,6 +27,10 @@ pub struct Registry {
     pub workers: HashMap<String, WorkerInfo>,
     /// worker id → 标签
     pub labels: HashMap<String, String>,
+    /// 浏览器操作发给哪台设备（令牌 ID）
+    pub browser_token: Option<String>,
+    /// 可用浏览器的 worker：标签 → worker ID
+    pub browser_workers: HashMap<String, String>,
 }
 
 fn func(name: &str, desc: &str, params: Value) -> Value {
@@ -65,6 +71,12 @@ pub struct BuildInput<'a> {
     pub skills: &'a [crate::skills::Row],
     pub memory_read: bool,
     pub memory_write: bool,
+    /// 会话开着联网搜索、服务器配了搜索服务、智能体允许联网
+    pub web_search: bool,
+    /// 内置浏览器所在设备（令牌 ID）；None = 没有浏览器工具
+    pub browser_token: Option<String>,
+    /// 开着内置浏览器、在线、已引用的 worker（ID）
+    pub browser_workers: &'a [String],
 }
 
 /// show_ui 的工具说明（完整规范见 docs/ui-components.md）。
@@ -97,8 +109,42 @@ pub fn build(st: &St, b: &BuildInput) -> Registry {
     }
 
     add(&mut defs, &mut map, "show_ui", SHOW_UI_DESC, json!({"type":"object","properties":{"component":{"type":"object","description":"组件，必须有 type 字段，其余字段见工具说明","properties":{"type":{"type":"string","enum":["choice","form","confirm","card","cards","stats","kv","callout","progress","steps","checklist","timeline","table","chart","calendar"]}},"required":["type"]}},"required":["component"]}));
+    if b.web_search {
+        add(
+            &mut defs,
+            &mut map,
+            "web_search",
+            "在互联网上搜索，返回带编号的结果（标题、网址、站点、发布时间、摘要）。用于最新消息、实时数据（价格、天气、比分、汇率、版本）、你不确定或可能已经过时的事实、用户问到的具体网站 / 产品 / 机构 / 人物的近况。query 用简洁的关键词，不超过 100 字，一次只搜一个主题；需要多方面信息就分几次搜，结果不理想就换个说法再搜。摘要不够时用 web_fetch 打开结果网址读全文。",
+            json!({"type":"object","properties":{
+                "query":{"type":"string","description":"搜索词，简洁的关键词"},
+                "freshness":{"type":"string","enum":["day","week","month","year"],"description":"只要最近一天 / 一周 / 一个月 / 一年的结果；不填不限"},
+                "sites":{"type":"array","items":{"type":"string"},"description":"只搜这些站点的域名，如 [\"gov.cn\"]"},
+                "exclude_sites":{"type":"array","items":{"type":"string"},"description":"排除这些站点的域名"},
+                "count":{"type":"integer","description":"结果条数 1–20，默认 8"}
+            },"required":["query"]}),
+        );
+    }
     if b.caps.web {
-        add(&mut defs, &mut map, "web_fetch", "在服务器上抓取一个公开网页，返回正文（Markdown）。", json!({"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}));
+        add(
+            &mut defs,
+            &mut map,
+            "web_fetch",
+            "在服务器上打开一个网页，返回正文（Markdown，保留链接）；也能读 PDF 和纯文本。只能打开对话里出现过的网址：用户发来的、web_search 结果里的、之前打开的网页里的链接，不能自己拼网址。页面很长时分段返回，用 start 继续往后读。需要登录或靠脚本加载的页面读不到。",
+            json!({"type":"object","properties":{
+                "url":{"type":"string"},
+                "start":{"type":"integer","description":"从第几个字开始读，默认 0"}
+            },"required":["url"]}),
+        );
+    }
+    let browser_workers: HashMap<String, String> = b.all_workers.iter().filter(|(_, w)| b.browser_workers.contains(&w.id)).map(|(l, w)| (l.clone(), w.id.clone())).collect();
+    {
+        let mut wl: Vec<String> = browser_workers.keys().cloned().collect();
+        wl.sort();
+        for (name, desc, params) in super::browser::defs(b.browser_token.is_some(), &wl) {
+            let short = super::browser::TOOLS.iter().find(|(n, _, _)| format!("{}{n}", super::browser::PREFIX) == name).map(|(n, _, _)| *n).unwrap_or("");
+            defs.push(func(&name, desc, params));
+            map.insert(name, ToolKind::Browser(short));
+        }
     }
     if b.can_draw && b.caps.draw {
         add(
@@ -210,7 +256,7 @@ pub fn build(st: &St, b: &BuildInput) -> Registry {
             }
         }
     }
-    Registry { defs, map, workers, labels }
+    Registry { defs, map, workers, labels, browser_token: b.browser_token.clone(), browser_workers }
 }
 
 /// 工具的中文说明（显示在卡片上）。
@@ -235,7 +281,8 @@ pub fn tool_title(name: &str) -> &'static str {
         "list_processes" => "查看进程",
         "kill_process" => "结束进程",
         "wait" => "等待",
-        "web_fetch" => "抓取网页",
+        "web_fetch" => "打开网页",
+        "web_search" => "联网搜索",
         "generate_image" => "画图",
         "list_workers" => "列出电脑",
         "use_worker" => "引用电脑",
@@ -248,7 +295,7 @@ pub fn tool_title(name: &str) -> &'static str {
         "use_skill" => "使用 Skill",
         "skill_read" => "读取 Skill 附件",
         "skill_install" => "安装 Skill 到电脑",
-        _ => "调用插件",
+        n => n.strip_prefix(super::browser::PREFIX).and_then(super::browser::title).unwrap_or("调用插件"),
     }
 }
 
@@ -264,6 +311,7 @@ pub fn summarize(name: &str, args: &Value) -> String {
         "keyboard" => if g("keys").is_empty() { g("text") } else { g("keys") },
         "open" => g("target"),
         "web_fetch" => g("url"),
+        "web_search" => g("query"),
         "generate_image" => g("prompt"),
         "use_worker" => format!("{}：{}", g("worker"), g("reason")),
         "upload_to_worker" => if g("path").is_empty() { g("attachment_id") } else { g("path") },
@@ -274,6 +322,14 @@ pub fn summarize(name: &str, args: &Value) -> String {
         "memory_delete" => g("id"),
         "use_skill" | "skill_install" => g("name"),
         "skill_read" => format!("{} / {}", g("name"), g("path")),
+        n if n.starts_with(super::browser::PREFIX) => {
+            let s = g("summary");
+            if !s.is_empty() {
+                s
+            } else {
+                ["url", "query", "text", "key", "action", "ref", "direction"].iter().map(|k| g(k)).find(|v| !v.is_empty()).unwrap_or_default()
+            }
+        }
         _ => {
             let t = args.to_string();
             if t == "{}" {
@@ -306,7 +362,7 @@ impl Outcome {
     pub fn err(t: impl Into<String>) -> Self {
         Outcome { ok: false, text: t.into(), ..Default::default() }
     }
-    fn ok(t: impl Into<String>) -> Self {
+    pub fn ok(t: impl Into<String>) -> Self {
         Outcome { ok: true, text: t.into(), ..Default::default() }
     }
 }
@@ -325,7 +381,7 @@ pub struct ExecCtx<'a> {
 
 /// 确认一次（危险操作或引用新 worker）。
 async fn confirm(ctx: &ExecCtx<'_>, kind: &str, tool: &str, worker_id: Option<String>, summary: String, reason: String) -> Result<(), String> {
-    let info = ConfirmInfo { id: String::new(), kind: kind.into(), tool: tool.into(), worker_id, summary, reason, expires_at: 0 };
+    let info = ConfirmInfo { id: String::new(), kind: kind.into(), tool: tool.into(), worker_id, summary, reason, expires_at: 0, ..Default::default() };
     let (ok, by) = crate::sessions::ask_confirm(ctx.st, ctx.session_id, ctx.run_id, info, ctx.cancel).await;
     if ok {
         Ok(())
@@ -419,6 +475,7 @@ pub async fn execute(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
             let req = ToolCallReq { call_id: String::new(), tool: "mcp".into(), args: args.clone(), mcp_id: Some(mcp_id), mcp_tool: Some(tool), permission: Permission::Full };
             worker_result(ctx, &worker_id, req, 330).await
         }
+        ToolKind::Browser(t) => super::browser::dispatch(ctx, reg, t, args).await,
     }
 }
 
@@ -516,10 +573,38 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
     let g = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match t {
         "show_ui" => show_ui(ctx, args).await,
-        "web_fetch" => match web_fetch(ctx.st, &g("url")).await {
-            Ok(s) => Outcome::ok(s),
-            Err(e) => Outcome::err(e),
-        },
+        "web_search" => {
+            let q = match crate::search::query_from_args(args) {
+                Ok(q) => q,
+                Err(e) => return Outcome::err(e),
+            };
+            if let Ok(h) = crate::sessions::history(ctx.st, ctx.session_id).await {
+                if super::web::searches_this_turn(&h) > super::web::MAX_SEARCH_PER_TURN {
+                    return Outcome::err(format!("这一轮已经搜了 {} 次，先根据已有结果回答，或告诉用户还缺什么", super::web::MAX_SEARCH_PER_TURN));
+                }
+            }
+            match crate::search::search(ctx.st, &q, None).await {
+                Ok(o) => Outcome::ok(crate::search::format_for_model(&q, &o)),
+                Err(e) => Outcome::err(e),
+            }
+        }
+        "web_fetch" => {
+            let (url, start, max) = super::web::fetch_args(args);
+            if url.is_empty() {
+                return Outcome::err("缺少网址 url");
+            }
+            let history = crate::sessions::history(ctx.st, ctx.session_id).await.map_err(|e| e.message);
+            match history {
+                Ok(h) if !super::web::is_allowed(&super::web::allowed_urls(&h), &url) => Outcome::err(
+                    "这个网址没有在对话里出现过（用户消息、搜索结果、打开过的网页里都没有）。为防止资料被拼进网址发出去，不能直接打开自己拼的网址：先用 web_search 搜到它，或请用户把网址发过来。",
+                ),
+                Ok(_) => match super::web::fetch(&url, start, max).await {
+                    Ok(s) => Outcome::ok(s),
+                    Err(e) => Outcome::err(e),
+                },
+                Err(e) => Outcome::err(e),
+            }
+        }
         "list_workers" => {
             let mut s = String::new();
             for (l, w) in &reg.workers {
@@ -684,48 +769,4 @@ async fn owned_attachment(ctx: &ExecCtx<'_>, id: &str) -> Option<(String, String
         .await
         .ok()
         .flatten()
-}
-
-async fn web_fetch(_st: &St, url: &str) -> Result<String, String> {
-    // 不自动跟随重定向：每一跳都要重新检查不是内网地址
-    let client = reqwest::Client::builder()
-        .use_rustls_tls()
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(format!("Mozilla/5.0 (compatible; Limon/{})", limon_proto::version()))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut url = url.to_string();
-    let mut resp = None;
-    for _ in 0..6 {
-        crate::mcp::check_public_url(&url).await.map_err(|e| e.message)?;
-        let r = client.get(&url).send().await.map_err(|e| format!("抓取失败：{e}"))?;
-        if r.status().is_redirection() {
-            let loc = r.headers().get("location").and_then(|h| h.to_str().ok()).ok_or("重定向没有目标地址")?;
-            url = reqwest::Url::parse(&url).and_then(|b| b.join(loc)).map_err(|_| "重定向地址不对")?.to_string();
-            continue;
-        }
-        resp = Some(r);
-        break;
-    }
-    let resp = resp.ok_or("重定向次数太多")?;
-    let status = resp.status();
-    let ct = resp.headers().get("content-type").and_then(|h| h.to_str().ok()).unwrap_or("").to_string();
-    let bytes = resp.bytes().await.map_err(|e| format!("读取失败：{e}"))?;
-    if !status.is_success() {
-        return Err(format!("网页返回 {status}"));
-    }
-    let body = &bytes[..bytes.len().min(5 << 20)];
-    let text = String::from_utf8_lossy(body).into_owned();
-    let md = if ct.contains("html") || text.trim_start().starts_with('<') { htmd::convert(&text).unwrap_or(text) } else { text };
-    let mut md = md;
-    if md.len() > 200 * 1024 {
-        let mut cut = 200 * 1024;
-        while !md.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        md.truncate(cut);
-        md.push_str("\n…（已截断）");
-    }
-    Ok(md)
 }

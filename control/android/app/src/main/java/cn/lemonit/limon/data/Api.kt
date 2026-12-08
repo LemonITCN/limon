@@ -92,6 +92,10 @@ class Api(val backend: Backend) {
 
     suspend fun deleteBiometricKey(id: String) { send("DELETE", "/api/me/biometric-keys/${enc(id)}") }
 
+    /** 保存的网站账号（worker 内置浏览器填写登录信息时保存；不含密码） */
+    suspend fun credentials(): List<SavedCredential> = get("/api/me/credentials")
+    suspend fun deleteCredential(id: String) { send("DELETE", "/api/me/credentials/${enc(id)}") }
+
     suspend fun tokens(): List<TokenInfo> = get("/api/me/tokens")
     suspend fun revokeToken(id: String) { send("DELETE", "/api/me/tokens/${enc(id)}") }
 
@@ -138,12 +142,14 @@ class Api(val backend: Backend) {
         agentId: String? = null,
         useMemory: Boolean = true,
         contributeMemory: Boolean = true,
+        webSearch: Boolean = true,
     ): Session =
         LimonJson.decodeFromString(
             send("POST", "/api/sessions", buildJsonObject {
                 agentId?.let { put("agent_id", it) }
                 put("use_memory", useMemory)
                 put("contribute_memory", contributeMemory)
+                put("web_search", webSearch)
                 put("model", LimonJson.encodeToJsonElement(ModelRef.serializer(), model))
                 put("permission", permission)
                 putJsonArray("workers") { workers.forEach { add(JsonPrimitive(it)) } }
@@ -161,10 +167,12 @@ class Api(val backend: Backend) {
         disabledMcp: List<String>? = null,
         useMemory: Boolean? = null,
         contributeMemory: Boolean? = null,
+        webSearch: Boolean? = null,
     ): Session? {
         val r = send("PATCH", "/api/sessions/${enc(id)}", buildJsonObject {
             useMemory?.let { put("use_memory", it) }
             contributeMemory?.let { put("contribute_memory", it) }
+            webSearch?.let { put("web_search", it) }
             title?.let { put("title", it) }
             model?.let { put("model", LimonJson.encodeToJsonElement(ModelRef.serializer(), it)) }
             permission?.let { put("permission", it) }
@@ -208,8 +216,18 @@ class Api(val backend: Backend) {
 
     suspend fun cancel(sessionId: String) { send("POST", "/api/sessions/${enc(sessionId)}/cancel") }
 
-    suspend fun confirm(sessionId: String, confirmId: String, approve: Boolean) {
-        send("POST", "/api/sessions/${enc(sessionId)}/confirm", buildJsonObject { put("confirm_id", confirmId); put("approve", approve) })
+    /** [choice]：确认卡片带选项时选中的那个 value（docs/api.md），没有就不带。 */
+    suspend fun confirm(sessionId: String, confirmId: String, approve: Boolean, choice: String? = null) {
+        send("POST", "/api/sessions/${enc(sessionId)}/confirm", buildJsonObject {
+            put("confirm_id", confirmId)
+            put("approve", approve)
+            choice?.let { put("choice", it) }
+        })
+    }
+
+    /** 提交「填写登录信息」卡片（docs/worker-browser.md 3.4）：[answer] 是渲染器给的对象，原样作为请求体。含密码，不记日志。 */
+    suspend fun submitSecret(sessionId: String, answer: JsonObject) {
+        send("POST", "/api/sessions/${enc(sessionId)}/secret", answer)
     }
 
     /** 交互组件作答（docs/ui-components.md 1）：[value] 原样转发；成功后服务器推送组件更新与新的用户消息。 */

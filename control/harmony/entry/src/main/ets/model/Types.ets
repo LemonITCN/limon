@@ -40,6 +40,8 @@ export interface Me {
   must_change_password?: boolean;
   /** 当前令牌 ID（生物识别解锁要签它） */
   token_id: string;
+  /** 服务器配了搜索服务才为 true */
+  web_search_available?: boolean;
 }
 
 export interface TokenInfo {
@@ -160,6 +162,8 @@ export interface Session {
   agent_id?: string | null;
   use_memory?: boolean;
   contribute_memory?: boolean;
+  /** 联网搜索（缺省视为开） */
+  web_search?: boolean;
   title: string;
   model: ModelRef;
   /** full / confirm / readonly */
@@ -392,6 +396,7 @@ export interface NewSessionReq {
   agent_id?: string;
   use_memory: boolean;
   contribute_memory: boolean;
+  web_search: boolean;
   model: ModelRef;
   permission: string;
   workers: string[];
@@ -434,6 +439,10 @@ export interface PatchMemoryFlags {
   contribute_memory: boolean;
 }
 
+export interface PatchWebSearch {
+  web_search: boolean;
+}
+
 /** 交互组件作答 POST /api/sessions/{sid}/ui/{id}/answer 的请求体：value 是渲染器给的作答内容，原样转发。 */
 export class UiAnswerReq {
   value: Object | null;
@@ -451,6 +460,32 @@ export function uiAnswerPath(sessionId: string, uiId: string): string {
 export interface ConfirmReq {
   confirm_id: string;
   approve: boolean;
+  /** 选项卡片（confirm.choices）的选择，如 once / session / always / deny；没有选项时不带 */
+  choice?: string;
+}
+
+/**
+ * 「填写登录信息」卡片的作答（POST /api/sessions/{sid}/secret，docs/api.md）。
+ * 渲染器组好后原样转发；含密码，不写日志、不存盘。
+ */
+export interface SecretAnswer {
+  confirm_id: string;
+  credential_id?: string;
+  username?: string;
+  password?: string;
+  save: boolean;
+  /** 其他字段：secret.fields 里的序号（从 0 起）→ 值 */
+  values: Record<string, string>;
+}
+
+/** 保存的网站账号（GET /api/me/credentials，不含密码）。 */
+export interface SavedCredential {
+  id: string;
+  /** 主机名:端口（默认端口不写） */
+  origin: string;
+  username: string;
+  created_at: number;
+  last_used_at: number;
 }
 
 export interface ReadNotificationsReq {

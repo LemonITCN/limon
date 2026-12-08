@@ -28,6 +28,8 @@ export interface Me {
   must_change_password: boolean
   token_id: string
   max_upload_mb: number
+  /** 服务器配了联网搜索服务 */
+  web_search_available?: boolean
   csrf?: string
 }
 
@@ -123,6 +125,7 @@ export interface Session {
   agent_id: string | null
   use_memory: boolean
   contribute_memory: boolean
+  web_search: boolean
   title: string
   model: ModelRef
   permission: Permission
@@ -330,6 +333,17 @@ export const totpDisable = (password: string, code: string) => post('/me/totp/di
 export const putSecurity = (b: { twofa_mode: TwofaMode; launch_method: 'totp' | 'biometric'; lock_after_s: number }) => put('/me/security', b)
 export const tokens = () => get<TokenInfo[]>('/me/tokens')
 export const deleteToken = (id: string) => del('/me/tokens/' + id)
+
+/** 保存的网站账号（worker 内置浏览器，docs/worker-browser.md 3.5）；不含密码 */
+export interface SavedCredential {
+  id: string
+  origin: string
+  username: string
+  created_at: number
+  last_used_at: number | null
+}
+export const credentials = () => get<SavedCredential[]>('/me/credentials')
+export const deleteCredential = (id: string) => del('/me/credentials/' + encodeURIComponent(id))
 export interface NotifyPrefs {
   email: { task_done: boolean; task_failed: boolean; confirm: boolean; session_error: boolean }
 }
@@ -361,12 +375,13 @@ export interface NewSession {
   agent_id?: string
   use_memory?: boolean
   contribute_memory?: boolean
+  web_search?: boolean
 }
 
 export const sessions = (before?: number, limit = 50) => get<Session[]>('/sessions', { before, limit })
 export const createSession = (b: NewSession) => post<Session>('/sessions', b)
 export const getSession = (id: string) => get<Session>('/sessions/' + id)
-export const patchSession = (id: string, b: Partial<Pick<Session, 'title' | 'model' | 'permission' | 'pinned' | 'workers' | 'disabled_mcp' | 'use_memory' | 'contribute_memory'>>) =>
+export const patchSession = (id: string, b: Partial<Pick<Session, 'title' | 'model' | 'permission' | 'pinned' | 'workers' | 'disabled_mcp' | 'use_memory' | 'contribute_memory' | 'web_search'>>) =>
   request<Session>('PATCH', '/sessions/' + id, { body: b })
 export const deleteSession = (id: string) => del('/sessions/' + id)
 export const sessionMcp = (id: string) => get<SessionMcp[]>(`/sessions/${id}/mcp`)
@@ -375,7 +390,11 @@ export const sendMessage = (id: string, b: { text: string; attachments: string[]
 /** 作答交互组件：返回生成的用户消息（silent：失败原因交给渲染器显示在组件下方） */
 export const answerUi = (sid: string, uiId: string, value: unknown) => post<Message>(`/sessions/${sid}/ui/${encodeURIComponent(uiId)}/answer`, { value }, { silent: true })
 export const cancel = (id: string) => post(`/sessions/${id}/cancel`)
-export const confirm = (id: string, confirm_id: string, approve: boolean) => post(`/sessions/${id}/confirm`, { confirm_id, approve })
+/** 回应确认卡片；有选项的卡片带上选中的 choice（docs/api.md） */
+export const confirm = (id: string, confirm_id: string, approve: boolean, choice?: string) =>
+  post(`/sessions/${id}/confirm`, choice ? { confirm_id, approve, choice } : { confirm_id, approve })
+/** 提交「填写登录信息」卡片：answer 由渲染器原样给出（含密码，只经内存发送） */
+export const secret = (id: string, answer: Record<string, unknown>) => post(`/sessions/${id}/secret`, answer)
 export const attachmentUrl = (id: string, thumb = false) => `/api/attachments/${id}${thumb ? '?thumb=1' : ''}`
 
 /** 上传附件（multipart），带进度回调 */

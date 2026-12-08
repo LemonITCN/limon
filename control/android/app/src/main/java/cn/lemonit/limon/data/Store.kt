@@ -42,6 +42,10 @@ data class LocalSettings(
     val lastUpdateCheck: Long = 0,
     /** 用户点过「以后再说」的版本 */
     val skippedVersion: String = "",
+    /** 内置浏览器开关（存本机，默认开；docs/browser.md 3.1） */
+    val browserEnabled: Boolean = true,
+    /** 内置浏览器「一直允许」的网站（主机名去掉 www.） */
+    val browserSites: List<String> = emptyList(),
 )
 
 /** 加解密小块数据（令牌）。真实现用 Android Keystore 的 AES-GCM 密钥。 */

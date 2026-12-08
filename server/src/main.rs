@@ -23,6 +23,8 @@ mod notify;
 mod providers;
 mod rate;
 mod retention;
+mod search;
+mod credentials;
 mod service;
 mod sessions;
 mod skills;
@@ -628,6 +630,10 @@ async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: imp
         mcp,
         runs: Default::default(),
         confirms: Default::default(),
+        browser_waits: Default::default(),
+        browser_refs: Default::default(),
+        worker_browser: Default::default(),
+        worker_site_grants: Default::default(),
         tickets: Default::default(),
         unlock_nonces: Default::default(),
         rate: Default::default(),

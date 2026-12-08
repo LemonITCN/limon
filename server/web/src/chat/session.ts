@@ -49,6 +49,8 @@ export function createSessionCtl() {
     disabledMcp: [] as string[],
     useMemory: true,
     contributeMemory: true,
+    /** 联网搜索（新会话默认打开） */
+    webSearch: true,
     busy: false,
     queued: 0,
     sending: false,
@@ -125,7 +127,11 @@ export function createSessionCtl() {
         ui.viewer = { open: true, id: String(m.id), name: String(m.name || '') }
         break
       case 'confirm':
-        if (s.session) api.confirm(s.session.id, String(m.id), !!m.approve).catch(() => undefined)
+        if (s.session) api.confirm(s.session.id, String(m.id), !!m.approve, typeof m.choice === 'string' && m.choice ? m.choice : undefined).catch(() => undefined)
+        break
+      case 'secret':
+        // answer 含密码：原样提交，不打印、不落盘
+        if (s.session && m.answer && typeof m.answer === 'object') api.secret(s.session.id, m.answer as Record<string, unknown>).catch(() => undefined)
         break
       case 'uiAnswer':
         answerUi(String(m.id ?? ''), m.value)
@@ -220,6 +226,7 @@ export function createSessionCtl() {
     s.agentId = x.agent_id
     s.useMemory = x.use_memory
     s.contributeMemory = x.contribute_memory
+    s.webSearch = x.web_search !== false
     pushAssistant()
   }
 
@@ -245,6 +252,7 @@ export function createSessionCtl() {
     s.disabledMcp = []
     s.useMemory = true
     s.contributeMemory = true
+    s.webSearch = true
     resetComposer()
     selectAgent(agentId ? (agentOf(agentId) ?? null) : null)
     bridge.call('clear')
@@ -428,7 +436,7 @@ export function createSessionCtl() {
           return false
         }
         s.model = model
-        const body: api.NewSession = { model, permission: s.permission, workers: computerAllowed.value ? s.workers : [], use_memory: s.useMemory, contribute_memory: s.contributeMemory }
+        const body: api.NewSession = { model, permission: s.permission, workers: computerAllowed.value ? s.workers : [], use_memory: s.useMemory, contribute_memory: s.contributeMemory, web_search: s.webSearch }
         if (s.disabledMcp.length) body.disabled_mcp = s.disabledMcp
         if (s.agentId) body.agent_id = s.agentId
         const x = await api.createSession(body)
@@ -589,6 +597,11 @@ export function createSessionCtl() {
     patch({ contribute_memory: v })
   }
 
+  function setWebSearch(v: boolean) {
+    s.webSearch = v
+    patch({ web_search: v })
+  }
+
   function setIncognito(v: boolean) {
     s.useMemory = !v
     s.contributeMemory = !v
@@ -680,6 +693,7 @@ export function createSessionCtl() {
     setModel,
     setPermission,
     setUseMemory,
+    setWebSearch,
     setContributeMemory,
     setIncognito,
     setMcp,

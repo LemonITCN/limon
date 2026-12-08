@@ -66,6 +66,18 @@ data class Me(
     @SerialName("token_id") val tokenId: String = "",
     /** 单个附件上限（MB，管理员设，默认 100） */
     @SerialName("max_upload_mb") val maxUploadMb: Long = 100,
+    /** 服务器配了搜索服务才是 true（否则不显示「联网搜索」开关） */
+    @SerialName("web_search_available") val webSearchAvailable: Boolean = false,
+)
+
+/** 保存的网站账号（GET /api/me/credentials）；origin 是「主机名:端口」，不含密码 */
+@Serializable
+data class SavedCredential(
+    val id: String = "",
+    val origin: String = "",
+    val username: String = "",
+    @SerialName("created_at") val createdAt: Long = 0,
+    @SerialName("last_used_at") val lastUsedAt: Long = 0,
 )
 
 @Serializable
@@ -209,6 +221,8 @@ data class Session(
     @SerialName("agent_id") val agentId: String? = null,
     @SerialName("use_memory") val useMemory: Boolean = true,
     @SerialName("contribute_memory") val contributeMemory: Boolean = true,
+    /** 联网搜索开关（服务器配了搜索服务且智能体 capabilities.web 开时才生效） */
+    @SerialName("web_search") val webSearch: Boolean = true,
     val title: String = "",
     val model: ModelRef = ModelRef(),
     val permission: String = "full",

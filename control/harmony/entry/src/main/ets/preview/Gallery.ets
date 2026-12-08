@@ -6,6 +6,7 @@ import { theme } from '../theme/Theme';
 import { LoginView } from '../views/auth/LoginView';
 import { ChangePasswordView, UnlockView } from '../views/auth/UnlockView';
 import { MainView } from '../views/main/MainView';
+import { browser } from '../browser/BrowserModel';
 
 function sampleSession(id: string, title: string, preview: string, minutesAgo: number, status: string, workers: string[],
   pinned: boolean, source: string, agent: string = ''): Session {
@@ -66,10 +67,11 @@ function seed(): void {
   const n3: Notification = { id: 'n3', kind: 'task_failed', title: '同步照片 失败', body: 'Worker 离线', session_id: 's5', read: true, created_at: Date.now() - 86400000 * 2 };
   app.notifications = [n1, n2, n3];
   app.unread = 2;
+  browser.alwaysSites = ['github.com', 'example.com', '192.168.1.1'];
 }
 
-/** 场景数：0–8 主界面与设置页，9 起是柠檬宝宝出现的位置（登录、解锁、改密码、新会话、关于、空状态、深色）。 */
-const SCENES: number = 19;
+/** 场景数：0–8 主界面与设置页，9 起是柠檬宝宝出现的位置（登录、解锁、改密码、新会话、关于、空状态、深色），19 内置浏览器设置。 */
+const SCENES: number = 20;
 
 @Entry
 @ComponentV2
@@ -121,6 +123,10 @@ struct Gallery {
       case 14:
         app.goRoot(Tab.SETTINGS);
         app.push(new Route('settingsPage', '', 'about'));
+        return;
+      case 19:
+        app.goRoot(Tab.SETTINGS);
+        app.push(new Route('settingsPage', '', 'browser'));
         return;
       case 15:
       case 18:

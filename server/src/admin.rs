@@ -51,6 +51,10 @@ pub fn routes() -> Router<St> {
         .route("/admin/providers/{id}/models", post(add_model))
         .route("/admin/providers/{id}/models/{model_id}", put(update_model).delete(delete_model))
         .route("/admin/providers/{id}/models/{model_id}/test", post(test_model))
+        .route("/admin/search", get(search_list).post(search_add))
+        .route("/admin/search/order", put(search_order))
+        .route("/admin/search/{id}", put(search_update).delete(search_delete))
+        .route("/admin/search/{id}/test", post(search_test))
         .route("/admin/sessions", get(sessions))
         .route("/admin/sessions/{id}/messages", get(session_messages))
         .route("/admin/tasks", get(tasks))
@@ -885,6 +889,74 @@ async fn delete_model(State(st): State<St>, _a: Admin, Path((id, model_id)): Pat
     Ok(Json(json!({})))
 }
 
+// ---------------- 联网搜索服务 ----------------
+
+async fn search_list(State(st): State<St>, _a: Admin) -> ApiResult<Json<Value>> {
+    let kinds: Vec<Value> = crate::search::KINDS.iter().map(|k| json!({"kind": k, "label": crate::search::kind_label(k)})).collect();
+    Ok(Json(json!({"providers": crate::search::list(&st).await?, "kinds": kinds})))
+}
+
+#[derive(Deserialize)]
+struct SearchInput {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(default)]
+    enabled: Option<bool>,
+}
+
+async fn search_add(State(st): State<St>, a: Admin, Json(p): Json<SearchInput>) -> ApiResult<Json<Value>> {
+    let id = crate::search::add(&st, p.name.as_deref().unwrap_or(""), &p.kind, p.api_key.as_deref().unwrap_or("")).await?;
+    crate::audit::log(&st, &a.user.username, "search_add", &id, &p.kind, String::new()).await;
+    Ok(Json(json!({"id": id})))
+}
+
+async fn search_update(State(st): State<St>, a: Admin, Path(id): Path<String>, Json(p): Json<SearchInput>) -> ApiResult<Json<Value>> {
+    let key_changed = p.api_key.as_deref().map(|k| !k.trim().is_empty()).unwrap_or(false);
+    crate::search::update(&st, &id, p.name, p.api_key, p.enabled).await?;
+    crate::audit::log(&st, &a.user.username, if key_changed { "search_update_key" } else { "search_update" }, &id, "", String::new()).await;
+    Ok(Json(json!({})))
+}
+
+async fn search_delete(State(st): State<St>, a: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    crate::search::delete(&st, &id).await?;
+    crate::audit::log(&st, &a.user.username, "search_delete", &id, "", String::new()).await;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct OrderInput {
+    ids: Vec<String>,
+}
+
+async fn search_order(State(st): State<St>, _a: Admin, Json(o): Json<OrderInput>) -> ApiResult<Json<Value>> {
+    crate::search::reorder(&st, o.ids).await?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct SearchTest {
+    #[serde(default)]
+    query: String,
+}
+
+/// 用这一家搜一次，返回前几条结果（启用与否都能测）。
+async fn search_test(State(st): State<St>, _a: Admin, Path(id): Path<String>, Json(t): Json<SearchTest>) -> ApiResult<Json<Value>> {
+    let q = crate::search::Query { query: if t.query.trim().is_empty() { "今天的新闻".into() } else { auth::clip(&t.query, 100) }, count: 5, ..Default::default() };
+    let started = std::time::Instant::now();
+    match crate::search::search(&st, &q, Some(&id)).await {
+        Ok(o) => Ok(Json(json!({
+            "ok": true,
+            "ms": started.elapsed().as_millis() as i64,
+            "results": o.hits.iter().map(|h| json!({"title": h.title, "url": h.url, "site": h.site, "published": h.published, "content": h.content.chars().take(200).collect::<String>()})).collect::<Vec<_>>(),
+        }))),
+        Err(e) => Ok(Json(json!({"ok": false, "error": e.trim_start_matches("所有搜索服务都失败了：")}))),
+    }
+}
+
 // ---------------- 审计与统计 ----------------
 
 #[derive(Deserialize)]
@@ -909,8 +981,8 @@ async fn sessions(State(st): State<St>, _a: Admin, Query(q): Query<SessQ>) -> Ap
                 .query_map(params![uid, before, limit], |r| {
                     let s = crate::sessions::session_from_row(r)?;
                     let mut v = serde_json::to_value(&s).unwrap_or(json!({}));
-                    v["username"] = json!(r.get::<_, Option<String>>(18)?);
-                    v["message_count"] = json!(r.get::<_, i64>(19)?);
+                    v["username"] = json!(r.get::<_, Option<String>>(19)?);
+                    v["message_count"] = json!(r.get::<_, i64>(20)?);
                     Ok(v)
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

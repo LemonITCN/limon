@@ -26,7 +26,13 @@ interface Message {
   /** 用户在组件上作答产生的用户消息 */
   ui_answer?: UiAnswerRef | null
 }
-interface ConfirmInfo { id: string; kind: string; tool: string; worker_id?: string; summary: string; reason: string; expires_at: number }
+interface ConfirmChoice { value: string; label: string; primary?: boolean; danger?: boolean }
+interface SavedCredential { id: string; username: string; last_used_at?: number }
+interface SecretRequest { origin: string; fields: { kind: string; label: string }[]; saved: SavedCredential[] }
+interface ConfirmInfo { id: string; kind: string; tool: string; worker_id?: string; summary: string; reason: string; expires_at: number; choices?: ConfirmChoice[]; secret?: SecretRequest }
+/** 填写登录信息卡片里正在填的内容（重绘时保留） */
+interface SecretForm { account: string; username: string; password: string; save: boolean; values: Record<string, string>; sent?: boolean }
+const secretForms: Record<string, SecretForm> = {}
 type SessionEvent =
   | { kind: 'run_started'; run_id: string }
   | { kind: 'text_delta'; run_id: string; text: string }
@@ -429,22 +435,142 @@ function renderTail() {
     if (head) h += turnHead()
     h += `<div class="msg assistant live">${r.reasoning ? `<details class="reasoning"${r.text ? '' : ' open'}><summary>${icon('sparkle')}思考过程</summary><div class="md">${renderMd(r.reasoning)}</div></details>` : ''}<div class="md">${renderMd(r.text)}<span class="cursor"></span></div></div>`
   }
-  for (const c of state.confirms) {
-    const w = c.info.worker_id && state.workers[c.info.worker_id] ? `<span class="chip">${esc(state.workers[c.info.worker_id])}</span>` : ''
-    const title = c.info.kind === 'use_worker' ? '引用电脑' : '需要确认'
-    const body = `<div class="confirm-title">${icon('shield')}${title}${w}</div><div class="confirm-tool">${esc(c.info.tool)}</div>${c.info.summary ? `<pre class="mono">${esc(c.info.summary)}</pre>` : ''}${c.info.reason ? `<div class="confirm-reason">${esc(c.info.reason)}</div>` : ''}`
-    const foot = c.resolved
-      ? `<div class="confirm-done ${c.resolved.approved ? 'ok' : 'no'}">${c.resolved.approved ? '已允许' : '已拒绝'}${c.resolved.by ? ' · ' + esc(c.resolved.by) : ''}</div>`
-      : `<div class="confirm-btns"><button class="btn" data-act="deny" data-id="${c.info.id}">拒绝</button><button class="btn primary" data-act="approve" data-id="${c.info.id}">允许</button></div>`
-    h += `<div class="confirm${c.resolved ? ' resolved' : ''}">${body}${foot}</div>`
-  }
+  for (const c of state.confirms) h += confirmHtml(c)
   if (state.busy && !(r && r.text) && !state.confirms.some(c => !c.resolved)) {
     h += head && !(r && r.reasoning) ? turnHead(true) : `<div class="thinking"><span></span><span></span><span></span></div>`
   }
   if (state.error) {
     h += `<div class="error-bar">${icon('alert')}<span>${esc(state.error)}</span><button class="mini" data-act="retry">重试</button></div>`
   }
+  // 填写卡片的输入框：重绘后恢复焦点和光标
+  const a = document.activeElement as HTMLInputElement | null
+  const key = a && $tail.contains(a) ? a.dataset.key : undefined
+  const sel = key && a && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null
   $tail.innerHTML = h
+  if (key) {
+    const n = $tail.querySelector(`[data-key="${CSS.escape(key)}"]`) as HTMLInputElement | null
+    if (n) {
+      n.focus({ preventScroll: true })
+      if (sel) try { n.setSelectionRange(sel[0], sel[1]) } catch { /* 勾选框没有光标 */ }
+    }
+  }
+}
+
+function fmtDay(ms?: number) {
+  if (!ms) return ''
+  const d = new Date(ms)
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+function confirmHtml(c: { info: ConfirmInfo; resolved?: { approved: boolean; by: string } }) {
+  const info = c.info
+  const w = info.worker_id && state.workers[info.worker_id] ? `<span class="chip">${esc(state.workers[info.worker_id])}</span>` : ''
+  const title = info.kind === 'use_worker' ? '引用电脑' : info.kind === 'browser_site' ? '访问网站' : info.kind === 'browser_secret' ? '填写登录信息' : '需要确认'
+  const ic = info.kind === 'browser_site' ? 'globe' : 'shield'
+  let body = `<div class="confirm-title">${icon(ic)}${title}${w}</div><div class="confirm-tool">${esc(info.tool)}</div>${info.summary ? `<pre class="mono">${esc(info.summary)}</pre>` : ''}${info.reason ? `<div class="confirm-reason">${esc(info.reason)}</div>` : ''}`
+  if (c.resolved) {
+    const ok = c.resolved.approved
+    const word = info.secret ? (ok ? '已填写' : '已取消') : ok ? '已允许' : '已拒绝'
+    return `<div class="confirm resolved">${body}<div class="confirm-done ${ok ? 'ok' : 'no'}">${word}${c.resolved.by ? ' · ' + esc(c.resolved.by) : ''}</div></div>`
+  }
+  let foot: string
+  if (info.secret) {
+    body += secretHtml(info)
+    const f = secretForms[info.id]
+    const dis = f?.sent ? ' disabled' : ''
+    foot = `<div class="confirm-btns"><button class="btn" data-act="deny" data-id="${info.id}"${dis}>取消</button><button class="btn primary" data-act="secret" data-id="${info.id}"${dis}>填写</button></div>`
+  } else if (info.choices && info.choices.length) {
+    foot = `<div class="confirm-btns">${info.choices
+      .map(ch => `<button class="btn${ch.primary ? ' primary' : ''}${ch.danger ? ' danger' : ''}" data-act="choice" data-id="${info.id}" data-v="${esc(ch.value)}">${esc(ch.label)}</button>`)
+      .join('')}</div>`
+  } else {
+    foot = `<div class="confirm-btns"><button class="btn" data-act="deny" data-id="${info.id}">拒绝</button><button class="btn primary" data-act="approve" data-id="${info.id}">允许</button></div>`
+  }
+  return `<div class="confirm">${body}${foot}</div>`
+}
+
+function secretForm(info: ConfirmInfo): SecretForm {
+  let f = secretForms[info.id]
+  if (!f) {
+    const saved = info.secret?.saved || []
+    f = secretForms[info.id] = { account: saved.length ? saved[0].id : 'new', username: '', password: '', save: true, values: {} }
+  }
+  return f
+}
+
+function secretHtml(info: ConfirmInfo) {
+  const sec = info.secret!
+  const f = secretForm(info)
+  const id = info.id
+  const hasUser = sec.fields.some(x => x.kind === 'username')
+  const hasPw = sec.fields.some(x => x.kind === 'password')
+  const dis = f.sent ? ' disabled' : ''
+  let h = `<div class="secret" data-id="${id}"><div class="secret-site">${icon('globe')}<span>${esc(sec.origin)}</span></div>`
+  if (hasUser || hasPw) {
+    const opts = sec.saved
+      .map(a => `<label class="secret-opt"><input type="radio" name="acct-${id}" data-key="${id}:acct:${a.id}" data-sf="account" value="${esc(a.id)}"${f.account === a.id ? ' checked' : ''}${dis}><span class="secret-user">${esc(a.username || '（无用户名）')}</span>${a.last_used_at ? `<span class="secret-meta">上次使用 ${fmtDay(a.last_used_at)}</span>` : ''}</label>`)
+      .join('')
+    if (sec.saved.length) {
+      h += `<div class="secret-list">${opts}<label class="secret-opt"><input type="radio" name="acct-${id}" data-key="${id}:acct:new" data-sf="account" value="new"${f.account === 'new' ? ' checked' : ''}${dis}><span class="secret-user">新建账号</span></label></div>`
+    }
+    if (f.account === 'new') {
+      h += '<div class="secret-new">'
+      if (hasUser) h += `<label class="secret-field"><span>${esc(sec.fields.find(x => x.kind === 'username')!.label || '用户名')}</span><input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" data-key="${id}:username" data-sf="username" value="${esc(f.username)}"${dis}></label>`
+      if (hasPw) h += `<label class="secret-field"><span>${esc(sec.fields.find(x => x.kind === 'password')!.label || '密码')}</span><input type="password" autocomplete="new-password" data-key="${id}:password" data-sf="password" value="${esc(f.password)}"${dis}></label>`
+      if (hasPw) h += `<label class="secret-check"><input type="checkbox" data-key="${id}:save" data-sf="save"${f.save ? ' checked' : ''}${dis}><span>保存这个账号，下次可以直接选</span></label>`
+      h += '</div>'
+    }
+  }
+  sec.fields.forEach((x, i) => {
+    if (x.kind === 'username' || x.kind === 'password') return
+    const def = x.kind === 'code' ? '验证码' : '内容'
+    h += `<label class="secret-field"><span>${esc(x.label || def)}</span><input type="text" autocomplete="off" spellcheck="false"${x.kind === 'code' ? ' inputmode="numeric"' : ''} data-key="${id}:v:${i}" data-sf="v:${i}" value="${esc(f.values[String(i)] || '')}"${dis}></label>`
+  })
+  return h + '</div>'
+}
+
+/** 收集填写卡片的内容；没填完返回错误文字 */
+function secretAnswer(info: ConfirmInfo): { answer?: Record<string, unknown>; error?: string } {
+  const sec = info.secret!
+  const f = secretForm(info)
+  const ans: Record<string, unknown> = { confirm_id: info.id, save: false, values: {} as Record<string, string> }
+  const hasUser = sec.fields.some(x => x.kind === 'username')
+  const hasPw = sec.fields.some(x => x.kind === 'password')
+  if (hasUser || hasPw) {
+    if (f.account !== 'new') ans.credential_id = f.account
+    else {
+      if (hasPw && !f.password) return { error: '请填写密码' }
+      if (hasUser && !hasPw && !f.username.trim()) return { error: '请填写用户名' }
+      ans.username = f.username.trim()
+      ans.password = f.password
+      ans.save = hasPw && f.save
+    }
+  }
+  const values = ans.values as Record<string, string>
+  for (let i = 0; i < sec.fields.length; i++) {
+    const x = sec.fields[i]
+    if (x.kind === 'username' || x.kind === 'password') continue
+    const v = (f.values[String(i)] || '').trim()
+    if (!v) return { error: `请填写「${x.label || (x.kind === 'code' ? '验证码' : '内容')}」` }
+    values[String(i)] = v
+  }
+  return { answer: ans }
+}
+
+function onSecretInput(el: HTMLInputElement) {
+  const box = el.closest('.secret') as HTMLElement | null
+  const id = box?.dataset.id
+  const c = id ? state.confirms.find(x => x.info.id === id) : undefined
+  const sf = el.dataset.sf
+  if (!c || !sf) return
+  const f = secretForm(c.info)
+  if (sf === 'account') {
+    f.account = el.value
+    renderTail()
+  } else if (sf === 'username') f.username = el.value
+  else if (sf === 'password') f.password = el.value
+  else if (sf === 'save') f.save = el.checked
+  else if (sf.startsWith('v:')) f.values[sf.slice(2)] = el.value
 }
 
 // ---------------- 滚动 ----------------
@@ -470,6 +596,15 @@ window.addEventListener('scroll', () => {
 }, { passive: true })
 
 // ---------------- 交互 ----------------
+
+document.addEventListener('input', ev => {
+  const t = ev.target as HTMLInputElement
+  if (t?.dataset?.sf && t.type !== 'radio' && t.type !== 'checkbox') onSecretInput(t)
+})
+document.addEventListener('change', ev => {
+  const t = ev.target as HTMLInputElement
+  if (t?.dataset?.sf && (t.type === 'radio' || t.type === 'checkbox')) onSecretInput(t)
+})
 
 document.addEventListener('click', ev => {
   const t = ev.target as HTMLElement
@@ -523,8 +658,33 @@ document.addEventListener('click', ev => {
     case 'approve':
     case 'deny':
       post({ type: 'confirm', id, approve: act === 'approve' })
+      if (secretForms[id]) secretForms[id].sent = true
       el.closest('.confirm-btns')?.querySelectorAll('button').forEach(b => ((b as HTMLButtonElement).disabled = true))
       break
+    case 'choice': {
+      const v = el.dataset.v || ''
+      const c = state.confirms.find(x => x.info.id === id)
+      const ch = c?.info.choices?.find(x => x.value === v)
+      // 拒绝类选项按拒绝发，其余带上选了哪个
+      post(ch?.danger || v === 'deny' ? { type: 'confirm', id, approve: false, choice: v } : { type: 'confirm', id, approve: true, choice: v })
+      el.closest('.confirm-btns')?.querySelectorAll('button').forEach(b => ((b as HTMLButtonElement).disabled = true))
+      break
+    }
+    case 'secret': {
+      const c = state.confirms.find(x => x.info.id === id)
+      if (!c || !c.info.secret) break
+      const r = secretAnswer(c.info)
+      const box = el.closest('.confirm') as HTMLElement | null
+      box?.querySelector('.secret-err')?.remove()
+      if (r.error) {
+        box?.querySelector('.confirm-btns')?.insertAdjacentHTML('beforebegin', `<div class="secret-err">${esc(r.error)}</div>`)
+        break
+      }
+      post({ type: 'secret', id, answer: r.answer })
+      secretForm(c.info).sent = true
+      renderTail()
+      break
+    }
     case 'openImage':
       post({ type: 'openImage', id, name: el.dataset.name || '' })
       break
@@ -637,6 +797,7 @@ const api = {
       case 'confirm_resolved': {
         const c = state.confirms.find(x => x.info.id === e.confirm_id)
         if (c) c.resolved = { approved: e.approved, by: e.by }
+        delete secretForms[e.confirm_id]
         break
       }
       case 'run_finished':

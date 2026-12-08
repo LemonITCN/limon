@@ -2,8 +2,8 @@
 
 use crate::db::{params, Db, OptionalExtension};
 use crate::keys::Keys;
-use limon_proto::api::{ConfirmInfo, Message, ModelRef, ServerWs};
-use limon_proto::worker::{McpStatusItem, ServerToWorker, ToolResult};
+use limon_proto::api::{BrowserResult, ConfirmInfo, Message, ModelRef, SecretAnswer, ServerWs};
+use limon_proto::worker::{BrowserStatus, McpStatusItem, ServerToWorker, ToolResult};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -145,7 +145,19 @@ pub struct PendingConfirm {
     pub session_id: String,
     pub user_id: String,
     pub info: ConfirmInfo,
-    pub tx: oneshot::Sender<(bool, String)>,
+    pub tx: oneshot::Sender<ConfirmAnswer>,
+}
+
+/// 用户对确认卡片的回答。
+#[derive(Default)]
+pub struct ConfirmAnswer {
+    pub approve: bool,
+    /// 谁处理的，或「超时」「已停止」
+    pub by: String,
+    /// 选了哪个选项（有 choices 的卡片）
+    pub choice: Option<String>,
+    /// 填写登录信息卡片的内容（不落库）
+    pub secret: Option<SecretAnswer>,
 }
 
 pub struct LoginTicket {
@@ -178,6 +190,14 @@ pub struct AppState {
     pub mcp: limon_mcp::Manager,
     pub runs: Mutex<HashMap<String, ActiveRun>>,
     pub confirms: Mutex<HashMap<String, PendingConfirm>>,
+    /// 等设备回结果的浏览器调用：call_id → (令牌 ID, 通道)
+    pub browser_waits: Mutex<HashMap<String, (String, oneshot::Sender<BrowserResult>)>>,
+    /// 每个会话最近快照里的元素：ref → 那一行描述（判断敏感操作用）
+    pub browser_refs: Mutex<HashMap<String, HashMap<String, String>>>,
+    /// 各 worker 报上来的内置浏览器状态
+    pub worker_browser: RwLock<HashMap<String, BrowserStatus>>,
+    /// worker 浏览器「本会话」授权的网站：(会话, worker) → 网站
+    pub worker_site_grants: Mutex<HashMap<(String, String), HashSet<String>>>,
     pub tickets: Mutex<HashMap<String, LoginTicket>>,
     pub unlock_nonces: Mutex<HashMap<String, (String, Instant)>>,
     pub rate: crate::rate::Limiter,
@@ -235,6 +255,22 @@ impl AppState {
                 let _ = c.tx.send(msg.clone());
             }
         }
+    }
+
+    /// 这个令牌有没有在线的事件流连接。
+    pub fn token_online(&self, token_id: &str) -> bool {
+        self.clients.read().values().any(|c| c.token_id == token_id)
+    }
+
+    /// 推给某个令牌（某台设备）的连接。
+    pub fn to_token(&self, token_id: &str, msg: ServerWs) -> bool {
+        let mut sent = false;
+        for c in self.clients.read().values() {
+            if c.token_id == token_id && c.tx.send(msg.clone()).is_ok() {
+                sent = true;
+            }
+        }
+        sent
     }
 
     /// 某用户有没有在线客户端正看着这个会话。

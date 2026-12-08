@@ -247,6 +247,7 @@ public enum SelfTest {
             if let m = await newModel(store) {
                 let t = await turn(store, m, "记忆里有什么")
                 check(t.contains("MEM:有"), "普通会话读得到记忆")
+                check(m.webSearch && m.session?.webSearch != false, "新会话默认打开联网搜索")
             }
             try? await api.send("POST", "/api/memories", ["type": "reference", "title": "手动记的", "content": "资料在网盘"])
             let all: [MemoryItem] = (try? await api.get("/api/memories")) ?? []

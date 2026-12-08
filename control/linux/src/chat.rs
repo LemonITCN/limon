@@ -61,6 +61,8 @@ pub struct ChatPage {
     /// 新会话选中的智能体（Null = 默认 Limon）；打开已有会话时为它所属的智能体
     agent: RefCell<Value>,
     incognito: Cell<bool>,
+    /// 联网搜索开关（新会话默认打开；打开已有会话时取会话上的值）
+    web_search: Cell<bool>,
     has_more: Cell<bool>,
     loading_more: Cell<bool>,
     busy: Cell<bool>,
@@ -271,9 +273,39 @@ impl ChatPage {
         menu_btn.add_css_class("flat");
         menu_btn.set_tooltip_text(Some("更多"));
 
-        let (root, hb) = crate::shell::page(&title_btn, &panel_split);
+        // ---- 右侧内置浏览器面板（docs/browser.md 2）：与对话左右分栏，可拖宽度；收到 browser_call 时自动打开 ----
+        let browser = crate::browser::get();
+        browser.root.set_visible(false);
+        let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+        paned.set_start_child(Some(&panel_split));
+        paned.set_end_child(Some(&browser.root));
+        paned.set_resize_start_child(true);
+        paned.set_resize_end_child(true);
+        // 窗口窄时允许压缩（窗口最小 360 宽，两边各自的最小宽度加起来放不下）
+        paned.set_shrink_start_child(true);
+        paned.set_shrink_end_child(true);
+        let first_open = Rc::new(Cell::new(true));
+        let pw = paned.downgrade();
+        browser.root.connect_visible_notify(move |r| {
+            if r.is_visible() && first_open.replace(false) {
+                if let Some(p) = pw.upgrade() {
+                    let w = p.width();
+                    if w > 0 {
+                        p.set_position(w / 2);
+                    }
+                }
+            }
+        });
+        let browser_btn = gtk::ToggleButton::new();
+        browser_btn.set_child(Some(&LIcon::new("globe", 18)));
+        browser_btn.add_css_class("flat");
+        browser_btn.set_tooltip_text(Some("浏览器"));
+        browser.root.bind_property("visible", &browser_btn, "active").sync_create().bidirectional().build();
+
+        let (root, hb) = crate::shell::page(&title_btn, &paned);
         hb.pack_end(&menu_btn);
         hb.pack_end(&settings_btn);
+        hb.pack_end(&browser_btn);
 
         let add_worker = gtk::MenuButton::new();
         add_worker.set_child(Some(&icons::label_box("plus", "Worker", 14)));
@@ -322,6 +354,7 @@ impl ChatPage {
             refs: RefCell::new(vec![]),
             agent: RefCell::new(Value::Null),
             incognito: Cell::new(false),
+            web_search: Cell::new(true),
             has_more: Cell::new(false),
             loading_more: Cell::new(false),
             busy: Cell::new(false),
@@ -654,7 +687,18 @@ impl ChatPage {
             "download" => crate::viewer::save_attachment(&s(&m, "id"), &s(&m, "name")),
             "confirm" => {
                 let Some(sid) = self.current_sid() else { return };
-                call("POST", format!("/api/sessions/{sid}/confirm"), Some(json!({"confirm_id": s(&m, "id"), "approve": b(&m, "approve")})), |_| {});
+                let mut body = json!({"confirm_id": s(&m, "id"), "approve": b(&m, "approve")});
+                // 带选项的确认卡片（如网站授权）多带用户点的选项
+                if let Some(c) = m.get("choice").and_then(|v| v.as_str()).filter(|c| !c.is_empty()) {
+                    body["choice"] = Value::String(c.to_string());
+                }
+                call("POST", format!("/api/sessions/{sid}/confirm"), Some(body), |_| {});
+            }
+            // 填写登录信息卡片（docs/worker-browser.md 3.4）：answer 原样提交；含密码，不记日志不存盘
+            "secret" => {
+                let Some(sid) = self.current_sid() else { return };
+                let Some(answer) = m.get("answer").filter(|a| a.is_object()).cloned() else { return };
+                call("POST", format!("/api/sessions/{sid}/secret"), Some(answer), |_| {});
             }
             "retry" => {
                 let last = self.messages.borrow().iter().rev().find(|x| s(x, "role") == "user").cloned();
@@ -806,8 +850,16 @@ impl ChatPage {
         a.is_null() || a["capabilities"]["computer"].as_bool().unwrap_or(true)
     }
 
+    /// 能不能显示联网搜索开关：服务器配了搜索服务，且当前智能体没关掉上网能力。
+    fn web_search_ok(&self) -> bool {
+        let avail = app().me.borrow()["web_search_available"].as_bool().unwrap_or(false);
+        let a = self.agent.borrow();
+        avail && (a.is_null() || a["capabilities"]["web"].as_bool().unwrap_or(true))
+    }
+
     fn apply_session(self: &Rc<Self>, sess: &Value, composer: bool) {
         self.session.replace(sess.clone());
+        self.web_search.set(sess.get("web_search").and_then(|x| x.as_bool()).unwrap_or(true));
         let aid = s(sess, "agent_id");
         let agent = if aid.is_empty() { Value::Null } else { app().agents.borrow().iter().find(|a| s(a, "id") == aid).cloned().unwrap_or(Value::Null) };
         self.set_title_agent(&agent);
@@ -847,6 +899,7 @@ impl ChatPage {
         self.render_refs();
         self.clear_attachments();
         self.incognito.set(false);
+        self.web_search.set(true);
         // 模型与引用的 worker 沿用上次的
         let cfg = app().cfg.borrow().clone();
         let known: Vec<String> = app().workers.borrow().iter().map(|w| s(w, "id")).collect();
@@ -1358,6 +1411,12 @@ impl ChatPage {
         self.panel.append(&self.model_list(Rc::new(|| {})));
         self.panel.append(&section_title("权限档位"));
         self.panel.append(&self.perm_list(Rc::new(|| {})));
+        if self.web_search_ok() {
+            self.panel.append(&section_title("联网"));
+            let row = self.switch_row("联网搜索", self.web_search.get(), |me, v| me.set_web_search(v));
+            row.insert_child_after(&util::info_button("需要时上网搜索最新信息，回答会注明来源；关闭后你发来的网址仍可打开"), row.first_child().as_ref());
+            self.panel.append(&row);
+        }
         self.panel.append(&section_title("记忆"));
         if self.sid.borrow().is_some() {
             let sess = self.session.borrow().clone();
@@ -1402,6 +1461,18 @@ impl ChatPage {
         let mut body = json!({});
         body[key] = Value::Bool(on);
         call("PATCH", format!("/api/sessions/{sid}"), Some(body), move |v| {
+            if v.is_object() {
+                me.apply_session(&v, false);
+            }
+        });
+    }
+
+    /// 切换联网搜索：新会话只记下来，建会话时带上；已有会话立即 PATCH。
+    fn set_web_search(self: &Rc<Self>, on: bool) {
+        self.web_search.set(on);
+        let Some(sid) = self.current_sid() else { return };
+        let me = self.clone();
+        call("PATCH", format!("/api/sessions/{sid}"), Some(json!({"web_search": on})), move |v| {
             if v.is_object() {
                 me.apply_session(&v, false);
             }
@@ -1856,7 +1927,7 @@ impl ChatPage {
                 Some(s) => s,
                 None => {
                     let mem = !me.incognito.get();
-                    let mut body = json!({"model": model, "permission": me.permission.borrow().clone(), "workers": me.sel_workers.borrow().clone(), "disabled_mcp": me.disabled_mcp.borrow().clone(), "use_memory": mem, "contribute_memory": mem});
+                    let mut body = json!({"model": model, "permission": me.permission.borrow().clone(), "workers": me.sel_workers.borrow().clone(), "disabled_mcp": me.disabled_mcp.borrow().clone(), "use_memory": mem, "contribute_memory": mem, "web_search": me.web_search.get()});
                     let agent_id = s(&me.agent.borrow(), "id");
                     if !agent_id.is_empty() {
                         body["agent_id"] = Value::String(agent_id);

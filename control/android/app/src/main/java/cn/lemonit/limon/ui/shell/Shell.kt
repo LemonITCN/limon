@@ -219,6 +219,8 @@ fun RouteContent(app: AppModel, nav: Navigator, r: Route) {
         is Route.SkillEdit -> cn.lemonit.limon.ui.settings.SkillEditScreen(app, nav, r.id, onBack = back)
         Route.Memory -> cn.lemonit.limon.ui.settings.MemoryScreen(app, onBack = back)
         Route.Instructions -> cn.lemonit.limon.ui.settings.InstructionsScreen(app, onBack = back)
+        Route.BrowserSettings -> cn.lemonit.limon.browser.BrowserSettingsScreen(app, cn.lemonit.limon.browser.LocalBrowser.current, onBack = back)
+        Route.SavedPasswords -> cn.lemonit.limon.ui.settings.SavedPasswordsScreen(app, onBack = back)
     }
 }
 

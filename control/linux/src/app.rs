@@ -363,6 +363,8 @@ impl App {
             "locked" => self.show_unlock(),
             "unauthorized" => self.signed_out(Some("登录已失效，请重新登录")),
             "connected" => {
+                // 每次连上事件流都把本机内置浏览器开关报给服务器（docs/browser.md 3.1）
+                crate::browser::report();
                 if let Some(m) = self.main.get() {
                     m.set_conn(true);
                     // 重连后补齐断线期间的变化
@@ -411,6 +413,8 @@ impl App {
                 }
                 m.workers_changed();
             }
+            "browser_call" => crate::browser::on_call(&v),
+            "browser_cancel" => crate::browser::on_cancel(&s(&v, "call_id")),
             "notification" => {
                 let n = v["notification"].clone();
                 self.unread.set(self.unread.get() + 1);

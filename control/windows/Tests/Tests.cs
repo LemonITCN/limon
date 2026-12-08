@@ -406,3 +406,74 @@ public class ServerTextTests
         Assert.Equal("INFO 启动", ServerText.StripAnsi("\u001b[32mINFO\u001b[0m 启动"));
     }
 }
+
+/// <summary>内置浏览器（docs/browser.md）的纯逻辑：地址检查、站点名、地址栏、命令映射、截图换算、标签列表</summary>
+public class BrowserTextTests
+{
+    [Fact]
+    public void AllowsOnlyHttpAndBlank()
+    {
+        Assert.True(BrowserText.Allowed("https://example.com/a?b=1"));
+        Assert.True(BrowserText.Allowed("http://192.168.1.1"));
+        Assert.True(BrowserText.Allowed("about:blank"));
+        foreach (var u in new[] { "file:///C:/x", "javascript:alert(1)", "intent://x", "mailto:a@b.c", "about:config", "data:text/html,x", "" })
+            Assert.False(BrowserText.Allowed(u), u);
+    }
+
+    [Fact]
+    public void SiteStripsWww()
+    {
+        Assert.Equal("example.com", BrowserText.Site("https://WWW.Example.com/path"));
+        Assert.Equal("mail.example.com", BrowserText.Site("https://mail.example.com"));
+        Assert.Equal("192.168.1.1", BrowserText.Site("http://192.168.1.1:8080/"));
+        Assert.Equal("", BrowserText.Site("about:blank"));
+    }
+
+    [Fact]
+    public void AddressBarInput()
+    {
+        Assert.Equal("https://example.com", BrowserText.FromAddressBar(" example.com "));
+        Assert.Equal("https://example.com/a b", BrowserText.FromAddressBar("https://example.com/a b") is { } x ? x.Replace("%20", " ") : null);
+        Assert.Equal("http://localhost:3000/x", BrowserText.FromAddressBar("localhost:3000/x"));
+        Assert.Equal("http://192.168.1.1", BrowserText.FromAddressBar("192.168.1.1"));
+        Assert.Null(BrowserText.FromAddressBar("hello world"));
+        Assert.Null(BrowserText.FromAddressBar("javascript:alert(1)"));
+        Assert.Null(BrowserText.FromAddressBar("file:///c:/a"));
+        Assert.Null(BrowserText.FromAddressBar("intranet"));
+    }
+
+    [Fact]
+    public void CommandMapping()
+    {
+        Assert.Equal("text", BrowserText.Command("get_text"));
+        Assert.Equal("fill", BrowserText.Command("fill_form"));
+        Assert.Equal("press", BrowserText.Command("press_key"));
+        Assert.Equal("click", BrowserText.Command("click"));
+        Assert.Null(BrowserText.Command("navigate"));
+        Assert.True(BrowserText.AppendsSnapshot("scroll"));
+        Assert.False(BrowserText.AppendsSnapshot("snapshot"));
+    }
+
+    [Fact]
+    public void ShotScaling()
+    {
+        Assert.Equal((1280, 720), BrowserText.ShotSize(2560, 1440));
+        Assert.Equal((800, 600), BrowserText.ShotSize(800, 600));
+        Assert.Equal((640, 1280), BrowserText.ShotSize(1000, 2000));
+        // 视口 1280×720 CSS、dpr 2：截图原始 2560 宽，缩到 1280，图上 1 像素 = 1 CSS 像素
+        var m = BrowserText.DefaultMap(1280, 720, 2);
+        Assert.Equal((100.0, 50.0), m.ToCss(100, 50));
+        // 元素截图：偏移 + 缩放
+        var e = new BrowserText.ShotMap(0.5, 10, 20);
+        Assert.Equal((60.0, 70.0), e.ToCss(100, 100));
+    }
+
+    [Fact]
+    public void TabListFormat()
+    {
+        var s = BrowserText.TabList(new List<(string, string)> { ("首页", "https://a.com/"), ("", "about:blank") }, 1);
+        Assert.Equal("[1] 首页 — https://a.com/\n[2] （无标题） — about:blank（当前）", s);
+        Assert.True(BrowserText.ValidId("01JD-abc_9"));
+        Assert.False(BrowserText.ValidId("../x"));
+    }
+}

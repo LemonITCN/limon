@@ -33,6 +33,7 @@ export const router = createRouter({
         { path: 'agents', name: 'agents', component: () => import('@/views/AgentsView.vue'), meta: { title: '智能体' } },
         { path: 'skills', name: 'skills', component: () => import('@/views/SkillsView.vue'), meta: { title: 'Skills' } },
         { path: 'providers', name: 'providers', component: () => import('@/views/ProvidersView.vue'), meta: { title: '模型供应商' } },
+        { path: 'search', name: 'search', component: () => import('@/views/SearchView.vue'), meta: { title: '联网搜索' } },
         { path: 'sessions', name: 'sessions', component: () => import('@/views/SessionsView.vue'), meta: { title: '会话审计' } },
         { path: 'tasks', name: 'tasks', component: () => import('@/views/TasksView.vue'), meta: { title: '定时任务' } },
         { path: 'usage', name: 'usage', component: () => import('@/views/UsageView.vue'), meta: { title: '用量' } },

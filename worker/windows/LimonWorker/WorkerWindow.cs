@@ -21,6 +21,8 @@ internal sealed class WorkerWindow : Window
     private bool busy, refreshing;
     private string lastShape = "";
     private List<JObj>? mcpFull;
+    /// <summary>内置浏览器设置（控制接口 GET /browser）；服务没运行或取不到时为 null</summary>
+    private JObj? browser;
 
     public WorkerWindow(bool startHidden)
     {
@@ -93,6 +95,12 @@ internal sealed class WorkerWindow : Window
             if (!System.IO.File.Exists(WorkerCli.Exe)) throw new Exception("找不到 limon-worker.exe，请重新安装 Limon Worker");
             status = await WorkerCli.Status();
             error = null;
+            browser = null;
+            if (status.Joined && status.Running)
+            {
+                try { browser = await WorkerCli.Browser(status.DataDir); }
+                catch { }
+            }
         }
         catch (Exception e) { error = e.Message; }
         finally { refreshing = false; }
@@ -124,7 +132,7 @@ internal sealed class WorkerWindow : Window
     {
         // 状态没变时不重建（避免每 3 秒打断输入）
         var shape = (status == null ? "" : Json.Stringify(Json.O("j", status.Joined, "s", status.Service, "r", status.Running, "c", status.Connected, "e", status.LastError,
-            "p", status.LocalMaxPermission, "sp", status.ServerMaxPermission, "n", status.Name, "m", Json.A(status.Mcp), "pc", status.PendingChanges))) + "|" + error + "|" + busy;
+            "p", status.LocalMaxPermission, "sp", status.ServerMaxPermission, "n", status.Name, "m", Json.A(status.Mcp), "pc", status.PendingChanges, "b", browser))) + "|" + error + "|" + busy;
         if (!force && shape == lastShape) return;
         lastShape = shape;
         col.Children.Clear();
@@ -161,6 +169,8 @@ internal sealed class WorkerWindow : Window
             K.SettingRow("本机最高权限", permCtl, "这台电脑允许 Limon 做到哪一步；与管理员在后台设的上限取更严的一个"),
             status.ServerMaxPermission != null ? K.SettingRow("管理员设的上限", K.Text(PermLabel(status.ServerMaxPermission), 13.5, Th.Text2)) : null), 0, 18, 0, 0));
 
+        col.Children.Add(K.Margin(BrowserSection(), 0, 18, 0, 0));
+
         // MCP
         var mcpHost = new StackPanel();
         var add = K.Btn("添加", () => EditMcp(null), "secondary", "plus");
@@ -181,6 +191,61 @@ internal sealed class WorkerWindow : Window
         }, "danger", "logout");
         leave.HorizontalAlignment = HorizontalAlignment.Left;
         col.Children.Add(K.Margin(leave, 0, 12, 0, 0));
+    }
+
+    /// <summary>「浏览器」一节（docs/worker-browser.md）：允许 AI 使用、显示窗口、内核、一直允许的网站、清除数据；都走本机控制接口</summary>
+    private FrameworkElement BrowserSection()
+    {
+        if (browser == null) return K.Section("浏览器", K.SettingRow("浏览器", K.Text("worker 服务没有运行", 13.5, Th.Text2)));
+        var dataDir = status!.DataDir;
+        var st = browser.ObjOrEmpty("status");
+        var enabled = K.Switch(st.Bool("enabled"), on => Do(async () =>
+        {
+            await WorkerCli.BrowserSet(dataDir, Json.O("enabled", on));
+            return "";
+        }));
+        enabled.IsEnabled = !busy;
+        var headed = K.Switch(st.Bool("headed"), on => Do(async () =>
+        {
+            await WorkerCli.BrowserSet(dataDir, Json.O("headed", on));
+            return "";
+        }));
+        headed.IsEnabled = !busy && st.Bool("can_show");
+        var sites = new StackPanel();
+        var list = browser.Strs("always_sites");
+        if (list.Count == 0) sites.Children.Add(K.SettingRow("一直允许的网站", K.Text("无", 13.5, Th.Text2)));
+        else
+        {
+            sites.Children.Add(K.Margin(K.Muted("一直允许的网站", 12), 14, 10, 14, 4));
+            foreach (var site in list)
+            {
+                var del = K.IconBtn("trash", "删除", () => Do(async () =>
+                {
+                    await WorkerCli.BrowserRemoveSite(dataDir, site);
+                    return "";
+                }), 15);
+                del.IsEnabled = !busy;
+                var row = K.Bar(K.Text(site, 13.5), null, del, 8);
+                row.Margin = new Thickness(14, 2, 8, 2);
+                sites.Children.Add(row);
+            }
+        }
+        var clear = K.Btn("清除", () =>
+        {
+            if (Dialog.Confirm("清除浏览器数据", "会清掉浏览器里的登录状态，网站需要重新登录。", "清除", danger: true, owner: this))
+                Do(async () =>
+                {
+                    await WorkerCli.BrowserClear(dataDir);
+                    return "";
+                }, "已清除浏览器数据");
+        }, "danger");
+        clear.IsEnabled = !busy;
+        return K.Section("浏览器",
+            K.SettingRow("允许 AI 使用浏览器", enabled),
+            K.SettingRow("显示浏览器窗口", headed, "打开后能在这台电脑上看到 AI 操作的浏览器窗口；没有图形会话时不能显示"),
+            K.SettingRow("内核", K.Text(st.Str("engine"), 13.5, Th.Text2)),
+            sites,
+            K.SettingRow("清除浏览器数据", clear));
     }
 
     private static string PermLabel(string p) => p switch { "readonly" => "只读", "confirm" => "危险操作需确认", _ => "完全信任" };

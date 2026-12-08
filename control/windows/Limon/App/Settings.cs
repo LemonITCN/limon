@@ -74,6 +74,30 @@ internal sealed class Settings
         Save();
     }
 
+    /// <summary>内置浏览器开关（本机，默认打开；改了要报给服务器 PUT /api/me/browser）</summary>
+    public bool BrowserEnabled { get => data.Bool("browser_enabled", true); set { data["browser_enabled"] = value; Save(); } }
+
+    /// <summary>浏览器面板宽度</summary>
+    public double BrowserWidth { get => data.Num("browser_width", 560); set { data["browser_width"] = value; Save(); } }
+
+    /// <summary>内置浏览器里「一直允许」的网站（站点名，docs/browser.md 1）</summary>
+    public List<string> BrowserSites => data.Strs("browser_sites");
+
+    public void AllowSite(string site)
+    {
+        var list = BrowserSites;
+        if (list.Contains(site)) return;
+        list.Add(site);
+        data["browser_sites"] = Json.A(list);
+        Save();
+    }
+
+    public void RemoveSite(string site)
+    {
+        data["browser_sites"] = Json.A(BrowserSites.Where(s => s != site));
+        Save();
+    }
+
     /// <summary>用户选择「跳过」的版本</summary>
     public string SkippedVersion { get => data.Str("skipped_version"); set { data["skipped_version"] = value; Save(); } }
 }

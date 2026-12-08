@@ -30,6 +30,10 @@ internal sealed class AppState
     public event Action<JObj>? NotificationArrived;
     public event Action? Locked;
     public event Action? Unauthorized;
+    /// <summary>内置浏览器的一步（docs/browser.md 3.2）：browser_call 原样消息</summary>
+    public event Action<JObj>? BrowserCall;
+    /// <summary>browser_cancel 的 call_id</summary>
+    public event Action<string>? BrowserCancel;
 
     public AppState(Api api) { Api = api; }
 
@@ -153,6 +157,17 @@ internal sealed class AppState
 
     private bool everConnected;
 
+    /// <summary>PUT /api/me/browser {enabled}：登录后、每次连上事件流、改开关时调用</summary>
+    public void ReportBrowser()
+    {
+        var on = Settings.Shared.BrowserEnabled;
+        Ui.Run(async () =>
+        {
+            try { await Api.Put("/api/me/browser", Json.O("enabled", on)); }
+            catch (ApiException e) { Log.Error("上报内置浏览器开关失败：" + e.Message); }
+        });
+    }
+
     private void OnState(string s)
     {
         ConnState = s;
@@ -160,6 +175,8 @@ internal sealed class AppState
         switch (s)
         {
             case "connected":
+                // 每次连上都把本机的内置浏览器开关报给服务器（记在这台设备的令牌上）
+                ReportBrowser();
                 // 重连后补一次列表（断线期间的变化）
                 if (everConnected) Ui.Run(async () => { try { await LoadAll(); } catch (ApiException) { } });
                 everConnected = true;
@@ -198,6 +215,12 @@ internal sealed class AppState
                 break;
             case "locked":
                 Locked?.Invoke();
+                break;
+            case "browser_call":
+                BrowserCall?.Invoke(m);
+                break;
+            case "browser_cancel":
+                BrowserCancel?.Invoke(m.Str("call_id"));
                 break;
         }
     }

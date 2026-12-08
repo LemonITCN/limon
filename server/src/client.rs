@@ -31,7 +31,11 @@ pub fn routes() -> Router<St> {
         .route("/sessions/{id}/messages", get(list_messages).post(send_message))
         .route("/sessions/{id}/cancel", post(cancel))
         .route("/sessions/{id}/confirm", post(confirm))
+        .route("/sessions/{id}/secret", post(secret))
+        .route("/me/credentials", get(list_credentials))
+        .route("/me/credentials/{cid}", axum::routing::delete(del_credential))
         .route("/sessions/{id}/ui/{ui_id}/answer", post(ui_answer))
+        .route("/browser/calls/{call_id}/result", post(browser_result).layer(DefaultBodyLimit::max(24 << 20)))
         .route("/attachments", post(upload).layer(DefaultBodyLimit::max(1100 << 20)))
         .route("/attachments/{id}", get(download))
         .route("/notifications", get(notifications))
@@ -233,11 +237,12 @@ async fn create_session(State(st): State<St>, a: Auth, Json(mut req): Json<NewSe
     let perm = req.permission.unwrap_or_default();
     let (id2, uid, p, m, ws, dm) = (id.clone(), a.user.id.clone(), req.model.provider_id.clone(), req.model.model_id.clone(), serde_json::to_string(&req.workers).unwrap_or_default(), serde_json::to_string(&req.disabled_mcp).unwrap_or_default());
     let (agent_id, um, cm) = (agent.as_ref().map(|x| x.id.clone()), req.use_memory.unwrap_or(true) as i64, req.contribute_memory.unwrap_or(true) as i64);
+    let ws_on = req.web_search.unwrap_or(true) as i64;
     st.db
         .call(move |c| {
             c.execute(
-                "INSERT INTO sessions(id, user_id, title, provider_id, model_id, permission, workers, disabled_mcp, agent_id, use_memory, contribute_memory, created_at, updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
-                params![id2, uid, title, p, m, perm.as_str(), ws, dm, agent_id, um, cm, now],
+                "INSERT INTO sessions(id, user_id, title, provider_id, model_id, permission, workers, disabled_mcp, agent_id, use_memory, contribute_memory, web_search, created_at, updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?13,?12,?12)",
+                params![id2, uid, title, p, m, perm.as_str(), ws, dm, agent_id, um, cm, now, ws_on],
             )
         })
         .await?;
@@ -258,7 +263,7 @@ async fn patch_session(State(st): State<St>, a: Auth, Path(id): Path<String>, Js
     if let Some(ws) = req.workers.as_mut() {
         check_workers(&st, &a, ws).await?;
     }
-    let (um, cm) = (req.use_memory, req.contribute_memory);
+    let (um, cm, wsch) = (req.use_memory, req.contribute_memory, req.web_search);
     let (sid, title, perm, pinned, ws, dm) = (
         s.id.clone(),
         req.title.map(|t| crate::auth::clip(&t, 60)),
@@ -289,6 +294,9 @@ async fn patch_session(State(st): State<St>, a: Auth, Path(id): Path<String>, Js
             }
             if let Some(v) = cm {
                 c.execute("UPDATE sessions SET contribute_memory = ?1 WHERE id = ?2", params![v as i64, sid])?;
+            }
+            if let Some(v) = wsch {
+                c.execute("UPDATE sessions SET web_search = ?1 WHERE id = ?2", params![v as i64, sid])?;
             }
             Ok(())
         })
@@ -379,6 +387,7 @@ async fn send_message(State(st): State<St>, a: Auth, Path(id): Path<String>, Jso
         crate::sessions::add_worker(&st, &s.id, &w).await?;
     }
     let extra = crate::sessions::Extra { refs, deliver_worker: req.deliver_worker.clone(), ui_answer: None };
+    set_browser_token(&st, &s.id, &a.token_id).await?;
     Ok(Json(crate::sessions::post_user_message_ex(&st, &s, req.text, atts, req.model, extra).await?))
 }
 
@@ -390,7 +399,27 @@ async fn cancel(State(st): State<St>, a: Auth, Path(id): Path<String>) -> ApiRes
 
 async fn confirm(State(st): State<St>, a: Auth, Path(id): Path<String>, Json(req): Json<ConfirmReq>) -> ApiResult<Json<Value>> {
     crate::sessions::owned_session(&st, &a.user.id, false, &id).await?;
-    crate::sessions::confirm_reply(&st, &a.user, &id, &req.confirm_id, req.approve)?;
+    crate::sessions::confirm_reply(&st, &a.user, &id, &req.confirm_id, req.approve, req.choice.clone())?;
+    Ok(Json(json!({})))
+}
+
+async fn secret(State(st): State<St>, a: Auth, Path(id): Path<String>, Json(req): Json<SecretAnswer>) -> ApiResult<Json<Value>> {
+    crate::sessions::owned_session(&st, &a.user.id, false, &id).await?;
+    for v in [&req.username, &req.password].into_iter().flatten() {
+        ensure(v.len() <= 1000, "内容太长")?;
+    }
+    ensure(req.values.values().all(|v| v.len() <= 1000), "内容太长")?;
+    crate::sessions::secret_reply(&st, &a.user, &id, req)?;
+    Ok(Json(json!({})))
+}
+
+async fn list_credentials(State(st): State<St>, a: Auth) -> ApiResult<Json<Vec<SavedCredential>>> {
+    Ok(Json(crate::credentials::list(&st, &a.user.id, None).await?))
+}
+
+async fn del_credential(State(st): State<St>, a: Auth, Path(cid): Path<String>) -> ApiResult<Json<Value>> {
+    ensure(crate::credentials::delete(&st, &a.user.id, &cid).await?, "没有这个账号")?;
+    crate::audit::log(&st, &a.user.id, "credential.delete", &cid, "", String::new()).await;
     Ok(Json(json!({})))
 }
 
@@ -415,7 +444,32 @@ async fn ui_answer(State(st): State<St>, a: Auth, Path((id, ui_id)): Path<(Strin
     u.answered_at = now_ms();
     crate::sessions::update_message(&st, &m).await?;
     let extra = crate::sessions::Extra { refs: vec![], deliver_worker: None, ui_answer: Some(UiAnswer { ui_id, value }) };
+    set_browser_token(&st, &s.id, &a.token_id).await?;
     Ok(Json(crate::sessions::post_user_message_ex(&st, &s, summary, vec![], None, extra).await?))
+}
+
+/// 记下这个会话最后是哪台设备（令牌）发的消息：模型的浏览器操作发给那台设备（docs/browser.md 4.1）。
+async fn set_browser_token(st: &St, session_id: &str, token_id: &str) -> ApiResult<()> {
+    let (sid, tid) = (session_id.to_string(), token_id.to_string());
+    st.db.call(move |c| c.execute("UPDATE sessions SET browser_token = ?1 WHERE id = ?2", params![tid, sid])).await?;
+    Ok(())
+}
+
+/// 设备回报浏览器一步的结果。只认发出这一步时选中的那台设备。
+async fn browser_result(State(st): State<St>, a: Auth, Path(call_id): Path<String>, Json(r): Json<BrowserResult>) -> ApiResult<Json<Value>> {
+    let w = {
+        let mut waits = st.browser_waits.lock();
+        match waits.get(&call_id) {
+            Some((tid, _)) if *tid == a.token_id => waits.remove(&call_id),
+            Some(_) => return Err(ApiErr::not_found("浏览器调用")),
+            None => None,
+        }
+    };
+    if let Some((_, tx)) = w {
+        let _ = tx.send(r);
+    }
+    // 已经超时或取消的也回 {}，客户端不用处理
+    Ok(Json(json!({})))
 }
 
 // ---------------- 附件 ----------------

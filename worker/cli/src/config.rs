@@ -19,6 +19,26 @@ pub struct Config {
     pub local_max_permission: Permission,
     #[serde(default = "yes")]
     pub auto_update: bool,
+    /// 内置浏览器设置（docs/worker-browser.md 4）
+    #[serde(default)]
+    pub browser: BrowserCfg,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowserCfg {
+    /// 允许 AI 使用浏览器
+    pub enabled: bool,
+    /// 显示浏览器窗口
+    pub headed: bool,
+    /// 「一直允许」的网站
+    pub always_sites: Vec<String>,
+}
+
+impl Default for BrowserCfg {
+    fn default() -> Self {
+        BrowserCfg { enabled: true, headed: false, always_sites: vec![] }
+    }
 }
 
 fn yes() -> bool {

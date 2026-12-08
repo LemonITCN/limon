@@ -7,6 +7,8 @@ import { LoginView } from '../views/auth/LoginView';
 import { UnlockView, ChangePasswordView } from '../views/auth/UnlockView';
 import { MainView } from '../views/main/MainView';
 import { ImageViewer, viewer } from '../views/session/ImageViewer';
+import { BrowserLayer } from '../browser/BrowserView';
+import { browser } from '../browser/BrowserModel';
 
 /** 应用根：登录 / 改密码 / 主界面切换，解锁遮罩、看图、输入对话框、提示条。 */
 @Entry
@@ -20,6 +22,7 @@ struct Index {
         ChangePasswordView()
       } else if (app.phase === 'main') {
         MainView()
+        BrowserLayer()
       } else {
         // 启动时读本机登录状态的片刻：居中放柠檬宝宝，接住系统启动页
         Column() {
@@ -77,6 +80,10 @@ struct Index {
     }
     if (viewer.current !== null) {
       viewer.current = null;
+      return true;
+    }
+    if (browser.open) {
+      browser.backOrClose();
       return true;
     }
     if (app.sidebarOverlay) {

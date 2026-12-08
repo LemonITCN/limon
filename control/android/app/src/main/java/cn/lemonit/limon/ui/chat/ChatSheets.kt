@@ -139,6 +139,12 @@ fun SessionSettings(app: AppModel, c: ChatController) {
             if (workers.isEmpty()) LText("没有可用的 Worker", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Limon.colors.text2)
             WorkerChecklist(workers, c.workers) { c.toggleWorker(it) }
         }
+        // 会话级联网搜索开关：服务器没配搜索服务或智能体关了联网能力时不显示
+        if (c.webSearchShown) {
+            Section(title = "联网") {
+                SwitchRow("联网搜索", c.webSearch, { c.setWebSearch(it) }, subtitle = "需要时上网搜索最新信息，回答会注明来源；关闭后你发来的网址仍可打开")
+            }
+        }
         // 会话级记忆开关（docs/platform.md 4.4）
         Section(title = "记忆", footer = if (!c.memoryAllowed) "这个智能体关闭了记忆" else null) {
             if (c.isNew) {

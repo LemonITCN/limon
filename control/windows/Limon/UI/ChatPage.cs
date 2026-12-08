@@ -31,6 +31,8 @@ internal sealed class ChatPage : Page
     /// <summary>智能体（null 是默认的 Limon）、记忆开关、引用的 worker 文件、附件转存</summary>
     private string? agentId;
     private bool useMemory = true, contributeMemory = true;
+    /// <summary>联网搜索开关（默认开）</summary>
+    private bool webSearch = true;
     private readonly List<JObj> refs = new();
     private bool deliverOn;
     private string? deliverWorker;
@@ -75,6 +77,9 @@ internal sealed class ChatPage : Page
 
     public bool MemoryAllowed => AgentDef?.ObjOrEmpty("capabilities").Bool("memory", true) ?? true;
 
+    /// <summary>服务器配了搜索服务、且智能体没关「联网」能力时才显示联网搜索开关</summary>
+    public bool WebSearchShown => S.Me.Bool("web_search_available", false) && (AgentDef?.ObjOrEmpty("capabilities").Bool("web", true) ?? true);
+
     public ChatPage(string? sessionId) { SessionId = sessionId; }
 
     public override string NavKey => SessionId == null ? "new" : "session:" + SessionId;
@@ -105,7 +110,8 @@ internal sealed class ChatPage : Page
                 panel.Refresh();
                 W.ToggleRightPanel(panel);
             });
-            if (SessionId == null || session == null) return settings;
+            var browser = K.IconBtn("globe", "浏览器", () => W.ToggleBrowser());
+            if (SessionId == null || session == null) return K.Row(2, browser, settings);
             var more = K.IconBtn("more", "更多", null);
             more.Click += (_, _) =>
             {
@@ -114,7 +120,7 @@ internal sealed class ChatPage : Page
                 m.Items.Add(K.Item("删除会话", () => SessionActions.Delete(W, session!)));
                 m.IsOpen = true;
             };
-            return K.Row(2, settings, more);
+            return K.Row(2, browser, settings, more);
         }
     }
 
@@ -210,6 +216,7 @@ internal sealed class ChatPage : Page
         agentId = ss["agent_id"] as string;
         useMemory = ss.Bool("use_memory", true);
         contributeMemory = ss.Bool("contribute_memory", true);
+        webSearch = ss.Bool("web_search", true);
         busy = ss.Str("status") is "running" or "waiting_confirm";
     }
 
@@ -321,6 +328,7 @@ internal sealed class ChatPage : Page
         workers = st.LastWorkers.Where(S.Workers.ContainsKey).ToList();
         permission = st.LastPermission;
         useMemory = contributeMemory = true;
+        webSearch = true;
         mcpEnabled = -1;
         RefreshComposer();
         RefreshHeader();
@@ -536,7 +544,18 @@ internal sealed class ChatPage : Page
             case "confirm":
                 Ui.Run(async () =>
                 {
-                    try { await s.Api.Post($"/api/sessions/{SessionId}/confirm", Json.O("confirm_id", m.Str("id"), "approve", m.Bool("approve"))); }
+                    // 有选项的卡片（如网站授权）带上选了哪个 choice（docs/worker-browser.md 3.3）
+                    var body = Json.O("confirm_id", m.Str("id"), "approve", m.Bool("approve")).SetIf("choice", m.Str("choice"));
+                    try { await s.Api.Post($"/api/sessions/{SessionId}/confirm", body); }
+                    catch (ApiException e) { W.ShowToast(e.Message); }
+                });
+                break;
+            case "secret":
+                // 填写登录信息卡片（docs/worker-browser.md 3.4）：answer 原样提交；含密码，不写日志、不存盘
+                if (m.Obj("answer") is not { } answer) break;
+                Ui.Run(async () =>
+                {
+                    try { await s.Api.Post($"/api/sessions/{SessionId}/secret", answer); }
                     catch (ApiException e) { W.ShowToast(e.Message); }
                 });
                 break;
@@ -782,7 +801,7 @@ internal sealed class ChatPage : Page
             {
                 // 新会话：先建会话，再发第一条
                 var body = Json.O("model", model, "permission", permission, "workers", Json.A(workers), "disabled_mcp", Json.A(disabledMcp),
-                    "use_memory", useMemory, "contribute_memory", contributeMemory);
+                    "use_memory", useMemory, "contribute_memory", contributeMemory, "web_search", webSearch);
                 if (agentId != null) body["agent_id"] = agentId;
                 var ss = await s.Api.Post("/api/sessions", body);
                 Settings.Shared.LastModel = model;
@@ -1285,6 +1304,14 @@ internal sealed class ChatPage : Page
         if (SessionId != null) Patch(Json.O("use_memory", use, "contribute_memory", contribute));
         else ShowEmpty();
     }
+    public bool WebSearch => webSearch;
+
+    /// <summary>会话设置面板里的「联网搜索」</summary>
+    public void SetWebSearch(bool on)
+    {
+        webSearch = on;
+        if (SessionId != null) Patch(Json.O("web_search", on));
+    }
     public JObj? ModelRef => model;
     public string Permission => permission;
 }
@@ -1358,6 +1385,13 @@ internal sealed class SessionSettingsPanel : Border
                 Refresh();
             });
             col.Children.Add(rb);
+        }
+
+        if (page.WebSearchShown)
+        {
+            col.Children.Add(K.Margin(K.Text("联网", 13, Th.Text2, bold: true), 0, 18, 0, 6));
+            var webSw = K.Switch(page.WebSearch, on => page.SetWebSearch(on));
+            col.Children.Add(K.Margin(K.Bar(null, K.Row(6, K.Text("联网搜索", 13), K.Info("需要时上网搜索最新信息，回答会注明来源；关闭后你发来的网址仍可打开")), webSw), 0, 4, 0, 4));
         }
 
         col.Children.Add(K.Margin(K.Text("记忆", 13, Th.Text2, bold: true), 0, 18, 0, 6));

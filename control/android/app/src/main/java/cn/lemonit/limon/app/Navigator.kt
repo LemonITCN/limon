@@ -44,6 +44,8 @@ sealed interface Route {
     data class SkillEdit(val id: String?) : Route
     data object Memory : Route
     data object Instructions : Route
+    data object BrowserSettings : Route
+    data object SavedPasswords : Route
 }
 
 /**

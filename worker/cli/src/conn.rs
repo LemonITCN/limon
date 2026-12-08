@@ -41,6 +41,7 @@ pub struct Shared {
     pub running: Mutex<HashMap<String, tokio::task::AbortHandle>>,
     pub update_now: tokio::sync::Notify,
     pub stop: tokio::sync::Notify,
+    pub browser: Arc<crate::browser::Browser>,
 }
 
 impl Shared {
@@ -103,6 +104,7 @@ pub fn new_shared(dir: PathBuf) -> Arc<Shared> {
         }
     });
     let cached = config::load_mcp_cache(&dir);
+    let dir_for_browser = dir.clone();
     let sh = Arc::new(Shared {
         tools: limon_tools::Ctx::new(dir.clone()),
         dir,
@@ -113,8 +115,15 @@ pub fn new_shared(dir: PathBuf) -> Arc<Shared> {
         running: Default::default(),
         update_now: Default::default(),
         stop: Default::default(),
+        browser: crate::browser::Browser::new(dir_for_browser),
     });
     let _ = cell.set(Arc::downgrade(&sh));
+    let w = Arc::downgrade(&sh);
+    sh.browser.set_on_change(move |b| {
+        if let Some(sh) = w.upgrade() {
+            sh.send(WorkerToServer::BrowserStatus { browser: b });
+        }
+    });
     sh
 }
 
@@ -198,6 +207,7 @@ async fn session(sh: &Arc<Shared>, cfg: &Config) -> Result<Ended> {
         hostname: hostname::get().map(|h| h.to_string_lossy().to_string()).unwrap_or_default(),
         has_gui: limon_tools::has_gui(),
         local_max_permission: cfg.local_max_permission,
+        browser: sh.browser.status(),
     };
     sink.send(WsMsg::Text(serde_json::to_string(&WorkerToServer::Auth(hello))?.into())).await?;
 
@@ -283,7 +293,9 @@ async fn execute(sh: &Shared, req: ToolCallReq) -> ToolResult {
     let local = sh.config().map(|c| c.local_max_permission).unwrap_or_default();
     let perm = req.permission.min(local);
     let call_id = req.call_id.clone();
-    let mut r = if req.tool == "mcp" {
+    let mut r = if req.tool == "browser" {
+        sh.browser.call(perm, &req.args).await
+    } else if req.tool == "mcp" {
         if perm == Permission::Readonly {
             ToolResult { ok: false, text: "这台电脑设成了只读，不能调用插件".into(), ..Default::default() }
         } else {

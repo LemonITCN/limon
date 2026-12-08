@@ -109,6 +109,12 @@ pub struct Me {
     /// 单个附件上限（MB）
     #[serde(default)]
     pub max_upload_mb: i64,
+    /// 服务器配了可用的联网搜索服务（没配时客户端不显示联网搜索开关）
+    #[serde(default)]
+    pub web_search_available: bool,
+    /// 这台设备（当前令牌）开着内置浏览器（docs/browser.md）
+    #[serde(default)]
+    pub browser: bool,
     /// 用网页 Cookie 登录时给出 CSRF 值（刷新页面后用它恢复）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub csrf: Option<String>,
@@ -215,6 +221,9 @@ pub struct WorkerInfo {
     pub mcp_count: i64,
     #[serde(default)]
     pub update_version: Option<String>,
+    /// worker 开着内置浏览器（docs/worker-browser.md）
+    #[serde(default)]
+    pub browser: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -330,6 +339,9 @@ pub struct Session {
     pub use_memory: bool,
     #[serde(default = "yes")]
     pub contribute_memory: bool,
+    /// 联网搜索（会话设置里的开关，默认打开；网页抓取不受它控制）
+    #[serde(default = "yes")]
+    pub web_search: bool,
     pub title: String,
     pub model: ModelRef,
     pub permission: Permission,
@@ -363,6 +375,8 @@ pub struct NewSession {
     pub use_memory: Option<bool>,
     #[serde(default)]
     pub contribute_memory: Option<bool>,
+    #[serde(default)]
+    pub web_search: Option<bool>,
     pub model: ModelRef,
     #[serde(default)]
     pub permission: Option<Permission>,
@@ -390,6 +404,8 @@ pub struct PatchSession {
     pub use_memory: Option<bool>,
     #[serde(default)]
     pub contribute_memory: Option<bool>,
+    #[serde(default)]
+    pub web_search: Option<bool>,
 }
 
 /// 交互组件（docs/ui-components.md 2）。
@@ -557,12 +573,76 @@ pub struct ConfirmInfo {
     pub summary: String,
     pub reason: String,
     pub expires_at: i64,
+    /// 多个选项（为空就是同意 / 拒绝），如网站授权的「仅这次 / 本会话 / 一直允许 / 拒绝」（docs/worker-browser.md 3.3）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<ConfirmChoice>,
+    /// kind = browser_secret：请用户填写登录信息（docs/worker-browser.md 3.4）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<SecretRequest>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ConfirmChoice {
+    pub value: String,
+    pub label: String,
+    #[serde(default)]
+    pub primary: bool,
+    #[serde(default)]
+    pub danger: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SecretRequest {
+    /// 网站（主机名:端口）
+    pub origin: String,
+    pub fields: Vec<SecretField>,
+    /// 这个网站保存过的账号
+    #[serde(default)]
+    pub saved: Vec<SavedCredential>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SecretField {
+    /// username / password / code / text
+    pub kind: String,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SavedCredential {
+    pub id: String,
+    #[serde(default)]
+    pub origin: String,
+    pub username: String,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub last_used_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfirmReq {
     pub confirm_id: String,
     pub approve: bool,
+    /// 有 choices 时选了哪个
+    #[serde(default)]
+    pub choice: Option<String>,
+}
+
+/// 填写登录信息卡片的提交（`POST /api/sessions/{id}/secret`）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SecretAnswer {
+    pub confirm_id: String,
+    /// 用保存过的账号
+    pub credential_id: Option<String>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    /// 新填的账号要不要保存
+    pub save: bool,
+    /// 其他字段（验证码等）：字段序号 → 值
+    pub values: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -612,6 +692,28 @@ pub enum ServerWs {
     Notification { notification: Notification },
     Locked,
     Pong,
+    /// 让这台设备的内置浏览器执行一步（docs/browser.md 3.2）
+    BrowserCall { call_id: String, session_id: String, tool: String, args: serde_json::Value, timeout_ms: u64 },
+    /// 取消正在执行的一步（用户停止了这一轮）
+    BrowserCancel { call_id: String },
+}
+
+/// 设备执行完浏览器一步后回报的结果（`POST /api/browser/calls/{call_id}/result`）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct BrowserResult {
+    pub ok: bool,
+    pub text: String,
+    /// 截图（base64）
+    pub image: Option<String>,
+    pub image_mime: String,
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserSetting {
+    pub enabled: bool,
 }
 
 /// 事件流里客户端发给服务器的消息。

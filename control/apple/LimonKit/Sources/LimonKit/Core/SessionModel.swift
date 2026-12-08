@@ -43,6 +43,8 @@ public final class SessionModel: ObservableObject {
     @Published public var agentId: String?
     @Published public var useMemory = true
     @Published public var contributeMemory = true
+    /// 联网搜索：需要时上网搜索最新信息
+    @Published public var webSearch = true
     /// 输入框上方的电脑文件引用
     @Published public var refs: [FileRef] = []
     /// 「同时存到」哪台电脑（nil = 不存）
@@ -88,6 +90,7 @@ public final class SessionModel: ObservableObject {
         pushAssistant()
         useMemory = s.useMemory ?? true
         contributeMemory = s.contributeMemory ?? true
+        webSearch = s.webSearch ?? true
     }
 
     /// 当前会话 / 新会话所属的智能体定义。
@@ -320,8 +323,17 @@ public final class SessionModel: ObservableObject {
         case "confirm":
             guard let id = o["id"] as? String, let sid = session?.id, let api = store.api else { return }
             let approve = (o["approve"] as? Bool) ?? false
+            // 有选项的卡片（如网站授权）多带 choice；没有就不带（docs/api.md）
+            var body: [String: Any] = ["confirm_id": id, "approve": approve]
+            if let choice = o["choice"] as? String { body["choice"] = choice }
             Task {
-                do { try await api.send("POST", "/api/sessions/\(sid)/confirm", ["confirm_id": id, "approve": approve]) } catch { store.showToast(APIError.from(error).message) }
+                do { try await api.send("POST", "/api/sessions/\(sid)/confirm", body) } catch { store.showToast(APIError.from(error).message) }
+            }
+        case "secret":
+            // 「填写登录信息」卡片：answer 原样作为请求体（含密码，只在内存里转发，不记日志不存盘；docs/worker-browser.md 3.4）
+            guard let answer = o["answer"] as? [String: Any], let sid = session?.id, let api = store.api else { return }
+            Task {
+                do { try await api.send("POST", "/api/sessions/\(sid)/secret", answer) } catch { store.showToast(APIError.from(error).message) }
             }
         case "uiAnswer":
             // 交互组件作答（docs/ui-components.md）：value 原样转发；成功后服务器推来组件更新与用户消息，失败时让组件恢复可操作。
@@ -423,6 +435,7 @@ public final class SessionModel: ObservableObject {
                 if let a = agentId { body["agent_id"] = a }
                 body["use_memory"] = useMemory
                 body["contribute_memory"] = contributeMemory
+                body["web_search"] = webSearch
                 let s: Session = try await api.call("POST", "/api/sessions", body)
                 let old = key
                 session = s
@@ -581,6 +594,11 @@ public final class SessionModel: ObservableObject {
     public func setContributeMemory(_ on: Bool) {
         contributeMemory = on
         patch(["contribute_memory": on])
+    }
+
+    public func setWebSearch(_ on: Bool) {
+        webSearch = on
+        patch(["web_search": on])
     }
 
     public func addRefs(_ r: [FileRef]) {

@@ -54,6 +54,62 @@ enum CLI {
     }
 }
 
+/// worker 本机控制接口：服务运行时在 127.0.0.1 上开，端口与令牌在数据目录 control.json（docs/spec.md）。
+enum Control {
+    struct Failure: LocalizedError {
+        var message: String
+        var errorDescription: String? { message }
+    }
+
+    static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.connectionProxyDictionary = [:]
+        c.timeoutIntervalForRequest = 10
+        return URLSession(configuration: c)
+    }()
+
+    static func call(_ dataDir: String, _ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> [String: Any] {
+        let file = URL(fileURLWithPath: dataDir).appendingPathComponent("control.json")
+        guard !dataDir.isEmpty, let d = try? Data(contentsOf: file),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let port = o["port"] as? Int, port > 0, let token = o["token"] as? String,
+              let url = URL(string: "http://127.0.0.1:\(port)\(path)")
+        else { throw Failure(message: "worker 服务没有在运行") }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await session.data(for: req) } catch { throw Failure(message: "worker 服务没有在运行") }
+        let v = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw Failure(message: v["error"] as? String ?? "worker 服务返回 \(code)") }
+        return v
+    }
+}
+
+struct BrowserInfo: Equatable {
+    var enabled = false
+    var engine = ""
+    var headed = false
+    var canShow = true
+    var running = false
+    var alwaysSites: [String] = []
+
+    init(_ v: [String: Any]) {
+        let s = v["status"] as? [String: Any] ?? [:]
+        enabled = s["enabled"] as? Bool ?? false
+        engine = s["engine"] as? String ?? ""
+        headed = s["headed"] as? Bool ?? false
+        canShow = s["can_show"] as? Bool ?? true
+        running = s["running"] as? Bool ?? false
+        alwaysSites = v["always_sites"] as? [String] ?? []
+    }
+}
+
 struct McpItem: Identifiable, Equatable {
     var id: String
     var name: String
@@ -99,6 +155,8 @@ final class WorkerModel: ObservableObject {
     @Published var message: String?
     @Published var messageIsError = false
     @Published var latest: (String, URL)?
+    /// 内置浏览器设置（本机控制接口 GET /browser；服务没在运行时为 nil）
+    @Published var browser: BrowserInfo?
     var timer: Timer?
 
     init() {
@@ -164,6 +222,46 @@ final class WorkerModel: ObservableObject {
                            state: x["state"] as? String ?? (running ? "" : "未运行"), error: x["error"] as? String ?? "",
                            tools: (x["tools"] as? Int) ?? ((x["tools"] as? [Any])?.count ?? 0),
                            env: kv("env"), headers: kv("headers"), cwd: c["cwd"] as? String ?? "", trusted: c["trusted"] as? Bool ?? (x["trusted"] as? Bool ?? false))
+        }
+        if running, let v = try? await Control.call(dataDir, "GET", "/browser") {
+            browser = BrowserInfo(v)
+        } else {
+            browser = nil
+        }
+    }
+
+    // MARK: 内置浏览器（本机控制接口，docs/worker-browser.md）
+
+    func setBrowser(enabled: Bool? = nil, headed: Bool? = nil) async {
+        var body: [String: Any] = [:]
+        if let enabled { body["enabled"] = enabled }
+        if let headed { body["headed"] = headed }
+        await browserCall("PUT", "/browser", body)
+    }
+
+    func removeSite(_ site: String) async {
+        let s = site.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? site
+        await browserCall("DELETE", "/browser/sites/\(s)")
+    }
+
+    func clearBrowser() async {
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await Control.call(dataDir, "POST", "/browser/clear")
+            show("已清除浏览器数据")
+        } catch {
+            show(error.localizedDescription, error: true)
+        }
+    }
+
+    func browserCall(_ method: String, _ path: String, _ body: [String: Any]? = nil) async {
+        busy = true
+        defer { busy = false }
+        do {
+            browser = BrowserInfo(try await Control.call(dataDir, method, path, body))
+        } catch {
+            show(error.localizedDescription, error: true)
         }
     }
 

@@ -62,7 +62,7 @@ class MainActivity : FragmentActivity() {
                     notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
-            LimonRoot(model, nav, host)
+            LimonRoot(model, nav, host, browser = app().browser)
         }
     }
 

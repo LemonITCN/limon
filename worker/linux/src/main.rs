@@ -1,6 +1,7 @@
 //! Limon Worker 有头版（Linux）：托盘 + 小窗口。界面只调用 limon-worker 命令行（docs/client-dev.md）：
 //! `status --json`、`join`、`leave`、`install-service`、`uninstall-service`、`restart-service`、
-//! `mcp list --json`、`mcp add / rm / enable / disable`、`permission`、`logs`。
+//! `mcp list --json`、`mcp add / rm / enable / disable`、`permission`、`logs`、
+//! `browser status / enable / disable / show-window / remove-site / clear-data`。
 //! 服务运行时这些命令经本机控制接口生效；服务没运行时命令行直接改本地配置。
 
 /// 线条图标（与 control 共用同一份实现）
@@ -93,6 +94,14 @@ struct Ui {
     perm: adw::ComboRow,
     mcp_group: adw::PreferencesGroup,
     mcp_list: gtk::ListBox,
+    br_group: adw::PreferencesGroup,
+    br_enabled: adw::SwitchRow,
+    br_headed: adw::SwitchRow,
+    br_engine: adw::ActionRow,
+    br_sites: adw::ExpanderRow,
+    br_site_rows: RefCell<Vec<adw::ActionRow>>,
+    /// 当前画出的「一直允许的网站」；None 表示还没画过
+    br_sites_cur: RefCell<Option<Vec<String>>>,
     leave: adw::ActionRow,
     tray: RefCell<Option<Tray>>,
     tray_host: Cell<bool>,
@@ -214,6 +223,29 @@ impl Ui {
         gs.add(&perm);
         page.add(&gs);
 
+        // 内置浏览器（docs/worker-browser.md）：经 limon-worker browser 子命令读写
+        let br_group = adw::PreferencesGroup::new();
+        br_group.set_title("浏览器");
+        let br_enabled = adw::SwitchRow::new();
+        br_enabled.set_title("允许 AI 使用浏览器");
+        br_group.add(&br_enabled);
+        let br_headed = adw::SwitchRow::new();
+        br_headed.set_title("显示浏览器窗口");
+        br_group.add(&br_headed);
+        let br_engine = prop("内核");
+        br_group.add(&br_engine);
+        let br_sites = adw::ExpanderRow::new();
+        br_sites.set_title("一直允许的网站");
+        br_group.add(&br_sites);
+        let br_clear = adw::ActionRow::new();
+        br_clear.set_title("清除浏览器数据");
+        let br_clear_btn = gtk::Button::with_label("清除");
+        br_clear_btn.set_valign(gtk::Align::Center);
+        br_clear_btn.add_css_class("destructive-action");
+        br_clear.add_suffix(&br_clear_btn);
+        br_group.add(&br_clear);
+        page.add(&br_group);
+
         let mcp_group = adw::PreferencesGroup::new();
         mcp_group.set_title("本机 MCP 服务器");
         let add = gtk::Button::with_label("添加");
@@ -268,6 +300,13 @@ impl Ui {
             perm,
             mcp_group,
             mcp_list,
+            br_group,
+            br_enabled,
+            br_headed,
+            br_engine,
+            br_sites,
+            br_site_rows: RefCell::new(vec![]),
+            br_sites_cur: RefCell::new(None),
             leave,
             tray: RefCell::new(None),
             tray_host: Cell::new(false),
@@ -326,6 +365,34 @@ impl Ui {
             }
             let p = ["full", "confirm", "readonly"][c.selected().min(2) as usize];
             u.cli(args(&["permission", p]), "");
+        });
+        let u = ui.clone();
+        ui.br_enabled.connect_active_notify(move |r| {
+            if u.syncing.get() {
+                return;
+            }
+            u.cli(args(&["browser", if r.is_active() { "enable" } else { "disable" }]), "");
+        });
+        let u = ui.clone();
+        ui.br_headed.connect_active_notify(move |r| {
+            if u.syncing.get() {
+                return;
+            }
+            u.cli(args(&["browser", "show-window", if r.is_active() { "on" } else { "off" }]), "");
+        });
+        let u = ui.clone();
+        br_clear_btn.connect_clicked(move |_| {
+            let d = adw::AlertDialog::new(Some("清除浏览器数据？"), Some("会清掉浏览器里的登录状态。"));
+            d.add_responses(&[("cancel", "取消"), ("clear", "清除")]);
+            d.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
+            d.set_close_response("cancel");
+            let u2 = u.clone();
+            d.connect_response(None, move |_, r| {
+                if r == "clear" {
+                    u2.cli(args(&["browser", "clear-data"]), "已清除浏览器数据");
+                }
+            });
+            d.present(Some(&u.win));
         });
         let u = ui.clone();
         add.connect_clicked(move |_| u.edit_mcp(None));
@@ -414,17 +481,24 @@ impl Ui {
                 let m = run(args(&["mcp", "list", "--json"])).await;
                 serde_json::from_str::<Value>(&m.stdout).ok().and_then(|x| x.as_array().cloned()).unwrap_or_default()
             };
+            // 浏览器设置只在窗口开着时读（托盘刷新用不到）
+            let br = if v["joined"].as_bool().unwrap_or(false) && u.win.is_visible() {
+                let b = run(args(&["browser", "status"])).await;
+                if b.ok { parse_browser_status(&b.stdout) } else { None }
+            } else {
+                None
+            };
             u.busy.set(false);
             if !o.ok && v.is_null() {
                 u.conn.set_subtitle(&esc(&o.message()));
                 u.conn_dot.set_css_classes(&["dot", "err"]);
                 return;
             }
-            u.render(v, mcp);
+            u.render(v, mcp, br);
         });
     }
 
-    fn render(self: &Rc<Self>, v: Value, mcp: Vec<Value>) {
+    fn render(self: &Rc<Self>, v: Value, mcp: Vec<Value>, br: Option<BrowserInfo>) {
         let joined = v["joined"].as_bool().unwrap_or(false);
         let running = v["running"].as_bool().unwrap_or(false);
         let live = &v["live"]["status"];
@@ -466,7 +540,18 @@ impl Ui {
             _ => 0,
         });
         self.perm.set_sensitive(joined);
+        self.br_group.set_visible(joined);
+        if let Some(b) = &br {
+            self.br_enabled.set_active(b.enabled);
+            self.br_headed.set_active(b.headed);
+            self.br_engine.set_subtitle(&esc(&b.engine));
+        }
+        // 没有图形会话时不能显示窗口
+        self.br_headed.set_sensitive(v["has_gui"].as_bool().unwrap_or(false));
         self.syncing.set(false);
+        if let Some(b) = br {
+            self.render_sites(b.sites);
+        }
         self.mcp_group.set_visible(joined);
 
         if *self.mcp.borrow() != mcp {
@@ -488,6 +573,28 @@ impl Ui {
             });
         }
         self.status.replace(v);
+    }
+
+    fn render_sites(self: &Rc<Self>, sites: Vec<String>) {
+        if self.br_sites_cur.borrow().as_ref() == Some(&sites) {
+            return;
+        }
+        for r in self.br_site_rows.borrow_mut().drain(..) {
+            self.br_sites.remove(&r);
+        }
+        self.br_sites.set_subtitle(&if sites.is_empty() { "没有".to_string() } else { format!("{} 个", sites.len()) });
+        self.br_sites.set_enable_expansion(!sites.is_empty());
+        for site in &sites {
+            let r = adw::ActionRow::new();
+            r.set_title(&esc(site));
+            let del = icons::button("trash", "删除");
+            let (u, site) = (self.clone(), site.clone());
+            del.connect_clicked(move |_| u.cli(args(&["browser", "remove-site", &site]), "已删除"));
+            r.add_suffix(&del);
+            self.br_sites.add_row(&r);
+            self.br_site_rows.borrow_mut().push(r);
+        }
+        self.br_sites_cur.replace(Some(sites));
     }
 
     fn mcp_row(self: &Rc<Self>, m: &Value, running: bool) -> adw::ActionRow {
@@ -783,6 +890,34 @@ impl Ui {
     }
 }
 
+struct BrowserInfo {
+    enabled: bool,
+    headed: bool,
+    engine: String,
+    sites: Vec<String>,
+}
+
+/// 解析 `limon-worker browser status` 的输出（每行「名称：值」）。
+fn parse_browser_status(t: &str) -> Option<BrowserInfo> {
+    let mut b = BrowserInfo { enabled: false, headed: false, engine: String::new(), sites: vec![] };
+    let mut seen = false;
+    for line in t.lines() {
+        let Some((k, val)) = line.trim().split_once('：') else { continue };
+        let val = val.trim();
+        match k.trim() {
+            "允许 AI 使用" => {
+                b.enabled = val == "是";
+                seen = true;
+            }
+            "显示窗口" => b.headed = val == "是",
+            "内核" => b.engine = val.to_string(),
+            "一直允许的网站" => b.sites = if val == "无" { vec![] } else { val.split('、').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect() },
+            _ => {}
+        }
+    }
+    seen.then_some(b)
+}
+
 fn prop(title: &str) -> adw::ActionRow {
     let r = adw::ActionRow::new();
     r.set_title(title);
@@ -802,5 +937,23 @@ fn set_autostart(on: bool) {
         let _ = std::fs::write(&p, format!("[Desktop Entry]\nType=Application\nName=Limon Worker\nExec={exe} --background\nIcon={APP_ID}\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n"));
     } else {
         let _ = std::fs::remove_file(&p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_browser_status;
+
+    #[test]
+    fn browser_status() {
+        let t = "内置浏览器\n  允许 AI 使用：是\n  显示窗口：否（后台运行）\n  内核：Chromium 131（已下载）\n  正在运行：否\n  一直允许的网站：example.com、a.b.cn\n  配置目录：/x/browser/profile\n";
+        let b = parse_browser_status(t).unwrap();
+        assert!(b.enabled);
+        assert!(!b.headed);
+        assert_eq!(b.engine, "Chromium 131（已下载）");
+        assert_eq!(b.sites, vec!["example.com", "a.b.cn"]);
+        let b = parse_browser_status("  允许 AI 使用：否\n  显示窗口：是\n  一直允许的网站：无\n").unwrap();
+        assert!(!b.enabled && b.headed && b.sites.is_empty());
+        assert!(parse_browser_status("错误：还没有加入服务器").is_none());
     }
 }

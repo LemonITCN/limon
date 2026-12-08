@@ -55,6 +55,14 @@ row.unread .title { font-weight: bold; }
 .greeting { margin: 4px 0 8px 0; }
 .file-chip { background: alpha(currentColor, 0.06); border-radius: 10px; padding: 6px 8px; }
 
+/* 内置浏览器面板（browser.rs） */
+.browser-panel { border-left: 1px solid alpha(currentColor, 0.12); }
+.browser-toolbar { padding: 4px 6px; border-bottom: 1px solid alpha(currentColor, 0.08); }
+.browser-bar { padding: 6px 10px; border-bottom: 1px solid alpha(currentColor, 0.08); }
+.browser-bar.ai { background: alpha(@accent_bg_color, 0.28); }
+.browser-bar.auth { background: alpha(#F5A524, 0.16); }
+.browser-bar.dialog { background: alpha(currentColor, 0.06); }
+
 /* 柠檬宝宝（mascot.rs）：关于区的头部、空状态 */
 .about-hero { padding: 4px 4px 0 4px; }
 .empty-state label { margin-top: 2px; }

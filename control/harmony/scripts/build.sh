@@ -27,6 +27,8 @@ if [ ! -f ../shared/renderer/dist/renderer.html ] || [ -n "$(find ../shared/rend
 fi
 mkdir -p entry/src/main/resources/rawfile
 cp ../shared/renderer/dist/renderer.html entry/src/main/resources/rawfile/renderer.html
+echo "== 内置浏览器注入脚本"
+cp ../shared/browser/agent.js entry/src/main/resources/rawfile/browser-agent.js
 echo "== 依赖"
 "$OHPM" install >/dev/null
 echo "== HAP（${MODE}）"

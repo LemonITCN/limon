@@ -98,6 +98,23 @@ internal sealed class SettingsPage : Page
             email), 0, 22, 0, 0));
         Ui.Run(() => LoadEmailPrefs(email, u.Str("email").Length > 0));
 
+        // 内置浏览器（docs/browser.md）
+        var sites = new StackPanel();
+        col.Children.Add(K.Margin(K.Section("内置浏览器",
+            K.SettingRow("内置浏览器", K.Switch(Settings.Shared.BrowserEnabled, on =>
+            {
+                Settings.Shared.BrowserEnabled = on;
+                S.ReportBrowser();
+            }), "打开后，AI 可以在这台电脑的内置浏览器里打开网页、点击和填写；每个网站第一次访问要你允许，密码和验证码只由你自己输入"),
+            K.SettingRow("清除内置浏览器数据", K.Btn("清除", () => Ui.Run(ClearBrowserData), "danger"), "清除内置浏览器的 Cookie、缓存和网站登录状态"),
+            sites), 0, 22, 0, 0));
+        RenderSites(sites);
+
+        // 已保存的网站密码（worker 内置浏览器「填写登录信息」时保存，docs/worker-browser.md 3.5）
+        var creds = new StackPanel();
+        col.Children.Add(K.Margin(K.Section("已保存的网站密码", creds), 0, 22, 0, 0));
+        Ui.Run(() => LoadCredentials(creds));
+
         // 外观
         var appearances = new[] { "system", "light", "dark" };
         col.Children.Add(K.Margin(K.Section("外观",
@@ -133,6 +150,83 @@ internal sealed class SettingsPage : Page
         }, "danger", "logout");
         logout.HorizontalAlignment = HorizontalAlignment.Left;
         col.Children.Add(K.Margin(logout, 0, 22, 0, 0));
+    }
+
+    /// <summary>「已允许的网站」：只列「一直允许」的，可逐个删除</summary>
+    private void RenderSites(StackPanel box)
+    {
+        box.Children.Clear();
+        var list = Settings.Shared.BrowserSites;
+        if (list.Count == 0)
+        {
+            box.Children.Add(K.SettingRow("已允许的网站", K.Text("无", 13.5, Th.Text2)));
+            return;
+        }
+        box.Children.Add(K.Margin(K.Muted("已允许的网站", 12), 14, 10, 14, 4));
+        foreach (var site in list.OrderBy(x => x, StringComparer.Ordinal))
+        {
+            var row = K.Bar(K.Text(site, 13.5), null, K.IconBtn("trash", "删除", () =>
+            {
+                Settings.Shared.RemoveSite(site);
+                RenderSites(box);
+            }, 15), 8);
+            row.Margin = new Thickness(14, 2, 8, 2);
+            box.Children.Add(row);
+        }
+    }
+
+    /// <summary>已保存的网站密码：网站、用户名、上次使用时间，可逐个删除（不返回密码）</summary>
+    private async Task LoadCredentials(StackPanel host)
+    {
+        try
+        {
+            var list = (await S.Api.GetList("/api/me/credentials")).Objs().ToList();
+            host.Children.Clear();
+            if (list.Count == 0)
+            {
+                host.Children.Add(K.Margin(K.Muted("没有保存的密码", 13), 14, 12, 14, 12));
+                return;
+            }
+            foreach (var c in list)
+            {
+                var id = c.Str("id");
+                var origin = c.Str("origin");
+                var username = c.Str("username");
+                var used = c.Long("last_used_at");
+                var info = K.Col(2, K.Text(origin, 13.5),
+                    K.Muted(used > 0 ? $"{username} · 上次使用 {Fmt.Time(used)}" : $"{username} · 未使用过", 12));
+                var del = K.IconBtn("trash", "删除", () => Ui.Run(async () =>
+                {
+                    if (!Dialog.Confirm("删除保存的密码", $"删除 {origin} 的账号「{username}」？", "删除", danger: true)) return;
+                    try
+                    {
+                        await S.Api.Delete($"/api/me/credentials/{Uri.EscapeDataString(id)}");
+                        await LoadCredentials(host);
+                    }
+                    catch (ApiException e) { W.ShowToast(e.Message); }
+                }), 15);
+                var row = K.Bar(K.Icon("key", 16, Th.Text2), info, del, 10);
+                row.Margin = new Thickness(14, 6, 8, 6);
+                host.Children.Add(row);
+            }
+        }
+        catch (ApiException e)
+        {
+            host.Children.Clear();
+            host.Children.Add(K.Margin(K.Muted(e.Message, 12), 14, 8, 14, 8));
+        }
+    }
+
+    private async Task ClearBrowserData()
+    {
+        if (!Dialog.Confirm("清除内置浏览器数据", "会清除内置浏览器里的 Cookie、缓存和所有网站的登录状态，网站需要重新登录。", "清除", danger: true)) return;
+        try
+        {
+            if (W.Browser != null && BrowserPanel.EnvStarted) await W.Browser.ClearData();
+            else BrowserPanel.ClearProfileFolder();
+            W.ShowToast("已清除");
+        }
+        catch (Exception e) { W.ShowToast("清除失败：" + e.Message); }
     }
 
     /// <summary>「服务器」行：标题固定在左边，地址占剩下的宽度，放不下时末尾用省略号截断（悬停看全），复制按钮在最右</summary>

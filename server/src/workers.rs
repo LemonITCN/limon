@@ -185,6 +185,7 @@ async fn worker_conn(st: St, mut sock: WebSocket, ip: String) -> anyhow::Result<
     }
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerToWorker>();
     let conn_id = st.conn_id();
+    st.worker_browser.write().insert(worker_id.clone(), hello.browser.clone());
     if st.workers.write().insert(worker_id.clone(), WorkerConn { conn_id, tx: tx.clone(), has_gui: hello.has_gui }).is_some() {
         fail_pending(&st, &worker_id);
     }
@@ -260,6 +261,12 @@ fn fail_pending(st: &St, worker_id: &str) {
 async fn handle(st: &St, worker_id: &str, msg: WorkerToServer) {
     match msg {
         WorkerToServer::Auth(_) | WorkerToServer::Pong => {}
+        WorkerToServer::BrowserStatus { browser } => {
+            let changed = st.worker_browser.write().insert(worker_id.to_string(), browser.clone()).map(|o| o.enabled != browser.enabled).unwrap_or(true);
+            if changed {
+                broadcast_worker(st, worker_id).await;
+            }
+        }
         WorkerToServer::ToolResult(r) => {
             let mut m = st.tool_calls.lock();
             if m.get(&r.call_id).map(|(w, _)| w == worker_id).unwrap_or(false) {
@@ -337,6 +344,7 @@ pub fn worker_from_row(st: &St, r: &r2d2_sqlite::rusqlite::Row) -> r2d2_sqlite::
     let version: String = r.get(5)?;
     let latest = st.updates.latest_version("worker");
     Ok(WorkerInfo {
+        browser: st.worker_online(&id) && st.worker_browser.read().get(&id).map(|b| b.enabled).unwrap_or(false),
         online: st.worker_online(&id),
         update_version: latest.filter(|l| !version.is_empty() && limon_proto::release::version_newer(l, &version)),
         id,

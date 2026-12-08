@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BellRing, BookOpen, Bot, Brain, ChevronLeft, ChevronRight, KeyRound, Palette, Plug, ScrollText, UserRound } from 'lucide-vue-next'
+import { BellRing, BookOpen, Bot, Brain, ChevronLeft, ChevronRight, KeyRound, LockKeyhole, Palette, Plug, ScrollText, UserRound } from 'lucide-vue-next'
 import PageHeader from '../components/PageHeader.vue'
 import { ui } from '../ui'
 
@@ -12,6 +12,7 @@ const router = useRouter()
 const SECTIONS: { key: string; label: string; icon: Component; comp: Component }[] = [
   { key: 'account', label: '账号', icon: UserRound, comp: defineAsyncComponent(() => import('../settings/AccountSection.vue')) },
   { key: 'security', label: '安全', icon: KeyRound, comp: defineAsyncComponent(() => import('../settings/SecuritySection.vue')) },
+  { key: 'credentials', label: '网站密码', icon: LockKeyhole, comp: defineAsyncComponent(() => import('../settings/CredentialsSection.vue')) },
   { key: 'agents', label: '智能体', icon: Bot, comp: defineAsyncComponent(() => import('../settings/AgentsSection.vue')) },
   { key: 'skills', label: 'Skills', icon: BookOpen, comp: defineAsyncComponent(() => import('../settings/SkillsSection.vue')) },
   { key: 'memory', label: '记忆', icon: Brain, comp: defineAsyncComponent(() => import('../settings/MemorySection.vue')) },

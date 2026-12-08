@@ -94,6 +94,9 @@ fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> 
                     if (a != null || c.agentId.isNullOrEmpty()) cn.lemonit.limon.ui.agents.AgentBadge(a, 26.dp)
                 },
             ) {
+                val browser = cn.lemonit.limon.browser.LocalBrowser.current
+                val browserOn by app.settings.collectAsState()
+                if (browser != null && browserOn.browserEnabled) IconBtn(Lucide.Globe, "浏览器", { browser.openPage(c.sessionId) })
                 IconBtn(Lucide.SlidersHorizontal, "会话设置", { if (shell.wide) panelOpen = !panelOpen else sheet = true })
                 if (!c.isNew) {
                     Box {
@@ -108,6 +111,7 @@ fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> 
                     }
                 }
             }
+            cn.lemonit.limon.browser.LocalBrowser.current?.let { cn.lemonit.limon.browser.ChatBrowserBar(it, c.sessionId) }
             Box(Modifier.weight(1f).fillMaxWidth().background(colors.bg)) {
                 if (host != null) RendererView(host, colors.bg, Modifier.fillMaxSize())
                 if (c.isNew) NewChatEmpty(c, agents, workers.isNotEmpty() && c.workers.isNotEmpty() && c.canUseComputer) { c.text = it }

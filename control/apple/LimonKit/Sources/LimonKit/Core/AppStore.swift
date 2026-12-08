@@ -58,12 +58,15 @@ public final class AppStore: ObservableObject {
     var toastTask: Task<Void, Never>?
     let prefs = Prefs.shared
     public let notifier = Notifier()
+    /// 内置浏览器（整个 App 一个，docs/browser.md）
+    public let browser = BrowserController()
     public var onEventHook: ((String) -> Void)?
     /// 自测用：会话事件
     public var onSessionEventHook: ((String, [String: Any]) -> Void)?
 
     public init() {
         notifier.onOpen = { [weak self] sid in self?.openSession(sid) }
+        browser.store = self
     }
 
     // MARK: 启动与登录
@@ -159,6 +162,7 @@ public final class AppStore: ObservableObject {
         phase = .main
         if route == nil && !compact { route = .session(newKey()) }
         connect()
+        browser.report()
         Task { await refreshAll() }
         Task { await ensureTokenId() }
         notifier.requestIfNeeded(enabled: prefs.systemNotify)
@@ -294,6 +298,7 @@ public final class AppStore: ObservableObject {
                 a.reload()
             }
             everConnected = true
+            browser.report()
             if let a = active, let sid = a.session?.id { api?.client.subscribe(sessionId: sid) }
         case "locked":
             if phase == .main { phase = .locked }
@@ -317,6 +322,10 @@ public final class AppStore: ObservableObject {
         case "session":
             guard let d = o["session"], let s = decode(Session.self, d) else { return }
             upsert(session: s)
+        case "browser_call":
+            browser.handleCall(o)
+        case "browser_cancel":
+            browser.handleCancel(o["call_id"] as? String)
         case "session_deleted":
             guard let sid = o["session_id"] as? String else { return }
             removeSession(sid)

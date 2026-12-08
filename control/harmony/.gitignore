@@ -11,6 +11,7 @@ oh-package-lock.json5
 /native/target
 /entry/libs
 /entry/src/main/resources/rawfile/renderer.html
+/entry/src/main/resources/rawfile/browser-agent.js
 /signing.local.json
 /out
 **/.preview

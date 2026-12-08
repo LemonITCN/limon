@@ -98,6 +98,23 @@ pub struct WorkerHello {
     pub hostname: String,
     pub has_gui: bool,
     pub local_max_permission: Permission,
+    #[serde(default)]
+    pub browser: BrowserStatus,
+}
+
+/// worker 内置浏览器的状态（docs/worker-browser.md 3.1）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct BrowserStatus {
+    pub enabled: bool,
+    /// 内核：已装的浏览器路径或「待下载」
+    pub engine: String,
+    /// 显示窗口
+    pub headed: bool,
+    /// 能显示窗口（有图形界面）
+    pub can_show: bool,
+    /// 浏览器正在运行
+    pub running: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +136,7 @@ pub enum WorkerToServer {
     McpUpsert { #[serde(default)] id: Option<String>, server: McpServerInput },
     McpDelete { id: String },
     SetLocalPermission { permission: Permission },
+    BrowserStatus { browser: BrowserStatus },
     Pong,
 }
 

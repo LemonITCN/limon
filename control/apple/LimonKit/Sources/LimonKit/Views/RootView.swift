@@ -137,6 +137,7 @@ struct PhoneLayout: View {
                 .tabItem { TabLabel(title: "设置", icon: .settings) }
                 .tag(PhoneTab.settings)
         }
+        .browserFullPage(store.browser)
     }
 }
 
@@ -164,6 +165,26 @@ struct RouteView: View {
     }
 }
 
+extension View {
+    /// 手机：全屏浏览器页（会话页右上角「浏览器」按钮，或对话页顶部的「AI 正在使用浏览器」）。
+    @ViewBuilder func browserFullPage(_ b: BrowserController) -> some View {
+        #if os(iOS)
+        modifier(BrowserFullPageModifier(browser: b))
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+struct BrowserFullPageModifier: ViewModifier {
+    @ObservedObject var browser: BrowserController
+    func body(content: Content) -> some View {
+        content.fullScreenCover(isPresented: $browser.pageShown) { BrowserFullPage(browser: browser) }
+    }
+}
+#endif
+
 // MARK: 平板 / 宽屏布局：左侧边栏 + 主区
 
 struct WideLayout: View {
@@ -176,7 +197,10 @@ struct WideLayout: View {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
         } detail: {
-            detail
+            HStack(spacing: 0) {
+                detail.frame(maxWidth: .infinity)
+                BrowserSideSlot(browser: store.browser, total: width)
+            }
         }
         .navigationSplitViewStyle(.balanced)
         .onAppear { visibility = width < 1000 ? .detailOnly : .all }

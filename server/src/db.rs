@@ -184,6 +184,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   agent_id TEXT,
   use_memory INTEGER NOT NULL DEFAULT 1,
   contribute_memory INTEGER NOT NULL DEFAULT 1,
+  web_search INTEGER NOT NULL DEFAULT 1,
   -- 后台整理处理到哪条消息
   memory_seq INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'idle',
@@ -332,6 +333,21 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
 
+-- 联网搜索服务商（docs/spec.md 联网搜索）：按 sort 主备，出错自动换下一个
+CREATE TABLE IF NOT EXISTS search_providers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  api_key_enc TEXT NOT NULL,
+  key_hint TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 0,
+  last_ok_at INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT '',
+  last_error_at INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY,
   at INTEGER NOT NULL,
@@ -344,6 +360,38 @@ CREATE TABLE IF NOT EXISTS audit (
 CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
 "#;
 
+/// 老库补列（CREATE TABLE IF NOT EXISTS 不会给已有的表加列）。
+fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    let has = |table: &str, col: &str| -> rusqlite::Result<bool> {
+        let mut q = c.prepare(&format!("PRAGMA table_info({table})"))?;
+        let cols: Vec<String> = q.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
+        Ok(cols.iter().any(|x| x == col))
+    };
+    if !has("sessions", "web_search")? {
+        c.execute_batch("ALTER TABLE sessions ADD COLUMN web_search INTEGER NOT NULL DEFAULT 1;")?;
+    }
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS browser_credentials (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          origin TEXT NOT NULL,
+          username TEXT NOT NULL,
+          password_enc TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          last_used_at INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS browser_credentials_user ON browser_credentials(user_id, origin);",
+    )?;
+    // 内置浏览器（docs/browser.md）：设备开关记在令牌上，会话记最后发消息的令牌
+    if !has("tokens", "browser")? {
+        c.execute_batch("ALTER TABLE tokens ADD COLUMN browser INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    if !has("sessions", "browser_token")? {
+        c.execute_batch("ALTER TABLE sessions ADD COLUMN browser_token TEXT;")?;
+    }
+    Ok(())
+}
+
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         // 先用单个连接切成 WAL 并建表，连接池里的连接只设会话级参数（并发切 WAL 会报 database is locked）
@@ -351,6 +399,7 @@ impl Db {
             let c = Connection::open(path)?;
             c.execute_batch("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;")?;
             c.execute_batch(SCHEMA)?;
+            migrate(&c)?;
         }
         let mgr = SqliteConnectionManager::file(path).with_init(|c| c.execute_batch("PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;"));
         // 连接按需创建：一开始就并发建 8 个连接，Windows 上会在启动时报几条 database is locked

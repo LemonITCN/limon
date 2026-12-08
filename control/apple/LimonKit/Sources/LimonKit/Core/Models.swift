@@ -33,6 +33,10 @@ public struct Me: Codable, Equatable {
     public var tokenId: String?
     /// 单个附件上限（MB）
     public var maxUploadMb: Int64?
+    /// 服务器配了搜索服务才是 true（没有这个字段的老服务器当作 false）
+    public var webSearchAvailable: Bool?
+    /// 这台设备的令牌上记的内置浏览器开关（PUT /api/me/browser）
+    public var browser: Bool?
 }
 
 public struct LoginResult: Codable {
@@ -241,6 +245,8 @@ public struct Session: Codable, Identifiable, Equatable {
     public var agentId: String?
     public var useMemory: Bool?
     public var contributeMemory: Bool?
+    /// 联网搜索开关（老服务器没有这个字段时当作打开）
+    public var webSearch: Bool?
 }
 
 public struct AttachmentInfo: Codable, Equatable, Identifiable {

@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
-pub const SESSION_COLS: &str = "id, title, provider_id, model_id, permission, workers, disabled_mcp, status, source, task_id, pinned, created_at, updated_at, preview, user_id, agent_id, use_memory, contribute_memory";
+pub const SESSION_COLS: &str = "id, title, provider_id, model_id, permission, workers, disabled_mcp, status, source, task_id, pinned, created_at, updated_at, preview, user_id, agent_id, use_memory, contribute_memory, web_search";
 
 pub fn session_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<Session> {
     Ok(Session {
@@ -31,6 +31,7 @@ pub fn session_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<Session> {
         agent_id: r.get(15)?,
         use_memory: r.get::<_, i64>(16)? != 0,
         contribute_memory: r.get::<_, i64>(17)? != 0,
+        web_search: r.get::<_, i64>(18)? != 0,
     })
 }
 
@@ -360,16 +361,23 @@ pub fn cancel(st: &St, session_id: &str) {
     let ids: Vec<String> = st.confirms.lock().iter().filter(|(_, p)| p.session_id == session_id).map(|(k, _)| k.clone()).collect();
     for id in ids {
         if let Some(p) = st.confirms.lock().remove(&id) {
-            let _ = p.tx.send((false, "已停止".into()));
+            let _ = p.tx.send(crate::state::ConfirmAnswer { by: "已停止".into(), ..Default::default() });
         }
     }
 }
 
 /// agent loop 请求确认，等用户处理（10 分钟没人处理算拒绝）。返回（是否同意, 处理人）。
-pub async fn ask_confirm(st: &St, session_id: &str, run_id: &str, mut info: ConfirmInfo, cancel: &limon_llm::tokio_util_cancel::Token) -> (bool, String) {
+pub async fn ask_confirm(st: &St, session_id: &str, run_id: &str, info: ConfirmInfo, cancel: &limon_llm::tokio_util_cancel::Token) -> (bool, String) {
+    let a = ask_confirm_ex(st, session_id, run_id, info, cancel).await;
+    (a.approve, a.by)
+}
+
+/// 确认卡片（带选项、填写登录信息的也走这里）。
+pub async fn ask_confirm_ex(st: &St, session_id: &str, run_id: &str, mut info: ConfirmInfo, cancel: &limon_llm::tokio_util_cancel::Token) -> crate::state::ConfirmAnswer {
+    use crate::state::ConfirmAnswer;
     let user_id = match st.runs.lock().get(session_id) {
         Some(r) => r.user_id.clone(),
-        None => return (false, String::new()),
+        None => return ConfirmAnswer::default(),
     };
     info.id = new_id();
     info.expires_at = now_ms() + 10 * 60_000;
@@ -384,12 +392,12 @@ pub async fn ask_confirm(st: &St, session_id: &str, run_id: &str, mut info: Conf
     let r = tokio::select! {
         r = tokio::time::timeout(Duration::from_secs(600), rx) => match r {
             Ok(Ok(v)) => v,
-            _ => (false, "超时".to_string()),
+            _ => ConfirmAnswer { by: "超时".into(), ..Default::default() },
         },
-        _ = cancel.cancelled() => (false, "已停止".to_string()),
+        _ = cancel.cancelled() => ConfirmAnswer { by: "已停止".into(), ..Default::default() },
     };
     st.confirms.lock().remove(&info.id);
-    st.to_subscribers(session_id, ServerWs::Event { session_id: session_id.to_string(), event: SessionEvent::ConfirmResolved { confirm_id: info.id.clone(), approved: r.0, by: r.1.clone() } });
+    st.to_subscribers(session_id, ServerWs::Event { session_id: session_id.to_string(), event: SessionEvent::ConfirmResolved { confirm_id: info.id.clone(), approved: r.approve, by: r.by.clone() } });
     if st.runs.lock().contains_key(session_id) {
         set_status(st, session_id, SessionStatus::Running).await;
     }
@@ -397,14 +405,43 @@ pub async fn ask_confirm(st: &St, session_id: &str, run_id: &str, mut info: Conf
 }
 
 /// 用户处理确认。
-pub fn confirm_reply(st: &St, user: &crate::auth::UserRow, session_id: &str, confirm_id: &str, approve: bool) -> ApiResult<()> {
+pub fn confirm_reply(st: &St, user: &crate::auth::UserRow, session_id: &str, confirm_id: &str, approve: bool, choice: Option<String>) -> ApiResult<()> {
     let mut m = st.confirms.lock();
     let ok = m.get(confirm_id).map(|p| p.session_id == session_id && (p.user_id == user.id || user.is_admin())).unwrap_or(false);
     if !ok {
         return Err(ApiErr::invalid("这个确认已经处理过或已过期"));
     }
+    let p = m.get(confirm_id).expect("checked");
+    // 有选项的卡片：选项必须是其中之一；老客户端只回同意时按第一个选项
+    let choice = if p.info.choices.is_empty() {
+        None
+    } else if !approve {
+        Some("deny".to_string())
+    } else {
+        match choice {
+            Some(c) if p.info.choices.iter().any(|x| x.value == c) => Some(c),
+            Some(_) => return Err(ApiErr::invalid("没有这个选项")),
+            None => p.info.choices.first().map(|x| x.value.clone()),
+        }
+    };
+    let approve = approve && choice.as_deref() != Some("deny");
+    if p.info.secret.is_some() && approve {
+        return Err(ApiErr::invalid("请填写登录信息后提交"));
+    }
     let p = m.remove(confirm_id).expect("checked");
-    let _ = p.tx.send((approve, user.public().display_name));
+    let _ = p.tx.send(crate::state::ConfirmAnswer { approve, by: user.public().display_name, choice, secret: None });
+    Ok(())
+}
+
+/// 用户提交登录信息（docs/worker-browser.md 3.4）。内容只交给等待的那一步，不落库。
+pub fn secret_reply(st: &St, user: &crate::auth::UserRow, session_id: &str, ans: SecretAnswer) -> ApiResult<()> {
+    let mut m = st.confirms.lock();
+    let ok = m.get(&ans.confirm_id).map(|p| p.session_id == session_id && p.user_id == user.id && p.info.secret.is_some()).unwrap_or(false);
+    if !ok {
+        return Err(ApiErr::invalid("这个请求已经处理过或已过期"));
+    }
+    let p = m.remove(&ans.confirm_id).expect("checked");
+    let _ = p.tx.send(crate::state::ConfirmAnswer { approve: true, by: user.public().display_name, choice: None, secret: Some(ans) });
     Ok(())
 }
 

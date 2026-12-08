@@ -21,6 +21,8 @@ import { CodeInput } from '../auth/CodeInput';
 import { McpRow, mcpInputOf } from '../workers/WorkerViews';
 import { leadingIcon } from '../main/Nav';
 import { AgentListSection, InstructionsSection, MemorySection, SkillListSection } from './PlatformViews';
+import { BrowserSettingsPage, SavedCredentialsPage } from './BrowserSettings';
+import { browser } from '../../browser/BrowserModel';
 
 function sub(page: string): void {
   app.push(new Route('settingsPage', '', page));
@@ -104,6 +106,7 @@ export struct SettingsHomePage {
         SectionHeader({ text: '通用' })
         Card() {
           NavRow({ title: 'MCP 插件', icon: Lucide.puzzle, onTap: () => sub('mcp') })
+          NavRow({ title: '内置浏览器', icon: Lucide.globe, value: browser.enabled ? '开' : '关', onTap: () => sub('browser') })
           NavRow({ title: '通知', icon: Lucide.bell, onTap: () => sub('notify') })
           NavRow({ title: '外观', icon: Lucide.sunMoon, value: theme.mode === 'light' ? '浅色' : (theme.mode === 'dark' ? '深色' : '跟随系统'), onTap: () => sub('appearance') })
           NavRow({ title: '关于', icon: Lucide.info, divider: false, onTap: () => sub('about') })
@@ -133,6 +136,8 @@ export struct SettingsSubPage {
       case 'totpSetup': return '启用两步验证';
       case 'devices': return '登录的设备';
       case 'mcp': return 'MCP 插件';
+      case 'browser': return '内置浏览器';
+      case 'credentials': return '已保存的网站密码';
       case 'notify': return '通知';
       case 'appearance': return '外观';
       case 'about': return '关于';
@@ -162,6 +167,10 @@ export struct SettingsSubPage {
           DevicesPage()
         } else if (this.page === 'mcp') {
           MyMcpPage()
+        } else if (this.page === 'browser') {
+          BrowserSettingsPage()
+        } else if (this.page === 'credentials') {
+          SavedCredentialsPage()
         } else if (this.page === 'notify') {
           NotifyPage()
         } else if (this.page === 'appearance') {

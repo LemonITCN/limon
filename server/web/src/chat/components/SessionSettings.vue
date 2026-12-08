@@ -43,6 +43,8 @@ function mcpState(m: api.SessionMcp) {
 }
 
 const memoryForced = computed(() => ctl.agent.value && !ctl.agent.value.capabilities.memory)
+/** 服务器配了搜索服务、智能体允许联网时才显示联网搜索开关 */
+const webSearchShown = computed(() => !!chat.me?.web_search_available && (ctl.agent.value?.capabilities.web ?? true))
 
 async function del() {
   if (!s.session) return
@@ -118,6 +120,14 @@ async function del() {
           </span>
           <a-switch size="small" :checked="m.enabled && !s.disabledMcp.includes(m.id)" :disabled="!m.enabled" @change="(v: unknown) => ctl.setMcp(m.id, !!v)" />
         </div>
+      </div>
+    </section>
+
+    <section v-if="webSearchShown" class="sec">
+      <div class="st">联网 <InfoTip text="打开后模型可以在需要时上网搜索最新信息，回答里会注明来源。关闭后不再搜索，但你发来的网址仍然可以打开阅读。" /></div>
+      <div class="mrow">
+        <span class="mn">联网搜索</span>
+        <a-switch size="small" :checked="s.webSearch" @change="(v: unknown) => ctl.setWebSearch(!!v)" />
       </div>
     </section>
 

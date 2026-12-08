@@ -65,6 +65,12 @@ internal sealed class MainWindow : Window
     private FrameworkElement? lockView;
     public ChatHost? Chat;
     public Updater? Updater;
+    /// <summary>内置浏览器面板（docs/browser.md）：主区右侧，可开合、可拖宽度</summary>
+    public BrowserPanel? Browser;
+    private readonly Border browserDock = new();
+    private readonly GridSplitter browserSplitter = new();
+    private ColumnDefinition? browserCol;
+    private bool browserOpen;
 
     public MainWindow()
     {
@@ -200,6 +206,8 @@ internal sealed class MainWindow : Window
         State.Unauthorized += () => OnAuthProblem("unauthorized");
         State.NotificationArrived += OnNotification;
         State.UnreadChanged += UpdateBadge;
+        State.BrowserCall += m => Browser?.OnCall(m);
+        State.BrowserCancel += id => Browser?.OnCancel(id);
         BuildShell();
         if (me.Bool("locked"))
         {
@@ -245,6 +253,7 @@ internal sealed class MainWindow : Window
         if (State == null || lockView != null) return;
         State.Disconnect();
         Chat?.SetVisible(false);
+        Browser?.SetVisible(false);
         var sec = State.Security;
         var keyId = Settings.Shared.BioKeyId(State.TokenId);
         var useHello = sec.Str("launch_method") == "biometric" && keyId.Length > 0 && State.TokenId.Length > 0;
@@ -253,6 +262,7 @@ internal sealed class MainWindow : Window
             root.Children.Remove(lockView);
             lockView = null;
             Chat?.SetVisible(overlay.Visibility != Visibility.Visible);
+            Browser?.SetVisible(overlay.Visibility != Visibility.Visible);
             Ui.Run(async () =>
             {
                 try { await State!.LoadMe(); } catch (ApiException) { }
@@ -280,6 +290,9 @@ internal sealed class MainWindow : Window
         Current = null;
         Chat?.Dispose();
         Chat = null;
+        Browser?.Dispose();
+        Browser = null;
+        browserOpen = false;
         Updater?.Stop();
         if (State != null)
         {
@@ -302,13 +315,17 @@ internal sealed class MainWindow : Window
     private void BuildShell()
     {
         // 这几个常驻容器会被放进新外壳：先从旧外壳里摘下来（不然换外观重建时报「已经是另一个元素的逻辑子元素」）
-        foreach (FrameworkElement e in new FrameworkElement[] { sidebarDock, pageHost, headerTitle, headerActions, rightDock, overlay, overlayPanel })
+        foreach (FrameworkElement e in new FrameworkElement[] { sidebarDock, pageHost, headerTitle, headerActions, rightDock, overlay, overlayPanel, browserDock, browserSplitter })
             if (e.Parent is Panel p) p.Children.Remove(e);
         sidebar = new Sidebar(this);
         Chat = new ChatHost(this);
+        Browser = new BrowserPanel(this);
         shell = new Grid();
         shell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        shell.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 320 });
+        shell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        browserCol = new ColumnDefinition { Width = new GridLength(0) };
+        shell.ColumnDefinitions.Add(browserCol);
         shell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         sidebarDock.Width = 280;
         sidebarDock.Background = Th.Bg2;
@@ -330,8 +347,27 @@ internal sealed class MainWindow : Window
         rightDock.BorderThickness = new Thickness(1, 0, 0, 0);
         rightDock.Background = Th.Bg;
         rightDock.Visibility = Visibility.Collapsed;
-        Grid.SetColumn(rightDock, 2);
+        Grid.SetColumn(rightDock, 4);
         shell.Children.Add(rightDock);
+
+        // 内置浏览器：分隔条（拖宽度）+ 面板
+        browserSplitter.Width = 5;
+        browserSplitter.Background = Brushes.Transparent;
+        browserSplitter.HorizontalAlignment = HorizontalAlignment.Stretch;
+        browserSplitter.ResizeDirection = GridResizeDirection.Columns;
+        browserSplitter.ResizeBehavior = GridResizeBehavior.PreviousAndNext;
+        browserSplitter.Cursor = Cursors.SizeWE;
+        browserSplitter.DragCompleted -= OnBrowserResized;
+        browserSplitter.DragCompleted += OnBrowserResized;
+        Grid.SetColumn(browserSplitter, 2);
+        shell.Children.Add(browserSplitter);
+        browserDock.BorderBrush = Th.Sep;
+        browserDock.BorderThickness = new Thickness(1, 0, 0, 0);
+        browserDock.Child = Browser.Element;
+        Grid.SetColumn(browserDock, 3);
+        shell.Children.Add(browserDock);
+        ApplyBrowserLayout();
+        if (browserOpen) OpenBrowser();
 
         // 浮层：半透明遮罩 + 侧边栏 / 会话设置
         overlay.Children.Clear();
@@ -339,7 +375,7 @@ internal sealed class MainWindow : Window
         scrim.MouseLeftButtonDown += (_, _) => CloseOverlay();
         overlay.Children.Add(scrim);
         overlay.Children.Add(overlayPanel);
-        Grid.SetColumnSpan(overlay, 3);
+        Grid.SetColumnSpan(overlay, 5);
         shell.Children.Add(overlay);
         content.Content = shell;
         Navigate(new ChatPage(null));
@@ -354,6 +390,7 @@ internal sealed class MainWindow : Window
         Current?.Closed();
         Current = null;
         Chat?.Dispose();
+        Browser?.Dispose();
         BuildShell();
         if (key == null) return;
         if (key.StartsWith("session:", StringComparison.Ordinal)) OpenSession(key.Substring(8));
@@ -440,6 +477,7 @@ internal sealed class MainWindow : Window
         sidebarOverlay = left;
         // WebView2 是独立窗口，盖不住：浮层打开时先藏起来
         Chat?.SetVisible(false);
+        Browser?.SetVisible(false);
     }
 
     public void CloseOverlay()
@@ -449,7 +487,11 @@ internal sealed class MainWindow : Window
         overlay.Visibility = Visibility.Collapsed;
         sidebarOverlay = false;
         rightOpen = rightDock.Child != null;
-        if (lockView == null) Chat?.SetVisible(true);
+        if (lockView == null)
+        {
+            Chat?.SetVisible(true);
+            Browser?.SetVisible(true);
+        }
         Relayout();
     }
 
@@ -480,6 +522,61 @@ internal sealed class MainWindow : Window
         rightDock.Child = null;
         rightDock.Visibility = Visibility.Collapsed;
         rightPanel = null;
+    }
+
+    // ---------------- 内置浏览器面板 ----------------
+
+    public bool BrowserIsOpen => browserOpen;
+
+    public void OpenBrowser()
+    {
+        if (Browser == null) return;
+        if (!browserOpen)
+        {
+            browserOpen = true;
+            ApplyBrowserLayout();
+        }
+        Ui.Run(async () =>
+        {
+            try { await Browser.EnsureInit(); }
+            catch (Exception) { }
+        });
+    }
+
+    public void CloseBrowser()
+    {
+        browserOpen = false;
+        ApplyBrowserLayout();
+    }
+
+    public void ToggleBrowser()
+    {
+        if (browserOpen) CloseBrowser();
+        else OpenBrowser();
+    }
+
+    private void ApplyBrowserLayout()
+    {
+        if (browserCol == null) return;
+        if (browserOpen)
+        {
+            browserCol.MinWidth = 340;
+            browserCol.Width = new GridLength(Math.Max(340, Settings.Shared.BrowserWidth));
+            browserDock.Visibility = Visibility.Visible;
+            browserSplitter.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            browserCol.MinWidth = 0;
+            browserCol.Width = new GridLength(0);
+            browserDock.Visibility = Visibility.Collapsed;
+            browserSplitter.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void OnBrowserResized(object? sender, DragCompletedEventArgs e)
+    {
+        if (browserOpen && browserCol != null && browserCol.ActualWidth > 0) Settings.Shared.BrowserWidth = Math.Round(browserCol.ActualWidth);
     }
 
     public void RefreshHeader()

@@ -381,6 +381,34 @@ export const addServerMcp = (m: McpInput) => post<{ id: string }>('/admin/mcp', 
 export const putServerMcp = (id: string, m: McpInput) => put('/admin/mcp/' + id, m)
 export const delServerMcp = (id: string) => del('/admin/mcp/' + id)
 
+// ---------------- 联网搜索 ----------------
+
+export interface SearchProvider {
+  id: string
+  name: string
+  kind: string
+  kind_label: string
+  key_hint: string
+  enabled: boolean
+  sort: number
+  last_ok_at: number
+  last_error: string
+  last_error_at: number
+  created_at: number
+}
+export interface SearchTest {
+  ok: boolean
+  ms?: number
+  error?: string
+  results: { title: string; url: string; site: string; published: string; content: string }[]
+}
+export const searchProviders = () => get<{ providers: SearchProvider[]; kinds: { kind: string; label: string }[] }>('/admin/search')
+export const addSearchProvider = (p: { kind: string; name: string; api_key: string }) => post<{ id: string }>('/admin/search', p)
+export const updateSearchProvider = (id: string, p: { name?: string; api_key?: string; enabled?: boolean }) => put('/admin/search/' + id, p)
+export const deleteSearchProvider = (id: string) => del('/admin/search/' + id)
+export const orderSearchProviders = (ids: string[]) => put('/admin/search/order', { ids })
+export const testSearchProvider = (id: string, query: string) => post<SearchTest>(`/admin/search/${id}/test`, { query }, { silent: true })
+
 // ---------------- 供应商 ----------------
 
 export const providers = () => get<Provider[]>('/admin/providers')

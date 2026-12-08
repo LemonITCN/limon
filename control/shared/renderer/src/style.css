@@ -133,6 +133,23 @@ pre.mono { margin: 0 0 6px; padding: 8px 10px; background: var(--code-bg); borde
 .btn.primary { background: var(--accent-bg); color: var(--on-accent); border-color: transparent; font-weight: 600; }
 .btn:disabled { opacity: .5; }
 .confirm-done { font-size: 13px; margin-top: 6px; }
+.confirm-btns .btn.danger { color: var(--danger); }
+.secret { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.secret-site { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text2); }
+.secret-site svg { width: 14px; height: 14px; }
+.secret-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.secret-opt { display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 14px; cursor: pointer; }
+.secret-opt + .secret-opt { border-top: 1px solid var(--line); }
+.secret-opt input { margin: 0; accent-color: var(--accent); }
+.secret-user { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secret-meta { font-size: 12px; color: var(--text2); }
+.secret-new { display: flex; flex-direction: column; gap: 8px; }
+.secret-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text2); }
+.secret-field input { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; outline: none; }
+.secret-field input:focus { border-color: var(--accent); }
+.secret-check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text2); cursor: pointer; }
+.secret-check input { margin: 0; accent-color: var(--accent); }
+.secret-err { font-size: 13px; color: var(--danger); margin-top: 8px; }
 .confirm-done.ok { color: var(--green); }
 .confirm-done.no { color: var(--danger); }
 

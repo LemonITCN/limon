@@ -1,5 +1,6 @@
 //! Limon Worker（docs/spec.md 5）：受服务器指挥控制本机、以本机身份调用本机 MCP。
 
+mod browser;
 mod config;
 mod conn;
 mod control;
@@ -57,6 +58,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: McpCmd,
     },
+    /// 内置浏览器：status / enable / disable / show-window on|off / sites / remove-site <网站> / clear-data
+    Browser {
+        #[command(subcommand)]
+        cmd: BrowserCmd,
+    },
     /// 设本机允许的最高权限：full（完全信任）/ confirm（危险操作需确认）/ readonly（只读）
     Permission { level: String },
     /// 查看最近的日志
@@ -65,6 +71,24 @@ enum Cmd {
     SelfUpdate,
     /// 显示版本
     Version,
+}
+
+#[derive(Subcommand)]
+enum BrowserCmd {
+    /// 查看状态
+    Status,
+    /// 允许 AI 使用浏览器
+    Enable,
+    /// 不允许 AI 使用浏览器
+    Disable,
+    /// 显示浏览器窗口：on / off
+    ShowWindow { on_off: String },
+    /// 列出「一直允许」的网站
+    Sites,
+    /// 删除一个「一直允许」的网站
+    RemoveSite { site: String },
+    /// 清除浏览器数据（登录状态、缓存）
+    ClearData,
 }
 
 #[derive(Subcommand)]
@@ -221,6 +245,7 @@ fn real_main() -> Result<()> {
             Ok(())
         }
         Some(Cmd::Mcp { cmd }) => mcp_cmd(&dir, cmd),
+        Some(Cmd::Browser { cmd }) => browser_cmd(&dir, cmd),
         Some(Cmd::Logs) => {
             let p = dir.join("worker.log");
             let t = std::fs::read_to_string(&p).unwrap_or_default();
@@ -301,6 +326,7 @@ async fn join(dir: &std::path::Path, code: &str, name: Option<String>) -> Result
         sign_key: limon_crypto::b64(&key.to_bytes()),
         local_max_permission: old.as_ref().map(|c| c.local_max_permission).unwrap_or_default(),
         auto_update: true,
+        browser: old.as_ref().map(|c| c.browser.clone()).unwrap_or_default(),
     };
     cfg.save(dir)?;
     let _ = std::fs::remove_file(dir.join("mcp.json"));
@@ -366,6 +392,76 @@ fn kv(list: &[String]) -> Result<Vec<KeyValue>> {
             Ok(KeyValue { key: k.trim().into(), value: v.into() })
         })
         .collect()
+}
+
+fn browser_cmd(dir: &std::path::Path, cmd: BrowserCmd) -> Result<()> {
+    let rt = rt()?;
+    let live = |method: &str, path: &str, body: Option<Value>| rt.block_on(control::call(dir, method, path, body)).ok();
+    // 服务没在运行时直接改配置文件
+    let edit = |f: &dyn Fn(&mut config::BrowserCfg)| -> Result<()> {
+        let mut c = Config::load(dir).context("还没有加入服务器")?;
+        f(&mut c.browser);
+        c.save(dir)
+    };
+    match cmd {
+        BrowserCmd::Status => {
+            let cfg = Config::load(dir).map(|c| c.browser).unwrap_or_default();
+            let v = live("GET", "/browser", None);
+            let engine = v.as_ref().and_then(|v| v["status"]["engine"].as_str().map(|s| s.to_string())).unwrap_or_else(|| browser::engine::describe(dir));
+            let running = v.as_ref().and_then(|v| v["status"]["running"].as_bool()).unwrap_or(false);
+            println!("内置浏览器");
+            println!("  允许 AI 使用：{}", if cfg.enabled { "是" } else { "否" });
+            println!("  显示窗口：{}", if cfg.headed { "是" } else { "否（后台运行）" });
+            println!("  内核：{engine}");
+            println!("  正在运行：{}", if running { "是" } else { "否" });
+            println!("  一直允许的网站：{}", if cfg.always_sites.is_empty() { "无".to_string() } else { cfg.always_sites.join("、") });
+            println!("  配置目录：{}", dir.join("browser").join("profile").display());
+        }
+        BrowserCmd::Enable | BrowserCmd::Disable => {
+            let on = matches!(cmd, BrowserCmd::Enable);
+            if live("PUT", "/browser", Some(json!({"enabled": on}))).is_none() {
+                edit(&|b| b.enabled = on)?;
+            }
+            println!("已{} AI 使用浏览器。", if on { "允许" } else { "关闭" });
+        }
+        BrowserCmd::ShowWindow { on_off } => {
+            let on = match on_off.as_str() {
+                "on" | "yes" | "true" | "1" => true,
+                "off" | "no" | "false" | "0" => false,
+                _ => bail!("只能写 on 或 off"),
+            };
+            if live("PUT", "/browser", Some(json!({"headed": on}))).is_none() {
+                edit(&|b| b.headed = on)?;
+            }
+            println!("{}", if on { "已设为显示浏览器窗口（下次打开浏览器时生效）。" } else { "已设为后台运行。" });
+        }
+        BrowserCmd::Sites => {
+            let cfg = Config::load(dir).map(|c| c.browser).unwrap_or_default();
+            if cfg.always_sites.is_empty() {
+                println!("还没有「一直允许」的网站。");
+            }
+            for s in cfg.always_sites {
+                println!("{s}");
+            }
+        }
+        BrowserCmd::RemoveSite { site } => {
+            let path = format!("/browser/sites/{}", site.replace('/', "%2F"));
+            if live("DELETE", &path, None).is_none() {
+                edit(&|b| b.always_sites.retain(|s| *s != site))?;
+            }
+            println!("已删除 {site}。");
+        }
+        BrowserCmd::ClearData => {
+            if live("POST", "/browser/clear", None).is_none() {
+                let p = dir.join("browser").join("profile");
+                if p.exists() {
+                    std::fs::remove_dir_all(&p).context("清除失败（浏览器可能还开着）")?;
+                }
+            }
+            println!("已清除浏览器数据。");
+        }
+    }
+    Ok(())
 }
 
 fn mcp_cmd(dir: &std::path::Path, cmd: McpCmd) -> Result<()> {

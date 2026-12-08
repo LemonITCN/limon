@@ -5,7 +5,7 @@ import LimonUI
 /// 菜单栏弹出窗口。
 struct WorkerPanel: View {
     @ObservedObject var m: WorkerModel
-    enum Page: Equatable { case main, mcp(McpItem?), logs, leave }
+    enum Page: Equatable { case main, mcp(McpItem?), logs, leave, clearBrowser }
     @State var page: Page = .main
 
     var body: some View {
@@ -15,6 +15,7 @@ struct WorkerPanel: View {
             case let .mcp(item): McpFormView(m: m, item: item) { page = .main }
             case .logs: LogsView(m: m) { page = .main }
             case .leave: leaveConfirm
+            case .clearBrowser: clearBrowserConfirm
             }
         }
         .frame(width: 380)
@@ -56,6 +57,7 @@ struct WorkerPanel: View {
                         }
                     }
                     section("系统授权") { PermissionRows(m: m) }
+                    if m.joined, let b = m.browser { browserSection(b) }
                     if m.joined { mcpSection }
                 }
                 .padding(14)
@@ -161,6 +163,72 @@ struct WorkerPanel: View {
         }
     }
 
+    // MARK: 浏览器
+
+    func browserSection(_ b: BrowserInfo) -> some View {
+        section("浏览器") {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(isOn: Binding(get: { b.enabled }, set: { on in Task { await m.setBrowser(enabled: on) } })) {
+                    Text("允许 AI 使用浏览器").font(.lcBody)
+                }
+                .toggleStyle(.switch)
+                .disabled(m.busy)
+                Toggle(isOn: Binding(get: { b.canShow && b.headed }, set: { on in Task { await m.setBrowser(headed: on) } })) {
+                    HStack(spacing: 4) {
+                        Text("显示浏览器窗口").font(.lcBody).foregroundColor(b.canShow ? LC.text : LC.text2)
+                        if !b.canShow { InfoTip(text: "这台电脑没有图形会话，浏览器只能在后台运行。") }
+                    }
+                }
+                .toggleStyle(.switch)
+                .disabled(m.busy || !b.canShow)
+                HStack {
+                    Text("内核").font(.lcBody)
+                    Spacer()
+                    Text(b.engine).font(.lcSmall).foregroundColor(LC.text2).lineLimit(1).truncationMode(.middle).help(b.engine)
+                }
+                Text("一直允许的网站").font(.lcSmall).foregroundColor(LC.text2).padding(.top, 2)
+                if b.alwaysSites.isEmpty {
+                    Text("无").font(.lcSmall).foregroundColor(LC.text2)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(b.alwaysSites, id: \.self) { site in
+                            HStack(spacing: 8) {
+                                Icon(.globe, size: 14).foregroundColor(LC.text2)
+                                Text(site).font(.lcBody).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                                Spacer()
+                                Button { Task { await m.removeSite(site) } } label: { Icon(.trash, size: 14) }
+                                    .buttonStyle(.plain)
+                                    .foregroundColor(LC.text2)
+                                    .help("删除")
+                                    .disabled(m.busy)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(LC.bg2))
+                        }
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("清除浏览器数据") { page = .clearBrowser }.controlSize(.small).disabled(m.busy)
+                }
+            }
+        }
+    }
+
+    var clearBrowserConfirm: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("清除浏览器数据").font(.system(size: 15, weight: .semibold))
+            Text("会清掉浏览器里的登录状态、Cookie 和缓存。").font(.lcBody).foregroundColor(LC.text2).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("取消") { page = .main }
+                Button("清除") { Task { await m.clearBrowser(); page = .main } }.foregroundColor(LC.danger)
+            }
+        }
+        .padding(16)
+    }
+
     func dot(_ x: McpItem) -> Color {
         if !x.enabled { return LC.text2.opacity(0.4) }
         switch x.state {
@@ -223,6 +291,23 @@ struct WorkerPanel: View {
             }
             c()
         }
+    }
+}
+
+/// i 图标：点开看说明。
+struct InfoTip: View {
+    var text: String
+    @State var show = false
+    var body: some View {
+        Button { show.toggle() } label: { Icon(.info, size: 13).foregroundColor(LC.text2) }
+            .buttonStyle(.plain)
+            .popover(isPresented: $show, arrowEdge: .bottom) {
+                Text(text)
+                    .font(.lcBody)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 240, alignment: .leading)
+                    .padding(12)
+            }
     }
 }
 

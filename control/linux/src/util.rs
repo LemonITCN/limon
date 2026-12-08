@@ -281,6 +281,10 @@ pub struct Config {
     pub last_permission: String,
     /// 每台服务器上次跳过提示的版本
     pub skipped_update: String,
+    /// 内置浏览器开关（存设备本地，默认打开，所以存「关」）
+    pub browser_off: bool,
+    /// 内置浏览器「一直允许」的网站
+    pub browser_sites: Vec<String>,
 }
 
 pub fn config_dir() -> PathBuf {

@@ -109,7 +109,9 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 
 | 工具 | 说明 |
 |---|---|
-| `web_fetch` | 服务器抓网页正文（HTML 转 Markdown，最多 200 KB） |
+| `web_search` | 联网搜索（见 7.1）。会话开着「联网搜索」、后台配了搜索服务、智能体允许联网时才有；一轮最多 15 次 |
+| `web_fetch` | 服务器自己打开网页：按 Content-Type / meta 识别编码（GBK 等），正文提取（readability）后转 Markdown、去图片，列表页取整页；也读 PDF 与纯文本。每次 2 万字，用 `start` 分段续读，10 分钟内重复读走缓存。只能打开对话里出现过的网址（用户消息、web_search / web_fetch 结果），防止模型被网页注入诱导把资料拼进网址；只连公网地址（解析一次固定 IP，每跳重定向都重查）。不受会话联网搜索开关影响 |
+| `browser_*`（17 个） | 内置浏览器：在会话最后发消息的那台设备的 Limon 内置浏览器里打开网页、看快照、点击、输入、填表、截图等（docs/browser.md）。设备开着内置浏览器且在线、智能体允许联网、不是定时任务才有；付款、发送、删除这类操作与执行脚本要用户确认，只读档位只能看不能点 |
 | `list_workers` | 列出我能用的 worker（在线状态、系统、是否已引用） |
 | `use_worker` | 请求引用一台还没引用的 worker：弹确认，同意后加入本会话引用 |
 | 服务器 / 用户私有 MCP 工具 | 名字 `mcp__<序号>__<工具名>` |
@@ -153,6 +155,13 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 - 模型属性：`vision`（`modalities.input` 含图片）、`context`（上下文窗口）、推理开关参数（`reasoning: {enabled}` 与 `thinking: {type}` 都带上）。
 - Key 只在服务器（主密钥加密存库），大模型请求都由服务器发出。
 - 用量：每次调用记 usage（prompt / completion tokens），后台按用户 / 模型 / 日期汇总。
+
+### 7.1 联网搜索
+
+- 服务商：火山引擎联网搜索 Custom 版（`open.feedcoopapi.com/search_api/web_search`，国内内容，支持时间范围、站点限定、权威度）、Global 版（`…/global_search`，全球站点，只能用按量后付费 Key，不支持时间与站点限定）、博查 Web Search（`api.bocha.cn/v1/web-search`）。都用 `Authorization: Bearer <Key>`。
+- 管理员在后台「联网搜索」添加多个并排顺序；搜索时按顺序主备，欠费、限流、超时、报错自动换下一个，失败原因记在服务商上（后台显示），全部失败时把中文原因交给模型。Key 加密存储（`search:<id>`）。
+- 会话设置「联网搜索」开关，新会话默认打开；`/api/me` 的 `web_search_available` 告诉客户端服务器有没有可用的搜索服务（没有就不显示开关）。
+- 模型拿到带编号的结果（标题、网址、站点、发布时间、权威度、摘要），系统提示要求用到搜索内容时用 Markdown 链接注明来源、不编造网址。
 
 ## 8. 定时任务
 

@@ -16,6 +16,7 @@ struct SessionPage: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
+                BrowserAITip(browser: store.browser)
                 ZStack {
                     RendererView(bridge: m.bridge)
                     if m.isNew && m.isEmpty { examples }
@@ -101,6 +102,7 @@ struct SessionPage: View {
         }
         #endif
         ToolbarItemGroup(placement: .primaryAction) {
+            BrowserToolbarButton(browser: store.browser)
             Button {
                 if width >= 1200 { showPanel.toggle() } else { showSettingsSheet = true }
             } label: { Icon(.sliders, size: 18) }
@@ -209,6 +211,11 @@ struct SessionSettingsPanel: View {
                     }
                 }
                 Card("MCP") { McpPanelList(m: m) }
+                if store.me?.webSearchAvailable == true && (m.agent?.input.capabilities.web ?? true) {
+                    Card("联网") {
+                        memToggle("联网搜索", "需要时上网搜索最新信息，回答会注明来源；关闭后你发来的网址仍可打开", m.webSearch) { m.session == nil ? (m.webSearch = $0) : m.setWebSearch($0) }
+                    }
+                }
                 if m.agent?.input.capabilities.memory ?? true {
                     Card("记忆") {
                         memToggle("使用记忆", "对话里带上记忆、可以查记忆", m.useMemory) { m.session == nil ? (m.useMemory = $0) : m.setUseMemory($0) }

@@ -39,6 +39,9 @@ pub async fn serve(sh: Arc<Shared>) -> anyhow::Result<()> {
         .route("/mcp/{id}", put(put_mcp).delete(del_mcp))
         .route("/permission", put(set_permission))
         .route("/update", post(update))
+        .route("/browser", get(get_browser).put(put_browser))
+        .route("/browser/sites/{site}", axum::routing::delete(del_site))
+        .route("/browser/clear", post(clear_browser))
         .with_state(c);
     axum::serve(listener, app).await?;
     Ok(())
@@ -130,6 +133,68 @@ async fn update(State(c): State<Ctl>, h: HeaderMap) -> Response {
     }
     c.sh.update_now.notify_one();
     Json(json!({"ok": true})).into_response()
+}
+
+pub fn browser_value(sh: &Shared) -> Value {
+    let cfg = sh.config().map(|c| c.browser).unwrap_or_default();
+    json!({"status": sh.browser.status(), "always_sites": cfg.always_sites, "profile_dir": sh.browser.profile_dir().display().to_string()})
+}
+
+async fn get_browser(State(c): State<Ctl>, h: HeaderMap) -> Response {
+    if let Err(r) = check(&c, &h) {
+        return r;
+    }
+    Json(browser_value(&c.sh)).into_response()
+}
+
+#[derive(Deserialize)]
+struct BrowserReq {
+    enabled: Option<bool>,
+    headed: Option<bool>,
+}
+
+async fn put_browser(State(c): State<Ctl>, h: HeaderMap, Json(b): Json<BrowserReq>) -> Response {
+    if let Err(r) = check(&c, &h) {
+        return r;
+    }
+    let Some(mut cfg) = c.sh.config() else { return (StatusCode::BAD_REQUEST, Json(json!({"error": "还没有加入服务器"}))).into_response() };
+    let mut restart = false;
+    if let Some(e) = b.enabled {
+        restart |= !e && cfg.browser.enabled;
+        cfg.browser.enabled = e;
+    }
+    if let Some(hd) = b.headed {
+        restart |= hd != cfg.browser.headed;
+        cfg.browser.headed = hd;
+    }
+    if cfg.save(&c.sh.dir).is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "保存失败"}))).into_response();
+    }
+    c.sh.browser.settings_changed(restart).await;
+    Json(browser_value(&c.sh)).into_response()
+}
+
+async fn del_site(State(c): State<Ctl>, h: HeaderMap, Path(site): Path<String>) -> Response {
+    if let Err(r) = check(&c, &h) {
+        return r;
+    }
+    if let Some(mut cfg) = c.sh.config() {
+        cfg.browser.always_sites.retain(|s| *s != site);
+        if cfg.save(&c.sh.dir).is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "保存失败"}))).into_response();
+        }
+    }
+    Json(browser_value(&c.sh)).into_response()
+}
+
+async fn clear_browser(State(c): State<Ctl>, h: HeaderMap) -> Response {
+    if let Err(r) = check(&c, &h) {
+        return r;
+    }
+    match c.sh.browser.clear_data().await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": format!("清除失败：{e:#}")}))).into_response(),
+    }
 }
 
 /// 命令行调用正在运行的服务。
