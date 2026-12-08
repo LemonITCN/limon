@@ -305,11 +305,20 @@ pub async fn self_update(src: &limon_update::Sources, check_only: bool, verbose:
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
     }
     limon_update::try_run_version(&new, &rel.version)?;
-    limon_update::replace_exe(&new, &target)?;
+    limon_update::replace_exe(&new, &target).map_err(|e| readonly_hint(e, &target))?;
     // 服务那份换了，用户手上运行的这份还是旧的，下次进菜单就还是旧版本（旧菜单再装服务甚至会把新版换回去），一起换掉
     let also = std::env::current_exe().ok().filter(|me| !same_path(me, &target)).map(|me| limon_update::replace_exe(&new, &me).map(|_| me.clone()).map_err(|e| format!("{}：{e}", me.display())));
     let _ = tokio::fs::remove_dir_all(&tmp).await;
     Ok(Some(Updated { version: rel.version, path: target, also }))
+}
+
+/// 旧版本装的 Linux 系统服务把程序目录设成了只读（ProtectSystem=full），服务里换不了程序：说清楚怎么办。
+fn readonly_hint(e: anyhow::Error, target: &std::path::Path) -> anyhow::Error {
+    let ro = e.chain().any(|c| c.downcast_ref::<std::io::Error>().map(|io| io.kind() == std::io::ErrorKind::ReadOnlyFilesystem).unwrap_or(false));
+    if ro && cfg!(target_os = "linux") {
+        return anyhow::anyhow!("系统服务不允许改写 {}（旧版本装服务时的限制）。请在服务器上运行一次 sudo {} install-service 重新安装服务（参数沿用上次，服务会重启），之后就能在这里升级", target.display(), target.display());
+    }
+    e
 }
 
 fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {

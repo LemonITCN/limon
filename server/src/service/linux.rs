@@ -77,9 +77,13 @@ fn unit_text(cfg: &SvcConfig) -> String {
     format!(
         "[Unit]\nDescription=Limon Server\nAfter=network-online.target\nWants=network-online.target\n\n\
          [Service]\nType=simple\nExecStart={}\nRestart=always\nRestartSec=3\nTimeoutStopSec=20\nLimitNOFILE=65536\n\
-         NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=full\n\n\
+         NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=full\n\
+         # ProtectSystem=full 让 /usr、/etc 只读；网页后台升级要换掉程序本身，运行信息写在配置目录\n\
+         ReadWritePaths=-{} -{}\n\n\
          [Install]\nWantedBy=multi-user.target\n",
-        exec.join(" ")
+        exec.join(" "),
+        Path::new(BIN).parent().map(|p| p.display().to_string()).unwrap_or_default(),
+        Path::new(CONFIG).parent().map(|p| p.display().to_string()).unwrap_or_default(),
     )
 }
 
@@ -195,5 +199,7 @@ mod tests {
         assert!(u.contains("ExecStart=/usr/local/bin/limon-server --data-dir /var/lib/limon-server --port 8443 --public-host example.com --log-file /var/lib/limon-server/logs/server.log run\n"));
         assert!(u.contains("Restart=always"));
         assert!(u.contains("WantedBy=multi-user.target"));
+        // 网页后台升级要能换掉程序本身
+        assert!(u.contains("ProtectSystem=full\n") && u.contains("ReadWritePaths=-/usr/local/bin -/etc/limon-server\n"), "{u}");
     }
 }
