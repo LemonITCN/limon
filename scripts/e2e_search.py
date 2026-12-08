@@ -68,7 +68,7 @@ try:
 
     # 2. 后台管理
     lst = req("GET", "/api/admin/search", csrf=csrf)
-    assert {k["kind"] for k in lst["kinds"]} == {"volc_custom", "volc_global", "bocha"}, lst
+    assert {k["kind"] for k in lst["kinds"]} == {"volc_custom", "volc_global", "bocha", "searxng"}, lst
     a = req("POST", "/api/admin/search", {"kind": "volc_custom", "name": "火山国内", "api_key": "fake-volc-key-123456"}, csrf=csrf)["id"]
     b = req("POST", "/api/admin/search", {"kind": "bocha", "name": "博查", "api_key": "sk-fake-bocha-123456"}, csrf=csrf)["id"]
     c = req("POST", "/api/admin/search", {"kind": "volc_global", "api_key": "fake-global-key-123456"}, csrf=csrf)["id"]
