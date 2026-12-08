@@ -115,6 +115,9 @@ pub struct Me {
     /// 这台设备（当前令牌）开着内置浏览器（docs/browser.md）
     #[serde(default)]
     pub browser: bool,
+    /// 这台设备（当前令牌）开着「允许 AI 获取位置」（docs/location.md）
+    #[serde(default)]
+    pub location: bool,
     /// 用网页 Cookie 登录时给出 CSRF 值（刷新页面后用它恢复）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub csrf: Option<String>,
@@ -160,6 +163,9 @@ pub struct ModelInfo {
     pub context: i64,
     #[serde(default)]
     pub reasoning: bool,
+    /// 可调的思考等级（模型自己的档位名，由低到高，如 low / high / max）；空 = 不能调
+    #[serde(default)]
+    pub efforts: Vec<String>,
     /// chat / image（画图模型）
     #[serde(default = "chat_kind")]
     pub kind: String,
@@ -344,6 +350,9 @@ pub struct Session {
     pub web_search: bool,
     pub title: String,
     pub model: ModelRef,
+    /// 思考等级（会话设置，取模型 `efforts` 里的一个）；空 = 模型默认
+    #[serde(default)]
+    pub reasoning_effort: String,
     pub permission: Permission,
     #[serde(default)]
     pub workers: Vec<String>,
@@ -378,6 +387,9 @@ pub struct NewSession {
     #[serde(default)]
     pub web_search: Option<bool>,
     pub model: ModelRef,
+    /// 空 = 模型默认
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub permission: Option<Permission>,
     #[serde(default)]
@@ -392,6 +404,9 @@ pub struct PatchSession {
     pub title: Option<String>,
     #[serde(default)]
     pub model: Option<ModelRef>,
+    /// 思考等级；空字符串 = 回到模型默认
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub permission: Option<Permission>,
     #[serde(default)]
@@ -696,6 +711,10 @@ pub enum ServerWs {
     BrowserCall { call_id: String, session_id: String, tool: String, args: serde_json::Value, timeout_ms: u64 },
     /// 取消正在执行的一步（用户停止了这一轮）
     BrowserCancel { call_id: String },
+    /// 让这台设备定位一次（docs/location.md）。precision：city 城市级 / precise 精确
+    LocationCall { call_id: String, session_id: String, precision: String, timeout_ms: u64 },
+    /// 取消正在等的定位（用户停止了这一轮或超时）
+    LocationCancel { call_id: String },
 }
 
 /// 设备执行完浏览器一步后回报的结果（`POST /api/browser/calls/{call_id}/result`）。
@@ -713,6 +732,38 @@ pub struct BrowserResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrowserSetting {
+    pub enabled: bool,
+}
+
+/// 设备定位一次后回报的结果（`POST /api/location/calls/{call_id}/result`，docs/location.md）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LocationResult {
+    pub ok: bool,
+    /// 失败原因代码：denied 用户拒绝授权 / restricted 系统限制（家长控制等）/ disabled 系统定位服务关闭 /
+    /// timeout 超时 / unavailable 定位不到 / unsupported 这个客户端不支持 / background App 在后台 / off 用户关掉了开关
+    pub code: String,
+    /// 失败时给用户和模型看的中文原因
+    pub error: String,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    /// 水平精度半径（米）
+    pub accuracy_m: Option<f64>,
+    /// 坐标系，默认 WGS-84
+    pub coord_system: String,
+    /// 定位时间（毫秒时间戳）；拿的是系统缓存位置时可能早于调用时间
+    pub timestamp: Option<i64>,
+    /// 反查结果（拿不到就空着）
+    pub country: String,
+    pub province: String,
+    pub city: String,
+    pub district: String,
+    /// 详细地址（街道、门牌、地点名）；城市级时服务器不交给模型
+    pub address: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocationSetting {
     pub enabled: bool,
 }
 

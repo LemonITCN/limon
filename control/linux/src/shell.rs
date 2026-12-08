@@ -575,11 +575,10 @@ impl Sidebar {
         if ws.len() > 2 {
             bottom.append(&util::label(&format!("+{}", ws.len() - 2), &["caption", "dim-label"]));
         }
-        let p = util::label(&s(x, "last_message_preview").replace('\n', " "), &["caption", "dim-label"]);
-        util::ellipsize(&p);
-        p.set_hexpand(true);
-        bottom.append(&p);
-        v.append(&bottom);
+        // 列表只显示标题，不显示最后一条消息预览；引用的 worker 小标签放在标题下方，没有引用时不占位置
+        if !ws.is_empty() {
+            v.append(&bottom);
+        }
         row.set_child(Some(&v));
 
         // 右键菜单：置顶、重命名、删除

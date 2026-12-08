@@ -285,6 +285,8 @@ pub struct Config {
     pub browser_off: bool,
     /// 内置浏览器「一直允许」的网站
     pub browser_sites: Vec<String>,
+    /// 「允许 AI 获取位置」开关（存设备本地，默认打开，所以存「关」）
+    pub location_off: bool,
 }
 
 pub fn config_dir() -> PathBuf {

@@ -31,6 +31,8 @@ pub struct Registry {
     pub browser_token: Option<String>,
     /// 可用浏览器的 worker：标签 → worker ID
     pub browser_workers: HashMap<String, String>,
+    /// 定位找哪台设备（docs/location.md）
+    pub location: super::location::Target,
 }
 
 fn func(name: &str, desc: &str, params: Value) -> Value {
@@ -77,6 +79,8 @@ pub struct BuildInput<'a> {
     pub browser_token: Option<String>,
     /// 开着内置浏览器、在线、已引用的 worker（ID）
     pub browser_workers: &'a [String],
+    /// 定位找哪台设备（docs/location.md）；工具总是给，拿不到时返回原因
+    pub location: super::location::Target,
 }
 
 /// show_ui 的工具说明（完整规范见 docs/ui-components.md）。
@@ -123,6 +127,10 @@ pub fn build(st: &St, b: &BuildInput) -> Registry {
                 "count":{"type":"integer","description":"结果条数 1–20，默认 8"}
             },"required":["query"]}),
         );
+    }
+    {
+        let (n, d, p) = super::location::def();
+        add(&mut defs, &mut map, n, d, p);
     }
     if b.caps.web {
         add(
@@ -256,7 +264,7 @@ pub fn build(st: &St, b: &BuildInput) -> Registry {
             }
         }
     }
-    Registry { defs, map, workers, labels, browser_token: b.browser_token.clone(), browser_workers }
+    Registry { defs, map, workers, labels, browser_token: b.browser_token.clone(), browser_workers, location: b.location.clone() }
 }
 
 /// 工具的中文说明（显示在卡片上）。
@@ -283,6 +291,7 @@ pub fn tool_title(name: &str) -> &'static str {
         "wait" => "等待",
         "web_fetch" => "打开网页",
         "web_search" => "联网搜索",
+        "get_location" => "获取位置",
         "generate_image" => "画图",
         "list_workers" => "列出电脑",
         "use_worker" => "引用电脑",
@@ -312,6 +321,7 @@ pub fn summarize(name: &str, args: &Value) -> String {
         "open" => g("target"),
         "web_fetch" => g("url"),
         "web_search" => g("query"),
+        "get_location" => if g("precision") == "precise" { "精确位置".into() } else { "城市级".into() },
         "generate_image" => g("prompt"),
         "use_worker" => format!("{}：{}", g("worker"), g("reason")),
         "upload_to_worker" => if g("path").is_empty() { g("attachment_id") } else { g("path") },
@@ -573,6 +583,7 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
     let g = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match t {
         "show_ui" => show_ui(ctx, args).await,
+        "get_location" => super::location::execute(ctx, &reg.location, args).await,
         "web_search" => {
             let q = match crate::search::query_from_args(args) {
                 Ok(q) => q,

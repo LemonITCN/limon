@@ -58,7 +58,7 @@ tmp = tempfile.mkdtemp(prefix="limon-e2e-")
 procs = []
 try:
     procs.append(subprocess.Popen([sys.executable, f"{HERE}/fake_llm.py", str(LLM_PORT)]))
-    procs.append(subprocess.Popen([f"{BIN}/limon-server", "--data-dir", f"{tmp}/srv", "--port", str(PORT), "--public-host", "127.0.0.1", "run"], stdout=open(f"{tmp}/srv.log", "w"), stderr=subprocess.STDOUT, env=dict(os.environ, LIMON_TEST_MEMORY_IDLE_SECS="3")))
+    procs.append(subprocess.Popen([f"{BIN}/limon-server", "--data-dir", f"{tmp}/srv", "--port", str(PORT), "--public-host", "127.0.0.1", "run"], stdout=open(f"{tmp}/srv.log", "w"), stderr=subprocess.STDOUT, env=dict(os.environ, LIMON_TEST_MEMORY_IDLE_SECS="3", LIMON_TEST_OPENCODE_MODELS=f"http://127.0.0.1:{LLM_PORT}/zen/go/v1/models")))
     for _ in range(100):
         try:
             req("GET", "/api/info")
@@ -314,6 +314,45 @@ try:
     bad = [m for m in msgs if m["role"] == "tool" and "组件不合格" in m["text"]]
     assert bad and not bad[0]["ok"] and "一一对应" in bad[0]["text"], msgs[-3:]
     print("✓ 交互组件：同一 key 原地更新、不合格的组件把原因退回给模型")
+
+    # ---------- 思考等级（会话级，只发模型支持的档位） ----------
+    op = req("POST", "/api/admin/providers", {"name": "假 OpenCode", "kind": "opencode_go", "api_key": "sk-test-not-real-0001"}, csrf=csrf)
+    assert not op.get("refresh_error"), op
+    for mid in ("fake-think", "fake-fixed"):
+        req("PUT", f"/api/admin/providers/{op['id']}/models/{mid}", {"model_id": mid, "enabled": True}, csrf=csrf)
+    ms = {m["model_id"]: m for m in req("GET", "/api/models", token=tok)}
+    assert ms["fake-think"]["efforts"] == ["low", "high", "max"] and ms["fake-think"]["reasoning"], ms["fake-think"]
+    assert ms["fake-fixed"]["efforts"] == [] and ms["fake-chat"]["efforts"] == [], ms
+    think = {"provider_id": op["id"], "model_id": "fake-think"}
+
+    def effort_reply(sid):
+        req("POST", f"/api/sessions/{sid}/messages", {"text": "思考等级"}, token=tok)
+        wait_idle(sid, tok)
+        last = [m for m in req("GET", f"/api/sessions/{sid}/messages", token=tok) if m["role"] == "assistant"][-1]
+        assert last["text"].startswith("EFFORT:"), last
+        return json.loads(last["text"][len("EFFORT:"):])
+
+    se = req("POST", "/api/sessions", {"model": think}, token=tok)
+    assert se["reasoning_effort"] == "", se
+    assert effort_reply(se["id"]) == {}, "默认档不应当发推理参数"
+    try:
+        req("PATCH", f"/api/sessions/{se['id']}", {"reasoning_effort": "medium"}, token=tok)
+        raise SystemExit("模型不支持的档位应当被拒绝")
+    except ApiError:
+        pass
+    se = req("PATCH", f"/api/sessions/{se['id']}", {"reasoning_effort": "low"}, token=tok)
+    assert se["reasoning_effort"] == "low", se
+    assert effort_reply(se["id"]) == {"reasoning_effort": "low"}
+    se = req("PATCH", f"/api/sessions/{se['id']}", {"reasoning_effort": "max"}, token=tok)
+    assert effort_reply(se["id"]) == {"reasoning_effort": "max"}
+    se = req("PATCH", f"/api/sessions/{se['id']}", {"model": {"provider_id": op["id"], "model_id": "fake-fixed"}}, token=tok)
+    assert se["reasoning_effort"] == "", "换成不能调档的模型后应当回到模型默认"
+    assert effort_reply(se["id"]) == {}
+    se2 = req("POST", "/api/sessions", {"model": think, "reasoning_effort": "high"}, token=tok)
+    assert se2["reasoning_effort"] == "high" and effort_reply(se2["id"]) == {"reasoning_effort": "high"}
+    se2 = req("PATCH", f"/api/sessions/{se2['id']}", {"reasoning_effort": ""}, token=tok)
+    assert se2["reasoning_effort"] == "" and effort_reply(se2["id"]) == {}
+    print("✓ 思考等级：模型列表读出档位、会话设置校验、请求带 reasoning_effort、换模型不支持时回到默认")
 
     # ---------- 网页聊天：Cookie 登录 + CSRF + 同源 WebSocket ----------
     wjar = http.cookiejar.CookieJar()

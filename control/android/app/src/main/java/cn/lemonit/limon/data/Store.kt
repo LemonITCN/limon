@@ -46,6 +46,8 @@ data class LocalSettings(
     val browserEnabled: Boolean = true,
     /** 内置浏览器「一直允许」的网站（主机名去掉 www.） */
     val browserSites: List<String> = emptyList(),
+    /** 允许 AI 获取位置（存本机，默认开；docs/location.md 1） */
+    val locationEnabled: Boolean = true,
 )
 
 /** 加解密小块数据（令牌）。真实现用 Android Keystore 的 AES-GCM 密钥。 */

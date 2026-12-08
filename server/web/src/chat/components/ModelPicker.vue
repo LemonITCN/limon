@@ -4,9 +4,9 @@ import { Check, ChevronDown } from 'lucide-vue-next'
 import * as api from '../api'
 import { chat, modelInfo } from '../store'
 
-// 模型选择：按供应商分组，带「看图」「画图」标记
-const props = defineProps<{ model: api.ModelRef | null; block?: boolean }>()
-const emit = defineEmits<{ select: [m: api.ModelRef] }>()
+// 模型选择：按供应商分组，带「看图」「画图」标记；传了 effort 时，可调档的模型下面多一节「思考等级」
+const props = defineProps<{ model: api.ModelRef | null; block?: boolean; effort?: string }>()
+const emit = defineEmits<{ select: [m: api.ModelRef]; effort: [e: string] }>()
 const open = ref(false)
 
 const groups = computed(() => {
@@ -21,6 +21,15 @@ const groups = computed(() => {
 const current = computed(() => modelInfo(props.model) ?? chat.models.find((m) => m.kind !== 'image'))
 const label = computed(() => current.value?.name || current.value?.model_id || '选择模型')
 const isOn = (m: api.ModelInfo) => !!current.value && m.provider_id === current.value.provider_id && m.model_id === current.value.model_id
+
+const efforts = computed(() => (props.effort === undefined ? [] : (current.value?.efforts ?? [])))
+const EFFORT_LABELS: Record<string, string> = { '': '模型默认', none: '关闭', minimal: '最少', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高' }
+const effortLabel = (e: string) => EFFORT_LABELS[e] ?? e
+
+function pickEffort(e: string) {
+  open.value = false
+  emit('effort', e)
+}
 
 function pick(m: api.ModelInfo) {
   open.value = false
@@ -40,6 +49,13 @@ function pick(m: api.ModelInfo) {
             <span v-if="m.vision" class="tag">看图</span>
             <span v-if="m.kind === 'image'" class="tag accent">画图</span>
             <Check v-if="isOn(m)" :size="15" class="ck" />
+          </button>
+        </div>
+        <div v-if="efforts.length" class="g eff">
+          <div class="gt">思考等级</div>
+          <button v-for="e in ['', ...efforts]" :key="e" type="button" class="mi" :class="{ on: effort === e }" @click="pickEffort(e)">
+            <span class="mn">{{ effortLabel(e) }}</span>
+            <Check v-if="effort === e" :size="15" class="ck" />
           </button>
         </div>
       </div>
@@ -132,6 +148,11 @@ function pick(m: api.ModelInfo) {
 }
 .ck {
   color: var(--lm-accent-text);
+}
+.eff {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--lm-border);
 }
 .empty {
   padding: 14px;

@@ -238,7 +238,10 @@ fun Composer(app: AppModel, c: ChatController, onSend: () -> Unit) {
 
     if (browsing) FileBrowser(app, c.workers, onPick = { c.addRefs(it) }, onDismiss = { browsing = false })
     if (workerPicker) WorkerPickerSheet(workers, c.workers, onToggle = { c.toggleWorker(it) }, onDismiss = { workerPicker = false })
-    if (modelPicker) ModelPickerSheet(models, c.model, onPick = { c.setModel(it); modelPicker = false }, onDismiss = { modelPicker = false })
+    if (modelPicker) ModelPickerSheet(
+        models, c.model, onPick = { c.setModel(it); modelPicker = false }, onDismiss = { modelPicker = false },
+        effort = c.reasoningEffort, onEffort = { c.setReasoningEffort(it); modelPicker = false },
+    )
     if (mcpSheet) McpSheet(c, onDismiss = { mcpSheet = false })
 }
 

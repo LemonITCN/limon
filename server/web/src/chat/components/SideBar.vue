@@ -154,10 +154,9 @@ const accountMenu = computed(() => ({
                 <Clock v-if="s.source === 'task'" :size="12" class="task-ic" />
                 <span class="t">{{ s.title || '新会话' }}</span>
               </div>
-              <div class="item-sub">
+              <div v-if="s.workers.length" class="item-sub">
                 <span v-for="w in s.workers.slice(0, 2)" :key="w" class="wtag"><Monitor :size="10" />{{ workerName(w).slice(0, 6) }}</span>
                 <span v-if="s.workers.length > 2" class="wtag">+{{ s.workers.length - 2 }}</span>
-                <span class="prev">{{ s.last_message_preview || ' ' }}</span>
               </div>
             </div>
             <div class="item-side">

@@ -5,7 +5,6 @@ import { notify } from '@/utils/feedback'
 import SideBar from './components/SideBar.vue'
 import ChatPane from './components/ChatPane.vue'
 import RenameModal from './components/RenameModal.vue'
-import ImageViewer from './components/ImageViewer.vue'
 import UnlockOverlay from './components/UnlockOverlay.vue'
 import * as api from './api'
 import { chat, chatPrefs, connect, disconnect, loadBasics, onNotification } from './store'
@@ -86,7 +85,6 @@ onBeforeUnmount(off)
     </main>
 
     <RenameModal />
-    <ImageViewer />
     <UnlockOverlay v-if="chat.locked" />
   </div>
 </template>

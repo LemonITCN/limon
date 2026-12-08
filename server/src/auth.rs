@@ -38,6 +38,7 @@ pub fn routes() -> Router<St> {
         .route("/me/tokens/{id}", delete(del_token))
         .route("/me/notify-prefs", get(get_prefs).put(put_prefs))
         .route("/me/browser", put(put_browser))
+        .route("/me/location", put(put_location))
 }
 
 // ---------------- 密码 ----------------
@@ -604,7 +605,11 @@ pub async fn me_value(st: &St, user: &UserRow, token_id: &str, locked: bool) -> 
         .await?;
     let web_search_available = crate::search::available(st).await;
     let tid = token_id.to_string();
-    let browser: bool = st.db.call(move |c| c.query_row("SELECT browser FROM tokens WHERE id = ?1", params![tid], |r| r.get::<_, i64>(0)).optional()).await?.unwrap_or(0) != 0;
+    let (browser, location): (bool, bool) = st
+        .db
+        .call(move |c| c.query_row("SELECT browser, location FROM tokens WHERE id = ?1", params![tid], |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)? == 1))).optional())
+        .await?
+        .unwrap_or((false, false));
     Ok(Me {
         user: user.public(),
         security: SecurityInfo { totp_enabled: user.totp_enabled(), twofa_mode: user.twofa_mode, launch_method: user.launch_method, lock_after_s: user.lock_after_s, biometric_keys: keys },
@@ -614,6 +619,7 @@ pub async fn me_value(st: &St, user: &UserRow, token_id: &str, locked: bool) -> 
         max_upload_mb: st.settings.read().max_upload_mb,
         web_search_available,
         browser,
+        location,
         csrf: None,
     })
 }
@@ -622,6 +628,14 @@ pub async fn me_value(st: &St, user: &UserRow, token_id: &str, locked: bool) -> 
 async fn put_browser(State(st): State<St>, a: Auth, Json(req): Json<BrowserSetting>) -> ApiResult<Json<serde_json::Value>> {
     let (tid, v) = (a.token_id.clone(), req.enabled as i64);
     st.db.call(move |c| c.execute("UPDATE tokens SET browser = ?1 WHERE id = ?2", params![v, tid])).await?;
+    Ok(Json(serde_json::json!({})))
+}
+
+/// 这台设备的「允许 AI 获取位置」开关（docs/location.md）：记在当前令牌上。
+/// 上报过（开或关）就说明这台设备的 Limon 支持定位。
+async fn put_location(State(st): State<St>, a: Auth, Json(req): Json<LocationSetting>) -> ApiResult<Json<serde_json::Value>> {
+    let (tid, v) = (a.token_id.clone(), if req.enabled { 1i64 } else { 2 });
+    st.db.call(move |c| c.execute("UPDATE tokens SET location = ?1 WHERE id = ?2", params![v, tid])).await?;
     Ok(Json(serde_json::json!({})))
 }
 

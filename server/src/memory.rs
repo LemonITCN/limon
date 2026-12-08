@@ -388,6 +388,7 @@ async fn llm_json(st: &St, t: &crate::providers::CallTarget, system: &str, user:
         headers: if t.kind == "opencode_go" { vec![("x-opencode-session".into(), tag.into())] } else { vec![] },
         max_tokens: Some(4000),
         reasoning: false,
+        effort: None,
     };
     let r = limon_llm::chat_stream(&st.http, &req, &limon_llm::tokio_util_cancel::Token::default(), |_| {}).await?;
     let text = r.text.trim();

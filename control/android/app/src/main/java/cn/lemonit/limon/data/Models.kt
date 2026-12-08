@@ -121,6 +121,8 @@ data class ModelInfo(
     val reasoning: Boolean = false,
     /** chat / image（画图模型） */
     val kind: String = "chat",
+    /** 可调的思考等级（模型自己的档位名，由低到高）；空 = 不能调 */
+    val efforts: List<String> = emptyList(),
 ) {
     val ref: ModelRef get() = ModelRef(providerId, modelId)
     val shownName: String get() = name.ifBlank { modelId }
@@ -223,6 +225,8 @@ data class Session(
     @SerialName("contribute_memory") val contributeMemory: Boolean = true,
     /** 联网搜索开关（服务器配了搜索服务且智能体 capabilities.web 开时才生效） */
     @SerialName("web_search") val webSearch: Boolean = true,
+    /** 思考等级：空 = 模型默认；否则是模型 efforts 里的一个 */
+    @SerialName("reasoning_effort") val reasoningEffort: String = "",
     val title: String = "",
     val model: ModelRef = ModelRef(),
     val permission: String = "full",

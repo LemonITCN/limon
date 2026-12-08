@@ -40,7 +40,6 @@ import cn.lemonit.limon.ui.components.LMenu
 import cn.lemonit.limon.ui.components.LIcon
 import cn.lemonit.limon.ui.components.LSwitch
 import cn.lemonit.limon.ui.components.LText
-import cn.lemonit.limon.ui.components.LocalToaster
 import cn.lemonit.limon.ui.components.MenuItem
 import cn.lemonit.limon.ui.components.RadiusCard
 import cn.lemonit.limon.ui.components.Spinner
@@ -56,7 +55,6 @@ import cn.lemonit.limon.ui.theme.Limon
 fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> Unit)?) {
     val shell = LocalShell.current
     val host = LocalRendererHost.current
-    val toaster = LocalToaster.current
     val colors = Limon.colors
     var panelOpen by rememberSaveable { mutableStateOf(true) }
     var sheet by remember { mutableStateOf(false) }
@@ -142,7 +140,6 @@ fun ChatScreen(app: AppModel, nav: Navigator, c: ChatController, onBack: (() -> 
             c.delete { if (id != null) nav.closeSession(id) }
         }, onDismiss = { deleting = false }, danger = true)
     }
-    c.viewer?.let { (id, name) -> ImageViewer(app, id, name, onDismiss = { c.viewer = null }, toast = toaster::show) }
 }
 
 /** 新会话的空白态：中间 3 个示例提示，点了填入输入框。 */

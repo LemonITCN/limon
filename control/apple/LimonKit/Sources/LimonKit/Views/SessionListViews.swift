@@ -21,16 +21,12 @@ struct SessionRow: View {
                         .foregroundColor(LC.text)
                         .lineLimit(1)
                     Spacer(minLength: 4)
+                    status
                     Text(Fmt.time(s.updatedAt)).font(.lcSmall).foregroundColor(LC.text2)
                 }
-                HStack(spacing: 6) {
+                // 只显示标题；引用的 worker 放在标题下方，没有引用时不占位置
+                if s.workers.contains(where: { store.worker($0) != nil }) {
                     workerBadges
-                    Text(s.lastMessagePreview ?? "")
-                        .font(.system(size: 13))
-                        .foregroundColor(LC.text2)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    status
                 }
             }
         }

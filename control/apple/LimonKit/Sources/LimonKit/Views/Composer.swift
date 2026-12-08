@@ -518,6 +518,24 @@ struct ModelPickerList: View {
                     .buttonStyle(.plain)
                 }
             }
+            if !m.efforts.isEmpty {
+                RowDivider().padding(.top, 6)
+                Text("思考等级").font(.system(size: 12, weight: .semibold)).foregroundColor(LC.text2)
+                    .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
+                ForEach([""] + m.efforts, id: \.self) { e in
+                    Button { m.setReasoningEffort(e) } label: {
+                        HStack(spacing: 8) {
+                            Text(Effort.label(e)).font(.lcBody).foregroundColor(LC.text).lineLimit(1)
+                            Spacer()
+                            if m.reasoningEffort == e { Icon(.check, size: 16).foregroundColor(LC.accent) }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 }

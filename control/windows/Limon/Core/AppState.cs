@@ -35,7 +35,10 @@ internal sealed class AppState
     /// <summary>browser_cancel 的 call_id</summary>
     public event Action<string>? BrowserCancel;
 
-    public AppState(Api api) { Api = api; }
+    /// <summary>AI 获取位置（docs/location.md）：location_call / location_cancel 在这里处理</summary>
+    public readonly DeviceLocation Location;
+
+    public AppState(Api api) { Api = api; Location = new DeviceLocation(api); }
 
     public JObj User => Me.ObjOrEmpty("user");
     public JObj Security => Me.ObjOrEmpty("security");
@@ -153,6 +156,7 @@ internal sealed class AppState
     public void Disconnect()
     {
         try { Api.Client.DisconnectEvents(); } catch { }
+        Location.CancelAll();
     }
 
     private bool everConnected;
@@ -168,6 +172,17 @@ internal sealed class AppState
         });
     }
 
+    /// <summary>PUT /api/me/location {enabled}：和内置浏览器开关同样的时机上报（docs/location.md 2.1）</summary>
+    public void ReportLocation()
+    {
+        var on = Settings.Shared.LocationEnabled;
+        Ui.Run(async () =>
+        {
+            try { await Api.Put("/api/me/location", Json.O("enabled", on)); }
+            catch (ApiException e) { Log.Error("上报定位开关失败：" + e.Message); }
+        });
+    }
+
     private void OnState(string s)
     {
         ConnState = s;
@@ -177,6 +192,7 @@ internal sealed class AppState
             case "connected":
                 // 每次连上都把本机的内置浏览器开关报给服务器（记在这台设备的令牌上）
                 ReportBrowser();
+                ReportLocation();
                 // 重连后补一次列表（断线期间的变化）
                 if (everConnected) Ui.Run(async () => { try { await LoadAll(); } catch (ApiException) { } });
                 everConnected = true;
@@ -221,6 +237,12 @@ internal sealed class AppState
                 break;
             case "browser_cancel":
                 BrowserCancel?.Invoke(m.Str("call_id"));
+                break;
+            case "location_call":
+                Location.OnCall(m);
+                break;
+            case "location_cancel":
+                Location.OnCancel(m.Str("call_id"));
                 break;
         }
     }

@@ -36,6 +36,7 @@ pub fn routes() -> Router<St> {
         .route("/me/credentials/{cid}", axum::routing::delete(del_credential))
         .route("/sessions/{id}/ui/{ui_id}/answer", post(ui_answer))
         .route("/browser/calls/{call_id}/result", post(browser_result).layer(DefaultBodyLimit::max(24 << 20)))
+        .route("/location/calls/{call_id}/result", post(location_result))
         .route("/attachments", post(upload).layer(DefaultBodyLimit::max(1100 << 20)))
         .route("/attachments/{id}", get(download))
         .route("/notifications", get(notifications))
@@ -238,16 +239,27 @@ async fn create_session(State(st): State<St>, a: Auth, Json(mut req): Json<NewSe
     let (id2, uid, p, m, ws, dm) = (id.clone(), a.user.id.clone(), req.model.provider_id.clone(), req.model.model_id.clone(), serde_json::to_string(&req.workers).unwrap_or_default(), serde_json::to_string(&req.disabled_mcp).unwrap_or_default());
     let (agent_id, um, cm) = (agent.as_ref().map(|x| x.id.clone()), req.use_memory.unwrap_or(true) as i64, req.contribute_memory.unwrap_or(true) as i64);
     let ws_on = req.web_search.unwrap_or(true) as i64;
+    let effort = check_effort(&st, &req.model, req.reasoning_effort.unwrap_or_default()).await?;
     st.db
         .call(move |c| {
             c.execute(
-                "INSERT INTO sessions(id, user_id, title, provider_id, model_id, permission, workers, disabled_mcp, agent_id, use_memory, contribute_memory, web_search, created_at, updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?13,?12,?12)",
-                params![id2, uid, title, p, m, perm.as_str(), ws, dm, agent_id, um, cm, now, ws_on],
+                "INSERT INTO sessions(id, user_id, title, provider_id, model_id, permission, workers, disabled_mcp, agent_id, use_memory, contribute_memory, web_search, created_at, updated_at, reasoning_effort) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?13,?12,?12,?14)",
+                params![id2, uid, title, p, m, perm.as_str(), ws, dm, agent_id, um, cm, now, ws_on, effort],
             )
         })
         .await?;
     crate::sessions::push_session(&st, &id).await;
     Ok(Json(crate::sessions::load_session(&st, &id).await?.ok_or_else(|| ApiErr::not_found("会话"))?))
+}
+
+/// 思考等级只能取模型支持的档位；空 = 模型默认。
+async fn check_effort(st: &St, m: &ModelRef, e: String) -> ApiResult<String> {
+    if e.is_empty() {
+        return Ok(e);
+    }
+    let ok = crate::providers::model_info(st, m).await.map(|i| i.efforts.contains(&e)).unwrap_or(false);
+    ensure(ok, "这个模型不支持这一档思考等级")?;
+    Ok(e)
 }
 
 async fn get_session(State(st): State<St>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Session>> {
@@ -260,6 +272,11 @@ async fn patch_session(State(st): State<St>, a: Auth, Path(id): Path<String>, Js
         ensure(crate::providers::user_can_use(&st, &a.user.id, m).await?, "不能用这个模型")?;
         crate::sessions::switch_model(&st, &s, m).await?;
     }
+    // 同时换模型时按新模型校验（switch_model 已按需清掉旧档位）
+    let effort = match req.reasoning_effort.take() {
+        Some(e) => Some(check_effort(&st, req.model.as_ref().unwrap_or(&s.model), e).await?),
+        None => None,
+    };
     if let Some(ws) = req.workers.as_mut() {
         check_workers(&st, &a, ws).await?;
     }
@@ -275,7 +292,7 @@ async fn patch_session(State(st): State<St>, a: Auth, Path(id): Path<String>, Js
     st.db
         .call(move |c| {
             if let Some(t) = title {
-                c.execute("UPDATE sessions SET title = ?1 WHERE id = ?2", params![t, sid])?;
+                c.execute("UPDATE sessions SET title = ?1, title_auto = 0 WHERE id = ?2", params![t, sid])?;
             }
             if let Some(p) = perm {
                 c.execute("UPDATE sessions SET permission = ?1 WHERE id = ?2", params![p, sid])?;
@@ -297,6 +314,9 @@ async fn patch_session(State(st): State<St>, a: Auth, Path(id): Path<String>, Js
             }
             if let Some(v) = wsch {
                 c.execute("UPDATE sessions SET web_search = ?1 WHERE id = ?2", params![v as i64, sid])?;
+            }
+            if let Some(v) = effort {
+                c.execute("UPDATE sessions SET reasoning_effort = ?1 WHERE id = ?2", params![v, sid])?;
             }
             Ok(())
         })
@@ -469,6 +489,22 @@ async fn browser_result(State(st): State<St>, a: Auth, Path(call_id): Path<Strin
         let _ = tx.send(r);
     }
     // 已经超时或取消的也回 {}，客户端不用处理
+    Ok(Json(json!({})))
+}
+
+/// 设备回报定位结果（docs/location.md）。只认发出请求时选中的那台设备。
+async fn location_result(State(st): State<St>, a: Auth, Path(call_id): Path<String>, Json(r): Json<LocationResult>) -> ApiResult<Json<Value>> {
+    let w = {
+        let mut waits = st.location_waits.lock();
+        match waits.get(&call_id) {
+            Some((tid, _)) if *tid == a.token_id => waits.remove(&call_id),
+            Some(_) => return Err(ApiErr::not_found("定位请求")),
+            None => None,
+        }
+    };
+    if let Some((_, tx)) = w {
+        let _ = tx.send(r);
+    }
     Ok(Json(json!({})))
 }
 

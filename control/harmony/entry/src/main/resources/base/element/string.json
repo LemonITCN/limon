@@ -3,6 +3,7 @@
     { "name": "module_desc", "value": "Limon 对话、Worker、定时任务" },
     { "name": "EntryAbility_desc", "value": "Limon" },
     { "name": "EntryAbility_label", "value": "Limon" },
-    { "name": "biometric_reason", "value": "用于生物识别解锁 Limon" }
+    { "name": "biometric_reason", "value": "用于生物识别解锁 Limon" },
+    { "name": "location_reason", "value": "Limon 在你让 AI 回答与所在地有关的问题时获取你的位置" }
   ]
 }

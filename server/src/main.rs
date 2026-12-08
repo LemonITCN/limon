@@ -631,6 +631,7 @@ async fn run(ctx: ServeCtx, db: db::Db, settings: state::Settings, shutdown: imp
         runs: Default::default(),
         confirms: Default::default(),
         browser_waits: Default::default(),
+        location_waits: Default::default(),
         browser_refs: Default::default(),
         worker_browser: Default::default(),
         worker_site_grants: Default::default(),

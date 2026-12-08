@@ -27,6 +27,8 @@ export class Prefs {
   /** 内置浏览器开关（本机，默认开）与「一直允许」的网站 */
   browserEnabled: boolean = true;
   browserSites: string[] = [];
+  /** 允许 AI 获取位置（本机，默认开） */
+  locationEnabled: boolean = true;
 
   load(context: common.Context): void {
     this.store = preferences.getPreferencesSync(context, { name: 'limon' } as preferences.Options);
@@ -44,6 +46,7 @@ export class Prefs {
     this.lastPermission = s.getSync('last_permission', 'confirm') as string;
     this.browserEnabled = s.getSync('browser_enabled', true) as boolean;
     this.browserSites = parseList(s.getSync('browser_sites', '[]') as string);
+    this.locationEnabled = s.getSync('location_enabled', true) as boolean;
   }
 
   private put(key: string, value: preferences.ValueType): void {
@@ -78,6 +81,7 @@ export class Prefs {
   setLastPermission(v: string): void { this.lastPermission = v; this.put('last_permission', v); }
   setBrowserEnabled(v: boolean): void { this.browserEnabled = v; this.put('browser_enabled', v); }
   setBrowserSites(v: string[]): void { this.browserSites = v; this.put('browser_sites', JSON.stringify(v)); }
+  setLocationEnabled(v: boolean): void { this.locationEnabled = v; this.put('location_enabled', v); }
 }
 
 function parseList(s: string): string[] {

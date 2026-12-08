@@ -33,6 +33,8 @@ internal sealed class ChatPage : Page
     private bool useMemory = true, contributeMemory = true;
     /// <summary>联网搜索开关（默认开）</summary>
     private bool webSearch = true;
+    /// <summary>思考等级（空 = 模型默认）</summary>
+    private string reasoningEffort = "";
     private readonly List<JObj> refs = new();
     private bool deliverOn;
     private string? deliverWorker;
@@ -217,6 +219,7 @@ internal sealed class ChatPage : Page
         useMemory = ss.Bool("use_memory", true);
         contributeMemory = ss.Bool("contribute_memory", true);
         webSearch = ss.Bool("web_search", true);
+        reasoningEffort = ss.Str("reasoning_effort");
         busy = ss.Str("status") is "running" or "waiting_confirm";
     }
 
@@ -307,6 +310,7 @@ internal sealed class ChatPage : Page
     {
         agentId = a.Str("id");
         if (a.Obj("model") is { } m && m.Str("model_id").Length > 0) model = Json.O("provider_id", m.Str("provider_id"), "model_id", m.Str("model_id"));
+        reasoningEffort = Fmt.ClampEffort(reasoningEffort, Efforts);
         if (a["permission"] is string p && p.Length > 0) permission = p;
         var ws = a.Strs("workers").Where(S.Workers.ContainsKey).ToList();
         if (ws.Count > 0) workers = ws;
@@ -538,8 +542,11 @@ internal sealed class ChatPage : Page
                     catch (ApiException e) { Log.Error("下载图片失败：" + e.Message); }
                 });
                 break;
-            case "openImage":
-                ImageViewer.Open(W, s.Api, m.Str("id"), m.Str("name"));
+            case "needMedia":
+                SendMedia(m.Str("id"));
+                break;
+            case "saveImage":
+                SaveImage(m.Str("name"), m.Str("data"));
                 break;
             case "confirm":
                 Ui.Run(async () =>
@@ -626,6 +633,58 @@ internal sealed class ChatPage : Page
             }
             catch (Exception e) { W.ShowToast(e is ApiException a ? a.Message : "保存失败：" + e.Message); }
         });
+    }
+
+    /// <summary>
+    /// 查看器要播放视频附件（docs/renderer.md needMedia）：整个下载后按 1 MB 原始数据一块依次 mediaChunk，最后一块 done=true；
+    /// 不缓存。Call 都在界面线程上按顺序执行
+    /// </summary>
+    private void SendMedia(string id)
+    {
+        if (id.Length == 0) return;
+        var api = S.Api;
+        Ui.Run(async () =>
+        {
+            byte[] bytes;
+            try { bytes = await api.Download($"/api/attachments/{id}"); }
+            catch (Exception e)
+            {
+                Log.Error("下载视频失败：" + e.Message);
+                Chat.Call("mediaFailed", id, e is ApiException a ? a.Message : "下载失败：" + e.Message);
+                return;
+            }
+            const int chunk = 1024 * 1024;
+            if (bytes.Length == 0)
+            {
+                Chat.Call("mediaChunk", id, "", true);
+                return;
+            }
+            for (var off = 0; off < bytes.Length; off += chunk)
+            {
+                var n = Math.Min(chunk, bytes.Length - off);
+                Chat.Call("mediaChunk", id, Convert.ToBase64String(bytes, off, n), off + n >= bytes.Length);
+            }
+        });
+    }
+
+    /// <summary>查看器里保存网页生成的图片（SVG、流程图转成的 PNG，docs/renderer.md saveImage）：弹保存对话框写入解码后的字节</summary>
+    private void SaveImage(string name, string data)
+    {
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(data); }
+        catch (FormatException)
+        {
+            W.ShowToast("保存失败：图片数据不对");
+            return;
+        }
+        var dlg = new Microsoft.Win32.SaveFileDialog { FileName = name.Length > 0 ? name : "image.png" };
+        if (dlg.ShowDialog(W) != true) return;
+        try
+        {
+            File.WriteAllBytes(dlg.FileName, bytes);
+            W.ShowToast("已保存");
+        }
+        catch (Exception e) { W.ShowToast("保存失败：" + e.Message); }
     }
 
     public static string SniffMime(byte[] b)
@@ -803,6 +862,7 @@ internal sealed class ChatPage : Page
                 var body = Json.O("model", model, "permission", permission, "workers", Json.A(workers), "disabled_mcp", Json.A(disabledMcp),
                     "use_memory", useMemory, "contribute_memory", contributeMemory, "web_search", webSearch);
                 if (agentId != null) body["agent_id"] = agentId;
+                if (reasoningEffort.Length > 0) body["reasoning_effort"] = reasoningEffort;
                 var ss = await s.Api.Post("/api/sessions", body);
                 Settings.Shared.LastModel = model;
                 Settings.Shared.LastWorkers = workers;
@@ -946,7 +1006,30 @@ internal sealed class ChatPage : Page
                 m.Items.Add(it);
             }
         }
+        var efforts = Efforts;
+        if (efforts.Count > 0)
+        {
+            m.Items.Add(new Separator());
+            m.Items.Add(K.GroupHeader("思考等级"));
+            foreach (var e in new[] { "" }.Concat(efforts))
+            {
+                var it = new MenuItem { Header = K.Text(Fmt.EffortLabel(e), 13), IsChecked = e == reasoningEffort };
+                it.Click += (_, _) => { SetEffort(e); panel?.Refresh(); };
+                m.Items.Add(it);
+            }
+        }
         return m;
+    }
+
+    /// <summary>当前模型可调的思考等级（空 = 不能调，不显示选项）</summary>
+    public List<string> Efforts => Fmt.Efforts(S.Model(model));
+    public string ReasoningEffort => reasoningEffort;
+
+    /// <summary>选思考等级：新会话本地记住、建会话时带上；已有会话立即 PATCH（失败按会话原值恢复）</summary>
+    public void SetEffort(string e)
+    {
+        reasoningEffort = e;
+        if (SessionId != null) Patch(Json.O("reasoning_effort", e));
     }
 
     public void SetModel(JObj r)
@@ -954,7 +1037,11 @@ internal sealed class ChatPage : Page
         model = r;
         K.RefreshDropdown(modelBtn);
         RefreshSend();
-        if (SessionId == null) Settings.Shared.LastModel = r;
+        if (SessionId == null)
+        {
+            Settings.Shared.LastModel = r;
+            reasoningEffort = Fmt.ClampEffort(reasoningEffort, Efforts);
+        }
         else Patch(Json.O("model", r));
     }
 
@@ -1376,6 +1463,20 @@ internal sealed class SessionSettingsPanel : Border
         mb.HorizontalAlignment = HorizontalAlignment.Stretch;
         col.Children.Add(mb);
 
+        var efforts = page.Efforts;
+        if (efforts.Count > 0)
+        {
+            col.Children.Add(K.Margin(K.Text("思考等级", 13, Th.Text2, bold: true), 0, 18, 0, 6));
+            foreach (var e in new[] { "" }.Concat(efforts))
+            {
+                col.Children.Add(new RadioButtonRow(Fmt.EffortLabel(e), null, page.ReasoningEffort == e, () =>
+                {
+                    page.SetEffort(e);
+                    Refresh();
+                }));
+            }
+        }
+
         col.Children.Add(K.Margin(K.Text("权限档位", 13, Th.Text2, bold: true), 0, 18, 0, 6));
         foreach (var p in Fmt.Permissions)
         {
@@ -1438,11 +1539,11 @@ internal sealed class SessionSettingsPanel : Border
     /// <summary>单选行（图标 + 文字 + 选中勾）</summary>
     private sealed class RadioButtonRow : Button
     {
-        public RadioButtonRow(string text, string icon, bool on, Action click)
+        public RadioButtonRow(string text, string? icon, bool on, Action click)
         {
             Style = Styles.Get("l.RowBtn");
             Padding = new Thickness(8, 6, 8, 6);
-            Content = K.Bar(K.Icon(icon, 15, on ? Th.Accent : Th.Text2), K.Text(text, 13), on ? K.Icon("check", 14, Th.Accent) : null, 8);
+            Content = K.Bar(icon == null ? null : K.Icon(icon, 15, on ? Th.Accent : Th.Text2), K.Text(text, 13), on ? K.Icon("check", 14, Th.Accent) : null, 8);
             if (on) Background = Th.Selection;
             Click += (_, _) => click();
         }

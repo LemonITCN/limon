@@ -35,6 +35,7 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
             }
             BrowserSettingsCard(browser: store.browser)
+            LocationSettingsCard(location: store.location)
             Card("网站密码") {
                 NavigationLink { SavedCredentialsView() } label: { CardRow(icon: .key, title: "已保存的网站密码") { Chevron() } }
                     .buttonStyle(.plain)

@@ -71,6 +71,23 @@ class JsonTest {
     }
 
     @Test
+    fun reasoningEffortFields() {
+        // 新服务器：模型带 efforts、会话带 reasoning_effort
+        val models = LimonJson.decodeFromString<List<ModelInfo>>(
+            """[{"provider_id":"p","provider_name":"P","model_id":"m1","name":"M1","vision":false,"context":0,"reasoning":true,"kind":"chat","efforts":["low","high","max"]},
+               {"provider_id":"p","model_id":"m2","efforts":[]}]""",
+        )
+        assertEquals(listOf("low", "high", "max"), models[0].efforts)
+        assertTrue(models[1].efforts.isEmpty())
+        val s = LimonJson.decodeFromString<Session>("""{"id":"s1","model":{"provider_id":"p","model_id":"m1"},"reasoning_effort":"high"}""")
+        assertEquals("high", s.reasoningEffort)
+        // 老服务器：两个字段都不带
+        val old = LimonJson.decodeFromString<List<ModelInfo>>("""[{"provider_id":"p","model_id":"m1","name":"M1"}]""")
+        assertTrue(old[0].efforts.isEmpty())
+        assertEquals("", LimonJson.decodeFromString<Session>("""{"id":"s1"}""").reasoningEffort)
+    }
+
+    @Test
     fun mcpFlattened() {
         val list = LimonJson.decodeFromString<List<McpServer>>(
             """[{"id":"m1","scope":"worker","worker_id":"w1","name":"fs","enabled":true,"trusted":false,"transport":"stdio","command":"npx",

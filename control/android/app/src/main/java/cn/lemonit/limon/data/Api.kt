@@ -143,6 +143,7 @@ class Api(val backend: Backend) {
         useMemory: Boolean = true,
         contributeMemory: Boolean = true,
         webSearch: Boolean = true,
+        reasoningEffort: String = "",
     ): Session =
         LimonJson.decodeFromString(
             send("POST", "/api/sessions", buildJsonObject {
@@ -150,6 +151,7 @@ class Api(val backend: Backend) {
                 put("use_memory", useMemory)
                 put("contribute_memory", contributeMemory)
                 put("web_search", webSearch)
+                if (reasoningEffort.isNotEmpty()) put("reasoning_effort", reasoningEffort)
                 put("model", LimonJson.encodeToJsonElement(ModelRef.serializer(), model))
                 put("permission", permission)
                 putJsonArray("workers") { workers.forEach { add(JsonPrimitive(it)) } }
@@ -168,11 +170,13 @@ class Api(val backend: Backend) {
         useMemory: Boolean? = null,
         contributeMemory: Boolean? = null,
         webSearch: Boolean? = null,
+        reasoningEffort: String? = null,
     ): Session? {
         val r = send("PATCH", "/api/sessions/${enc(id)}", buildJsonObject {
             useMemory?.let { put("use_memory", it) }
             contributeMemory?.let { put("contribute_memory", it) }
             webSearch?.let { put("web_search", it) }
+            reasoningEffort?.let { put("reasoning_effort", it) }
             title?.let { put("title", it) }
             model?.let { put("model", LimonJson.encodeToJsonElement(ModelRef.serializer(), it)) }
             permission?.let { put("permission", it) }

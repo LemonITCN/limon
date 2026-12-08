@@ -17,8 +17,11 @@ import cn.lemonit.limon.data.ModelRef
 import cn.lemonit.limon.data.Session
 import cn.lemonit.limon.data.obj
 import cn.lemonit.limon.data.str
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -50,6 +53,9 @@ interface ChatPlatform {
     fun openLink(url: String)
     fun share(name: String, mime: String, data: ByteArray)
     fun toast(text: String)
+
+    /** 保存网页生成的图片（渲染器查看器里的 SVG、流程图 PNG）；默认走系统分享。 */
+    fun saveImage(name: String, mime: String, data: ByteArray) = share(name, mime, data)
 }
 
 /**
@@ -88,6 +94,9 @@ class ChatController(
     /** 新会话的「联网搜索」（默认开） */
     var draftWebSearch by mutableStateOf(true)
 
+    /** 新会话的「思考等级」（空 = 模型默认） */
+    private var draftEffort by mutableStateOf("")
+
     /** 引用的 worker 上的文件 / 文件夹（发送时作为 refs） */
     val refs = mutableStateListOf<FileRef>()
 
@@ -107,9 +116,6 @@ class ChatController(
     val mcp = mutableStateListOf<McpToggle>()
     var mcpLoading by mutableStateOf(false)
         private set
-
-    /** 原生全屏看图 */
-    var viewer by mutableStateOf<Pair<String, String>?>(null)
 
     /** 已加载的消息（seq 正序）；[hasMore] 表示更早的还有（按 before_seq 往前翻页） */
     private var all: List<Message> = emptyList()
@@ -147,6 +153,17 @@ class ChatController(
     /** 「联网搜索」开关只在服务器配了搜索服务、且智能体没关联网能力时显示 */
     val webSearchShown: Boolean get() = (app.me.value?.webSearchAvailable ?: false) && (agent()?.capabilities?.web ?: true)
     val webSearch: Boolean get() = if (sessionId != null) session?.webSearch ?: true else draftWebSearch
+
+    /** 当前模型可调的思考等级（空 = 不显示思考等级选项） */
+    val efforts: List<String> get() = model?.let { r -> app.models.value.firstOrNull { it.ref == r }?.efforts }.orEmpty()
+    /** 当前思考等级（空 = 模型默认）；不在当前模型档位里的按模型默认算 */
+    val reasoningEffort: String get() = (if (sessionId != null) session?.reasoningEffort.orEmpty() else draftEffort).takeIf { it in efforts }.orEmpty()
+
+    fun setReasoningEffort(e: String) {
+        val id = sessionId ?: run { draftEffort = e; return }
+        session = session?.copy(reasoningEffort = e)
+        patch { it.patchSession(id, reasoningEffort = e) }
+    }
 
     /** 实际要「同时存到」的电脑（有附件且引用了 worker 时才有） */
     val effectiveDeliver: String? get() =
@@ -344,7 +361,44 @@ class ChatController(
                         }
                 }
             }
-            "openImage" -> viewer = o.str("id") to o.str("name")
+            // 查看器播放视频：整个下载后按 1 MB 一块 base64 依次送回；视频不缓存
+            "needMedia" -> {
+                val att = o.str("id")
+                app.scope.launch {
+                    try {
+                        val bytes = api.backend.download("/api/attachments/${Api.enc(att)}")
+                        if (bytes.isEmpty()) {
+                            bridge.run("mediaChunk", JsonPrimitive(att), JsonPrimitive(""), JsonPrimitive(true))
+                            return@launch
+                        }
+                        var off = 0
+                        while (off < bytes.size) {
+                            val end = minOf(off + MEDIA_CHUNK, bytes.size)
+                            val start = off
+                            val b64 = withContext(Dispatchers.Default) { Base64.getEncoder().encodeToString(bytes.copyOfRange(start, end)) }
+                            bridge.run("mediaChunk", JsonPrimitive(att), JsonPrimitive(b64), JsonPrimitive(end >= bytes.size))
+                            off = end
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        bridge.run("mediaFailed", JsonPrimitive(att), JsonPrimitive(e.userMessage().ifBlank { "视频加载失败" }))
+                    }
+                }
+            }
+            "saveImage" -> {
+                val name = o.str("name").ifBlank { "image.png" }
+                val mime = o.str("mime").ifBlank { mimeOf(name) }
+                val data = o.str("data")
+                app.scope.launch {
+                    val bytes = withContext(Dispatchers.Default) { runCatching { Base64.getMimeDecoder().decode(data) }.getOrNull() }
+                    if (bytes == null || bytes.isEmpty()) {
+                        platform?.toast("保存失败")
+                        return@launch
+                    }
+                    platform?.saveImage(name, mime, bytes)
+                }
+            }
             "confirm" -> if (id != null) {
                 val approve = (o["approve"] as? JsonPrimitive)?.booleanOrNull ?: false
                 val choice = (o["choice"] as? JsonPrimitive)?.contentOrNull
@@ -421,7 +475,7 @@ class ChatController(
                     val s = api.createSession(
                         m, draftPermission, draftWorkers.toList(), draftDisabledMcp.toList(),
                         agentId = draftAgentId, useMemory = useMemory, contributeMemory = contributeMemory,
-                        webSearch = draftWebSearch,
+                        webSearch = draftWebSearch, reasoningEffort = reasoningEffort,
                     )
                     id = s.id
                     session = s
@@ -506,6 +560,7 @@ class ChatController(
         val id = sessionId
         if (id == null) {
             draftModel = m
+            if (draftEffort !in app.models.value.firstOrNull { it.ref == m }?.efforts.orEmpty()) draftEffort = ""
             return
         }
         patch { it.patchSession(id, model = m) }
@@ -627,6 +682,9 @@ class ChatController(
 
     companion object {
         const val PAGE = 200
+
+        /** `mediaChunk` 每块的原始字节数 */
+        const val MEDIA_CHUNK = 1 shl 20
         private var nextKey = 1L
 
         /** 渲染器的 `{type: "uiAnswer", id, value}`：组件 ID 与原样的作答内容；缺 ID 或缺 value 时为空。 */

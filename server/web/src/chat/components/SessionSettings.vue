@@ -78,7 +78,7 @@ async function del() {
 
     <section class="sec">
       <div class="st">模型</div>
-      <ModelPicker :model="s.model" block @select="ctl.setModel" />
+      <ModelPicker :model="s.model" :effort="s.reasoningEffort" block @select="ctl.setModel" @effort="ctl.setReasoningEffort" />
     </section>
 
     <section v-if="ctl.computerAllowed.value" class="sec">

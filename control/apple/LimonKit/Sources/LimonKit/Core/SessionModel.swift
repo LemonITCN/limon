@@ -45,6 +45,8 @@ public final class SessionModel: ObservableObject {
     @Published public var contributeMemory = true
     /// 联网搜索：需要时上网搜索最新信息
     @Published public var webSearch = true
+    /// 思考等级（空 = 模型默认）
+    @Published public var reasoningEffort = ""
     /// 输入框上方的电脑文件引用
     @Published public var refs: [FileRef] = []
     /// 「同时存到」哪台电脑（nil = 不存）
@@ -91,6 +93,7 @@ public final class SessionModel: ObservableObject {
         useMemory = s.useMemory ?? true
         contributeMemory = s.contributeMemory ?? true
         webSearch = s.webSearch ?? true
+        reasoningEffort = s.reasoningEffort ?? ""
     }
 
     /// 当前会话 / 新会话所属的智能体定义。
@@ -318,8 +321,16 @@ public final class SessionModel: ObservableObject {
             guard let id = o["id"] as? String else { return }
             let thumb = (o["thumb"] as? Bool) ?? false
             Task { await loadImage(id, thumb: thumb) }
-        case "openImage":
-            if let id = o["id"] as? String { store.imageViewer = ImageRef(id: id, name: (o["name"] as? String) ?? "") }
+        case "needMedia":
+            guard let id = o["id"] as? String else { return }
+            Task { await loadMedia(id) }
+        case "saveImage":
+            // 查看器里网页生成的图片（SVG、流程图转的 PNG），data 是 base64
+            guard let b64 = o["data"] as? String, let d = Data(base64Encoded: b64) else { return }
+            let name = (o["name"] as? String) ?? "图片.png"
+            Task {
+                if let t = await Platform.saveImage(data: d, name: name) { store.showToast(t) }
+            }
         case "confirm":
             guard let id = o["id"] as? String, let sid = session?.id, let api = store.api else { return }
             let approve = (o["approve"] as? Bool) ?? false
@@ -393,6 +404,31 @@ public final class SessionModel: ObservableObject {
         bridge.call("setImage", toJSON(id), toJSON(url))
     }
 
+    /// 查看器要播放的视频附件：整个下载后按 1 MB 原始数据一块依次送回（docs/renderer.md）。视频不缓存。
+    func loadMedia(_ id: String) async {
+        guard let api = store.api else {
+            bridge.call("mediaFailed", toJSON(id), toJSON("未连接服务器"))
+            return
+        }
+        let d: Data
+        do { d = try await api.download("/api/attachments/\(id)") } catch {
+            bridge.call("mediaFailed", toJSON(id), toJSON(APIError.from(error).message))
+            return
+        }
+        if d.isEmpty {
+            bridge.call("mediaChunk", toJSON(id), toJSON(""), "true")
+            return
+        }
+        let size = 1 << 20
+        var i = 0
+        while i < d.count {
+            let end = min(i + size, d.count)
+            let b64 = d.subdata(in: i..<end).base64EncodedString()
+            bridge.call("mediaChunk", toJSON(id), toJSON(b64), end == d.count ? "true" : "false")
+            i = end
+        }
+    }
+
     // MARK: 发送
 
     public var canSend: Bool {
@@ -436,6 +472,7 @@ public final class SessionModel: ObservableObject {
                 body["use_memory"] = useMemory
                 body["contribute_memory"] = contributeMemory
                 body["web_search"] = webSearch
+                if !reasoningEffort.isEmpty, store.model(model)?.effortList.contains(reasoningEffort) == true { body["reasoning_effort"] = reasoningEffort }
                 let s: Session = try await api.call("POST", "/api/sessions", body)
                 let old = key
                 session = s
@@ -576,6 +613,8 @@ public final class SessionModel: ObservableObject {
 
     public func setModel(_ m: ModelRef) {
         model = m
+        // 新模型没有当前这一档就回到模型默认（已有会话由服务器清，推送回来再刷新）
+        if session == nil, store.model(m)?.effortList.contains(reasoningEffort) != true { reasoningEffort = "" }
         patch(["model": ["provider_id": m.providerId, "model_id": m.modelId]])
         store.prefs.lastModel = m
     }
@@ -594,6 +633,14 @@ public final class SessionModel: ObservableObject {
     public func setContributeMemory(_ on: Bool) {
         contributeMemory = on
         patch(["contribute_memory": on])
+    }
+
+    /// 当前模型可调的思考等级（空 = 不能调，不显示选项）。
+    public var efforts: [String] { model.flatMap { store.model($0) }?.effortList ?? [] }
+
+    public func setReasoningEffort(_ e: String) {
+        reasoningEffort = e
+        patch(["reasoning_effort": e])
     }
 
     public func setWebSearch(_ on: Bool) {

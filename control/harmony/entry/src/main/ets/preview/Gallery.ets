@@ -55,7 +55,7 @@ function seed(): void {
     sampleSession('s4', '零知识证明是什么', '零知识证明让一方在不透露秘密本身的情况下…', 60 * 26, 'idle', [], false, 'chat'),
     sampleSession('s5', '部署脚本报错', '命令返回 1：permission denied', 60 * 24 * 3, 'error', ['w3'], false, 'chat'),
   ];
-  const m: ModelInfo = { provider_id: 'p1', provider_name: 'OpenCode Go', model_id: 'kimi-k2', name: 'Kimi K2', vision: true, context: 128000, reasoning: true };
+  const m: ModelInfo = { provider_id: 'p1', provider_name: 'OpenCode Go', model_id: 'kimi-k2', name: 'Kimi K2', vision: true, context: 128000, reasoning: true, efforts: ['low', 'medium', 'high'] };
   app.models = [m];
   app.agents = [
     sampleAgent('a1', '翻译官', 'languages', 'blue', '中英日互译，保留术语', 'global'),

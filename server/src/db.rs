@@ -105,6 +105,8 @@ CREATE TABLE IF NOT EXISTS provider_models (
   vision INTEGER NOT NULL DEFAULT 0,
   context INTEGER NOT NULL DEFAULT 0,
   reasoning INTEGER NOT NULL DEFAULT 0,
+  -- 可调的思考等级（JSON 数组，模型自己的档位名，由低到高）
+  efforts TEXT NOT NULL DEFAULT '[]',
   supported INTEGER NOT NULL DEFAULT 1,
   enabled INTEGER NOT NULL DEFAULT 0,
   -- chat / image
@@ -185,6 +187,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   use_memory INTEGER NOT NULL DEFAULT 1,
   contribute_memory INTEGER NOT NULL DEFAULT 1,
   web_search INTEGER NOT NULL DEFAULT 1,
+  -- 思考等级（空 = 模型默认）
+  reasoning_effort TEXT NOT NULL DEFAULT '',
   -- 后台整理处理到哪条消息
   memory_seq INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'idle',
@@ -371,6 +375,13 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     if !has("sessions", "web_search")? {
         c.execute_batch("ALTER TABLE sessions ADD COLUMN web_search INTEGER NOT NULL DEFAULT 1;")?;
     }
+    // 思考等级
+    if !has("provider_models", "efforts")? {
+        c.execute_batch("ALTER TABLE provider_models ADD COLUMN efforts TEXT NOT NULL DEFAULT '[]';")?;
+    }
+    if !has("sessions", "reasoning_effort")? {
+        c.execute_batch("ALTER TABLE sessions ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT '';")?;
+    }
     if !has("search_providers", "base_url")? {
         c.execute_batch("ALTER TABLE search_providers ADD COLUMN base_url TEXT NOT NULL DEFAULT '';")?;
     }
@@ -392,6 +403,14 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     }
     if !has("sessions", "browser_token")? {
         c.execute_batch("ALTER TABLE sessions ADD COLUMN browser_token TEXT;")?;
+    }
+    // 会话标题待定（起名时还看不出主题，后面几轮再起）：1；手动改过或已定：0
+    if !has("sessions", "title_auto")? {
+        c.execute_batch("ALTER TABLE sessions ADD COLUMN title_auto INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    // 定位（docs/location.md）：0 = 没上报过（旧版本或不支持的客户端）、1 = 允许、2 = 用户关掉了
+    if !has("tokens", "location")? {
+        c.execute_batch("ALTER TABLE tokens ADD COLUMN location INTEGER NOT NULL DEFAULT 0;")?;
     }
     Ok(())
 }

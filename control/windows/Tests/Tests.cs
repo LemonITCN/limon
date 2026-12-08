@@ -33,6 +33,25 @@ public class JsonTests
     }
 
     [Fact]
+    public void ParsesReasoningEffort()
+    {
+        var m = (JObj)Json.Parse("""{"provider_id":"p","model_id":"m","efforts":["low","high","max"]}""")!;
+        Assert.Equal(new List<string> { "low", "high", "max" }, Fmt.Efforts(m));
+        var old = (JObj)Json.Parse("""{"provider_id":"p","model_id":"m"}""")!;
+        Assert.Empty(Fmt.Efforts(old));
+        Assert.Empty(Fmt.Efforts(null));
+        var s = (JObj)Json.Parse("""{"id":"a","reasoning_effort":"high"}""")!;
+        Assert.Equal("high", s.Str("reasoning_effort"));
+        Assert.Equal("", ((JObj)Json.Parse("""{"id":"a"}""")!).Str("reasoning_effort"));
+        Assert.Equal("high", Fmt.ClampEffort("high", Fmt.Efforts(m)));
+        Assert.Equal("", Fmt.ClampEffort("medium", Fmt.Efforts(m)));
+        Assert.Equal("", Fmt.ClampEffort("high", Fmt.Efforts(old)));
+        Assert.Equal("模型默认", Fmt.EffortLabel(""));
+        Assert.Equal("很高", Fmt.EffortLabel("xhigh"));
+        Assert.Equal("turbo", Fmt.EffortLabel("turbo"));
+    }
+
+    [Fact]
     public void BadJsonThrows() => Assert.ThrowsAny<FormatException>(() => Json.Parse("{\"a\":"));
 }
 

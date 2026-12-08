@@ -63,6 +63,8 @@ pub struct ChatPage {
     incognito: Cell<bool>,
     /// 联网搜索开关（新会话默认打开；打开已有会话时取会话上的值）
     web_search: Cell<bool>,
+    /// 思考等级（空 = 模型默认；新会话本地记住，建会话时带上）
+    effort: RefCell<String>,
     has_more: Cell<bool>,
     loading_more: Cell<bool>,
     busy: Cell<bool>,
@@ -98,6 +100,22 @@ fn pick_row(icon: Option<&str>, title: &str, sub: &str, checked: bool) -> gtk::B
     bx.append(&c);
     bt.set_child(Some(&bx));
     bt
+}
+
+/// 思考等级中文名（空 = 模型默认；不认识的原样显示）。
+fn effort_label(e: &str) -> String {
+    match e {
+        "" => "模型默认",
+        "none" => "关闭",
+        "minimal" => "最少",
+        "low" => "低",
+        "medium" => "中",
+        "high" => "高",
+        "xhigh" => "很高",
+        "max" => "最高",
+        _ => e,
+    }
+    .to_string()
 }
 
 impl ChatPage {
@@ -355,6 +373,7 @@ impl ChatPage {
             agent: RefCell::new(Value::Null),
             incognito: Cell::new(false),
             web_search: Cell::new(true),
+            effort: RefCell::new(String::new()),
             has_more: Cell::new(false),
             loading_more: Cell::new(false),
             busy: Cell::new(false),
@@ -683,8 +702,51 @@ impl ChatPage {
                     }
                 });
             }
-            "openImage" => crate::viewer::open_image(&s(&m, "id"), &s(&m, "name")),
+            // 查看器播放视频附件：整个下载后按 1 MB 一块依次送回，不缓存
+            "needMedia" => {
+                let id = s(&m, "id");
+                if id.is_empty() {
+                    return;
+                }
+                let me = self.clone();
+                spawn(async move {
+                    match app::download(&format!("/api/attachments/{id}")).await {
+                        Ok(bytes) => {
+                            const CHUNK: usize = 1 << 20;
+                            if bytes.is_empty() {
+                                me.web.call("mediaChunk", &[Value::String(id), Value::String(String::new()), Value::Bool(true)]);
+                                return;
+                            }
+                            let n = bytes.len().div_ceil(CHUNK);
+                            for (k, part) in bytes.chunks(CHUNK).enumerate() {
+                                let b64 = base64::engine::general_purpose::STANDARD.encode(part);
+                                me.web.call("mediaChunk", &[Value::String(id.clone()), Value::String(b64), Value::Bool(k + 1 == n)]);
+                            }
+                        }
+                        Err(e) => {
+                            let reason = if e.status == 404 {
+                                "视频已被删除".to_string()
+                            } else if e.code == "network" {
+                                "连不上服务器，请稍后再试".to_string()
+                            } else if e.message.is_empty() {
+                                "视频加载失败".to_string()
+                            } else {
+                                e.message
+                            };
+                            me.web.call("mediaFailed", &[Value::String(id), Value::String(reason)]);
+                        }
+                    }
+                });
+            }
             "download" => crate::viewer::save_attachment(&s(&m, "id"), &s(&m, "name")),
+            // 查看器里保存网页生成的图片（SVG、流程图转成的 PNG）
+            "saveImage" => match base64::engine::general_purpose::STANDARD.decode(s(&m, "data")) {
+                Ok(data) => {
+                    let name = s(&m, "name");
+                    crate::viewer::save_bytes(if name.is_empty() { "图片.png" } else { &name }, data);
+                }
+                Err(_) => toast("保存失败：图片数据无效"),
+            },
             "confirm" => {
                 let Some(sid) = self.current_sid() else { return };
                 let mut body = json!({"confirm_id": s(&m, "id"), "approve": b(&m, "approve")});
@@ -860,6 +922,9 @@ impl ChatPage {
     fn apply_session(self: &Rc<Self>, sess: &Value, composer: bool) {
         self.session.replace(sess.clone());
         self.web_search.set(sess.get("web_search").and_then(|x| x.as_bool()).unwrap_or(true));
+        let eff = s(sess, "reasoning_effort");
+        let eff_changed = *self.effort.borrow() != eff;
+        self.effort.replace(eff);
         let aid = s(sess, "agent_id");
         let agent = if aid.is_empty() { Value::Null } else { app().agents.borrow().iter().find(|a| s(a, "id") == aid).cloned().unwrap_or(Value::Null) };
         self.set_title_agent(&agent);
@@ -879,6 +944,8 @@ impl ChatPage {
             self.permission.replace(s(sess, "permission"));
             self.disabled_mcp.replace(util::strs(sess, "disabled_mcp"));
             self.refresh_composer();
+        } else if eff_changed && self.panel_split.shows_sidebar() {
+            self.render_panel();
         }
         self.update_send();
     }
@@ -900,6 +967,7 @@ impl ChatPage {
         self.clear_attachments();
         self.incognito.set(false);
         self.web_search.set(true);
+        self.effort.replace(String::new());
         // 模型与引用的 worker 沿用上次的
         let cfg = app().cfg.borrow().clone();
         let known: Vec<String> = app().workers.borrow().iter().map(|w| s(w, "id")).collect();
@@ -1218,11 +1286,61 @@ impl ChatPage {
             });
             bx.append(&row);
         }
+        let efforts = self.cur_efforts();
+        if !efforts.is_empty() {
+            bx.append(&section_title("思考等级"));
+            let cur = self.effort.borrow().clone();
+            let mut opts = vec![String::new()];
+            opts.extend(efforts);
+            for e in opts {
+                let row = pick_row(None, &effort_label(&e), "", cur == e);
+                let (me, d) = (self.clone(), done.clone());
+                row.connect_clicked(move |_| {
+                    d();
+                    me.set_effort(&e);
+                });
+                bx.append(&row);
+            }
+        }
         bx
+    }
+
+    /// 当前选中模型可调的思考等级（空 = 不能调）。
+    fn cur_efforts(&self) -> Vec<String> {
+        let cur = self.model.borrow().clone();
+        app().models.borrow().iter().find(|m| s(m, "provider_id") == s(&cur, "provider_id") && s(m, "model_id") == s(&cur, "model_id")).map(|m| util::strs(m, "efforts")).unwrap_or_default()
+    }
+
+    /// 选思考等级：新会话只记下来，建会话时带上；已有会话立即 PATCH，失败恢复原值。
+    fn set_effort(self: &Rc<Self>, e: &str) {
+        let old = self.effort.replace(e.to_string());
+        self.refresh_composer();
+        let Some(sid) = self.current_sid() else { return };
+        let me = self.clone();
+        let e2 = e.to_string();
+        spawn(async move {
+            match app::req("PATCH", &format!("/api/sessions/{sid}"), Some(json!({"reasoning_effort": e2}))).await {
+                Ok(v) if v.is_object() => {
+                    me.apply_session(&v, false);
+                    me.refresh_composer();
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    e.show();
+                    me.effort.replace(old);
+                    me.refresh_composer();
+                }
+            }
+        });
     }
 
     fn set_model(self: &Rc<Self>, m: Value) {
         self.model.replace(m.clone());
+        // 新模型没有当前这一档就回到模型默认（服务器对已有会话也会这样清）
+        let eff = self.effort.borrow().clone();
+        if !eff.is_empty() && !self.cur_efforts().contains(&eff) {
+            self.effort.replace(String::new());
+        }
         self.refresh_composer();
         if let Some(sid) = self.current_sid() {
             let me = self.clone();
@@ -1928,6 +2046,10 @@ impl ChatPage {
                 None => {
                     let mem = !me.incognito.get();
                     let mut body = json!({"model": model, "permission": me.permission.borrow().clone(), "workers": me.sel_workers.borrow().clone(), "disabled_mcp": me.disabled_mcp.borrow().clone(), "use_memory": mem, "contribute_memory": mem, "web_search": me.web_search.get()});
+                    let eff = me.effort.borrow().clone();
+                    if !eff.is_empty() {
+                        body["reasoning_effort"] = Value::String(eff);
+                    }
                     let agent_id = s(&me.agent.borrow(), "id");
                     if !agent_id.is_empty() {
                         body["agent_id"] = Value::String(agent_id);

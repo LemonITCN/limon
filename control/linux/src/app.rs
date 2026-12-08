@@ -365,6 +365,7 @@ impl App {
             "connected" => {
                 // 每次连上事件流都把本机内置浏览器开关报给服务器（docs/browser.md 3.1）
                 crate::browser::report();
+                crate::location::report();
                 if let Some(m) = self.main.get() {
                     m.set_conn(true);
                     // 重连后补齐断线期间的变化
@@ -415,6 +416,8 @@ impl App {
             }
             "browser_call" => crate::browser::on_call(&v),
             "browser_cancel" => crate::browser::on_cancel(&s(&v, "call_id")),
+            "location_call" => crate::location::on_call(&v),
+            "location_cancel" => crate::location::on_cancel(&s(&v, "call_id")),
             "notification" => {
                 let n = v["notification"].clone();
                 self.unread.set(self.unread.get() + 1);

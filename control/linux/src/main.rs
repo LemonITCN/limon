@@ -5,6 +5,7 @@ mod browser;
 mod chat;
 mod fsbrowser;
 mod icons;
+mod location;
 mod login;
 mod mascot;
 mod mcp;

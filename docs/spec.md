@@ -69,7 +69,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 
 ### 5.2 运行方式
 
-- 有头（默认）：在用户登录的图形会话里运行，才能截屏、操作鼠标键盘、打开应用。macOS 是 LaunchAgent（程序在 Limon Worker.app 内，系统授权跟着 App 走），Windows 是登录时启动的计划任务（当前用户、最高权限），Linux 桌面是 `systemd --user` 服务（没有 systemd 用 XDG 自启动）。
+- 有头（默认）：在用户登录的图形会话里运行，才能截屏、操作鼠标键盘、打开应用。macOS 是 LaunchAgent（程序在 Limon Worker.app 内，系统授权跟着 App 走），Windows 是登录时启动的计划任务（只在当前用户登录时触发、普通权限运行，不用管理员权限就能设置；`--system` 是开机时以 SYSTEM 运行），Linux 桌面是 `systemd --user` 服务（没有 systemd 用 XDG 自启动）。
 - 无头（`--system`）：Linux 服务器上的 systemd 系统服务（root），Windows 服务（SYSTEM），macOS LaunchDaemon。没有图形界面的工具（截屏、鼠标键盘）会如实报「本机没有图形会话」。
 - 命令：`join`、`leave`、`run`、`status [--json]`、`install-service [--system]`、`uninstall-service`、`start-service` / `stop-service` / `restart-service`、`mcp list|add|edit|rm|enable|disable [--json]`、`permission <full|confirm|readonly>`、`logs`、`self-update`、`version`。无参数在终端里运行进交互菜单。
 - 本机控制接口：服务运行时在本机回环地址上开控制接口（端口随机，地址和令牌写进数据目录 `control.json`，只有本机同一用户 / root 可读），命令行和有头版界面经它查询状态、改 MCP、改权限；服务没运行时命令行直接改本地配置（下次连上服务器时同步）。
@@ -136,7 +136,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 
 ## 6. 会话与 agent loop
 
-- 会话属于用户。字段：标题（首条消息后由模型起名）、模型（供应商 + 模型，可中途切换）、权限档位、**引用的 worker 列表**（可空，随时增减）、**关掉的 MCP 列表**、状态（`idle` / `running` / `waiting_confirm` / `error`）、来源（`chat` / `task`）。
+- 会话属于用户。字段：标题（第一轮回复结束后由模型看用户的话和回复起名，6–16 字、说清楚在做什么；还看不出主题时先用用户原话并标成待定，第 2、3 轮结束后再起；用户手动改过的不再自动改）、模型（供应商 + 模型，可中途切换）、权限档位、**引用的 worker 列表**（可空，随时增减）、**关掉的 MCP 列表**、状态（`idle` / `running` / `waiting_confirm` / `error`）、来源（`chat` / `task`）。
 - agent loop 在服务器运行：用户发消息 → 服务器落库 → 调用模型（流式）→ 解析工具调用 → 判定风险（必要时请求确认）→ 执行（服务器工具 / 服务器 MCP 在本机执行；worker 工具发给对应 worker 执行并等结果）→ 结果交回模型，直到模型不再调用工具，或达到单轮上限（默认 200 步），或被取消。
 - 流式事件（文字增量、推理增量、工具调用、工具结果、确认请求、完成、错误）实时推给订阅了这个会话的客户端；完整消息（用户、助手、工具结果）落库。客户端断开不影响运行，回来接着看。
 - 一个会话同时只能有一轮在跑；跑的时候用户可以「停止」，也可以继续发消息（排队，本轮结束后接着跑）。

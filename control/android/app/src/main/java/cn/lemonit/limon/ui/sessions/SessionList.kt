@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cn.lemonit.limon.app.AppModel
 import cn.lemonit.limon.app.Navigator
@@ -217,7 +218,7 @@ fun groupSessions(list: List<Session>, nowMs: Long = TimeFormat.now()): List<Pai
     return out.map { it.key to it.value }
 }
 
-/** 会话行：标题、预览（前面是引用的 worker）、时间、状态。 */
+/** 会话行：标题、时间、状态；有引用的 worker 时标题下方再加一行小标签。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SessionRow(s: Session, workers: List<WorkerInfo>, onClick: () -> Unit, menu: List<MenuItem>, agent: AgentDef? = null) {
@@ -239,8 +240,7 @@ fun SessionRow(s: Session, workers: List<WorkerInfo>, onClick: () -> Unit, menu:
                     Spacer(Modifier.width(8.dp))
                     LText(TimeFormat.short(s.updatedAt), style = Limon.type.small, color = Limon.colors.text2, maxLines = 1)
                 }
-                Spacer(Modifier.height(3.dp))
-                PreviewLine(s, workers)
+                WorkerLine(s, workers, top = 3.dp)
             }
         }
         LMenu(menuOpen, { menuOpen = false }, menu)
@@ -264,10 +264,12 @@ fun StatusMark(s: Session) {
     }
 }
 
+/** 引用的 worker 小标签；没有引用时不占位置。 */
 @Composable
-private fun PreviewLine(s: Session, workers: List<WorkerInfo>) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        val refs = s.workers.mapNotNull { id -> workers.firstOrNull { it.id == id } }
+private fun WorkerLine(s: Session, workers: List<WorkerInfo>, top: Dp = 0.dp) {
+    val refs = s.workers.mapNotNull { id -> workers.firstOrNull { it.id == id } }
+    if (refs.isEmpty()) return
+    Row(Modifier.padding(top = top), verticalAlignment = Alignment.CenterVertically) {
         refs.take(2).forEach { w ->
             LIcon(osIcon(w.os), tint = Limon.colors.text2, size = 13.dp)
             Spacer(Modifier.width(3.dp))
@@ -276,9 +278,7 @@ private fun PreviewLine(s: Session, workers: List<WorkerInfo>) {
         }
         if (refs.size > 2) {
             LText("+${refs.size - 2}", style = Limon.type.small, color = Limon.colors.text2)
-            Spacer(Modifier.width(8.dp))
         }
-        LText(s.lastMessagePreview.replace('\n', ' '), Modifier.weight(1f), style = Limon.type.sub, color = Limon.colors.text2, maxLines = 1)
     }
 }
 
@@ -350,7 +350,7 @@ private fun SidebarSessionRow(s: Session, workers: List<WorkerInfo>, selected: B
                 if (agent != null || s.agentId.isNullOrEmpty()) { AgentBadge(agent, 16.dp); Spacer(Modifier.width(6.dp)) }
                 LText(s.title.ifBlank { "新会话" }, Modifier.weight(1f), style = Limon.type.body, maxLines = 1)
             }
-            PreviewLine(s, workers)
+            WorkerLine(s, workers)
         }
         LMenu(menuOpen, { menuOpen = false }, actions.menu(s))
     }

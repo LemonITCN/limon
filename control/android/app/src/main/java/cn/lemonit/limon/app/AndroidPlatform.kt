@@ -6,11 +6,14 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -105,6 +108,29 @@ class AndroidPlatform(private val context: Context) : Platform, ChatPlatform, Up
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(send, safe).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** 安卓 10 起用 MediaStore 存到「图片/Limon」（不需要权限）；更早的版本走系统分享。 */
+    override fun saveImage(name: String, mime: String, data: ByteArray) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            share(name, mime, data)
+            return
+        }
+        val ok = runCatching {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "limon-${System.currentTimeMillis()}.png" })
+                put(MediaStore.Images.Media.MIME_TYPE, mime.takeIf { it.startsWith("image/") } ?: "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Limon")
+            }
+            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("insert")
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(data) } ?: error("open")
+            } catch (e: Exception) {
+                context.contentResolver.delete(uri, null, null)
+                throw e
+            }
+        }.isSuccess
+        toast(if (ok) "已保存到相册" else "保存失败")
     }
 
     override fun toast(text: String) {

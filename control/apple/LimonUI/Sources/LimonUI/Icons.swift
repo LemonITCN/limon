@@ -12,7 +12,7 @@ public enum IconName: String, CaseIterable, Sendable {
     case paperclip, x, check, checkCheck, pin, pinOff, pencil, trash, chevronRight, chevronDown, chevronLeft, more
     case sliders, panelLeft, puzzle, shield, shieldCheck, eye, zap, image, camera, file, folder, refresh, logOut
     case lock, scanFace, fingerprint, key, user, smartphone, info, sun, mail, alertCircle, alert, play, skip
-    case arrowDown, copy, download, sparkle, loader, globe, link, history, scan, terminal, atSign, clipboard, power, list, keyboard, upload, folderOpen, home, hardDrive, brain, bot, filter
+    case arrowDown, copy, download, sparkle, loader, globe, link, history, scan, terminal, atSign, clipboard, power, list, keyboard, upload, folderOpen, home, hardDrive, brain, bot, filter, mapPin
 
     var svg: String {
         switch self {
@@ -72,6 +72,7 @@ public enum IconName: String, CaseIterable, Sendable {
         case .sparkle: return #"<path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/>"#
         case .loader: return #"<path d="M21 12a9 9 0 1 1-6.219-8.56"/>"#
         case .globe: return #"<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>"#
+        case .mapPin: return #"<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>"#
         case .link: return #"<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>"#
         case .history: return #"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>"#
         case .scan: return #"<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>"#

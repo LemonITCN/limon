@@ -78,6 +78,8 @@ export interface ModelInfo {
   vision: boolean;
   context: number;
   reasoning: boolean;
+  /** 可调的思考等级（模型自己的档位名，由低到高；缺省或空 = 不能调） */
+  efforts?: string[];
 }
 
 export interface WorkerInfo {
@@ -164,6 +166,8 @@ export interface Session {
   contribute_memory?: boolean;
   /** 联网搜索（缺省视为开） */
   web_search?: boolean;
+  /** 思考等级（空 = 模型默认） */
+  reasoning_effort?: string;
   title: string;
   model: ModelRef;
   /** full / confirm / readonly */
@@ -397,6 +401,7 @@ export interface NewSessionReq {
   use_memory: boolean;
   contribute_memory: boolean;
   web_search: boolean;
+  reasoning_effort?: string;
   model: ModelRef;
   permission: string;
   workers: string[];
@@ -441,6 +446,10 @@ export interface PatchMemoryFlags {
 
 export interface PatchWebSearch {
   web_search: boolean;
+}
+
+export interface PatchReasoningEffort {
+  reasoning_effort: string;
 }
 
 /** 交互组件作答 POST /api/sessions/{sid}/ui/{id}/answer 的请求体：value 是渲染器给的作答内容，原样转发。 */

@@ -401,6 +401,19 @@ struct BrowserSettingsCard: View {
     }
 }
 
+/// 定位开关（docs/location.md），放在内置浏览器旁边。
+struct LocationSettingsCard: View {
+    @ObservedObject var location: LocationController
+
+    var body: some View {
+        Card("位置") {
+            CardRow(icon: .mapPin, title: "允许 AI 获取位置") {
+                Toggle("", isOn: $location.enabled).labelsHidden().toggleStyle(.switch).tint(LC.accent)
+            }
+        }
+    }
+}
+
 /// 「一直允许」的网站。
 struct BrowserSitesView: View {
     @ObservedObject var browser: BrowserController

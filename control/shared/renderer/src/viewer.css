@@ -1,0 +1,41 @@
+/* 看图 / 看视频（viewer.ts） */
+html.vw-open, html.vw-open body { overflow: hidden; }
+.viewer { position: fixed; inset: 0; z-index: 1000; opacity: 0; transition: opacity .2s ease; touch-action: none; user-select: none; -webkit-user-select: none; color: #fff; }
+.viewer.show { opacity: 1; }
+.vw-bg { position: absolute; inset: 0; background: #000; }
+.vw-track { position: absolute; inset: 0; will-change: transform; }
+.vw-slide { position: absolute; top: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.vw-slide img { max-width: 100%; max-height: 100%; object-fit: contain; transform-origin: center center; will-change: transform; -webkit-user-drag: none; }
+.vw-slide img:not([src]) { visibility: hidden; }
+.vw-slide.loading::after { content: ''; position: absolute; width: 28px; height: 28px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: vw-spin .8s linear infinite; }
+.vw-slide video { max-width: 100%; max-height: calc(100% - 120px); background: #000; outline: none; }
+.vw-msg { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: 14px; color: rgba(255,255,255,.75); padding: 24px; text-align: center; }
+.vw-msg svg { width: 32px; height: 32px; }
+.vw-spin { width: 28px; height: 28px; border: 2px solid rgba(255,255,255,.25); border-top-color: #fff; border-radius: 50%; animation: vw-spin .8s linear infinite; }
+@keyframes vw-spin { to { transform: rotate(360deg); } }
+.vw-chip { border: 1px solid rgba(255,255,255,.35); background: transparent; color: #fff; border-radius: 999px; padding: 5px 14px; font: inherit; font-size: 13px; cursor: pointer; }
+.vw-bar { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top, 0px) + 8px) 10px 8px; background: linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,0)); }
+.vw-title { flex: 1; min-width: 0; display: flex; justify-content: center; align-items: baseline; gap: 10px; font-size: 14px; }
+.vw-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(255,255,255,.9); }
+.vw-count { color: rgba(255,255,255,.6); font-variant-numeric: tabular-nums; flex: none; }
+.vw-btn { width: 38px; height: 38px; border: 0; border-radius: 50%; background: rgba(255,255,255,.08); color: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
+.vw-btn:hover { background: rgba(255,255,255,.18); }
+.vw-btn svg, .vw-nav svg { width: 20px; height: 20px; }
+.vw-nav { position: absolute; top: 50%; margin-top: -22px; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255,255,255,.1); color: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.vw-nav:hover { background: rgba(255,255,255,.2); }
+.vw-nav[disabled] { opacity: 0; pointer-events: none; }
+.vw-nav.prev { left: 14px; }
+.vw-nav.next { right: 14px; }
+:root[data-compact='1'] .vw-nav { display: none; }
+.vw-toast { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 40px); transform: translateX(-50%); background: rgba(40,40,40,.92); color: #fff; padding: 8px 16px; border-radius: 999px; font-size: 13px; }
+
+/* 对话里：可点开的图片、视频格子 */
+.md img[data-view], .svg-out img[data-view], .mermaid-out img[data-view] { cursor: zoom-in; }
+.att-img { cursor: zoom-in; padding: 0; }
+.att-video { display: flex; align-items: center; gap: 10px; width: 240px; height: 135px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: #15171A; color: #fff; cursor: pointer; text-align: left; position: relative; }
+.att-video .play { width: 40px; height: 40px; flex: none; border-radius: 50%; background: rgba(255,255,255,.16); display: inline-flex; align-items: center; justify-content: center; }
+.att-video .play svg { width: 18px; height: 18px; margin-left: 2px; fill: currentColor; }
+.att-video .vmeta { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.att-video .att-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-video .att-size { font-size: 12px; color: rgba(255,255,255,.6); }
+.att-video:hover .play { background: rgba(255,255,255,.26); }

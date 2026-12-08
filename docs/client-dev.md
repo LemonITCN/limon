@@ -26,7 +26,7 @@ normalizeServerAddress(s)、unlockMessage(tokenId, nonce)、coreVersion()
 
 ## 对话区
 
-会话页的消息区一律用 `control/shared/renderer`（docs/renderer.md 的桥接协议），`scripts/build-renderer.sh` 生成 `control/shared/renderer/dist/renderer.html`，各端构建脚本复制进资源。宿主要：等 `ready` 再调 `limon.*`；按协议处理 `needImage`（下载附件给 data URL）、`confirm`、`openImage`、`copy`、`openLink`、`download`、`retry`、`loadMore`；拦截一切导航；跟随深浅色调 `setTheme`。
+会话页的消息区一律用 `control/shared/renderer`（docs/renderer.md 的桥接协议），`scripts/build-renderer.sh` 生成 `control/shared/renderer/dist/renderer.html`，各端构建脚本复制进资源。宿主要：等 `ready` 再调 `limon.*`；按协议处理 `needImage`（下载附件给 data URL）、`needMedia`（视频分块）、`saveImage`、`confirm`、`copy`、`openLink`、`download`、`retry`、`loadMore`；拦截一切导航；跟随深浅色调 `setTheme`。
 
 ## 共同要求
 

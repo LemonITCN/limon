@@ -2,12 +2,12 @@ import { webview } from '@kit.ArkWeb';
 import { app, SessionSink } from '../../model/AppModel';
 import { prefs } from '../../model/Prefs';
 import {
-  AgentDef, AttachmentInfo, ConfirmReq, SecretAnswer, FileRef, McpServer, PatchMemoryFlags, PatchWebSearch, Message, ModelInfo, ModelRef, NewSessionReq, PatchDisabledMcp, PatchModel, PatchPermission,
+  AgentDef, AttachmentInfo, ConfirmReq, SecretAnswer, FileRef, McpServer, PatchMemoryFlags, PatchWebSearch, PatchReasoningEffort, Message, ModelInfo, ModelRef, NewSessionReq, PatchDisabledMcp, PatchModel, PatchPermission,
   PatchTitle, PatchWorkers, SendMessageReq, Session, SessionEvent, UiAnswerReq, uiAnswerPath, UploadResp, WorkerInfo
 } from '../../model/Types';
 import { enc, errorText } from '../../core/Api';
-import { b64 } from '../../core/Secure';
-import { copyText, dataUrl, fileNameOf, mimeOf, openLink, pickFiles, pickPhotos, readUri, saveBytes, takePhoto, uriSize } from '../../core/Files';
+import { b64, fromB64 } from '../../core/Secure';
+import { copyText, dataUrl, fileNameOf, mimeOf, openLink, pickFiles, pickPhotos, readUri, saveBytes, saveImageToAlbum, takePhoto, uriSize } from '../../core/Files';
 import { PERMISSIONS, PermissionOption, permissionOf, osIcon } from '../../core/Format';
 import { theme, Type, Metrics } from '../../theme/Theme';
 import { Lucide } from '../../theme/Lucide';
@@ -17,7 +17,6 @@ import { agentColorHex, agentIconPath } from '../../theme/AgentStyle';
 import { FsBrowser } from './FsBrowser';
 import { askText, confirmDialog } from '../../components/Dialogs';
 import { leadingIcon } from '../main/Nav';
-import { viewer } from './ImageViewer';
 import { browser } from '../../browser/BrowserModel';
 import { BrowserChatBar } from '../../browser/BrowserView';
 
@@ -27,6 +26,9 @@ interface HostMsg {
   id?: string;
   thumb?: boolean;
   name?: string;
+  /** saveImage：图片类型与 base64 数据 */
+  mime?: string;
+  data?: string;
   approve?: boolean;
   text?: string;
   url?: string;
@@ -135,6 +137,8 @@ export struct SessionView {
   @Local useMemory: boolean = true;
   @Local contributeMemory: boolean = true;
   @Local webSearch: boolean = true;
+  /** 思考等级（空 = 模型默认） */
+  @Local reasoningEffort: string = '';
   @Local refs: FileRef[] = [];
   @Local deliverOn: boolean = false;
   @Local deliverWorker: string = '';
@@ -238,6 +242,7 @@ export struct SessionView {
     this.useMemory = s.use_memory !== false;
     this.contributeMemory = s.contribute_memory !== false;
     this.webSearch = s.web_search !== false;
+    this.reasoningEffort = s.reasoning_effort ?? '';
     this.workers = s.workers;
     this.modelKey = s.model.provider_id + '|' + s.model.model_id;
     this.permission = s.permission;
@@ -456,8 +461,11 @@ export struct SessionView {
       case 'needImage':
         this.loadImage(m.id ?? '', m.thumb === true);
         break;
-      case 'openImage':
-        this.openImage(m.id ?? '', m.name ?? '');
+      case 'needMedia':
+        this.loadMedia(m.id ?? '');
+        break;
+      case 'saveImage':
+        this.saveImage(m.name ?? '', m.mime ?? '', m.data ?? '');
         break;
       case 'confirm':
         this.confirm(m.id ?? '', m.approve === true, m.choice);
@@ -527,14 +535,77 @@ export struct SessionView {
     }
   }
 
-  private async openImage(id: string, name: string): Promise<void> {
+  /** 查看器要播放的视频（docs/renderer.md needMedia）：整个下载后按 1 MB 一块依次送回，不缓存。 */
+  private async loadMedia(id: string): Promise<void> {
     const api = app.api;
-    if (api === null || id.length === 0) {
+    if (id.length === 0) {
       return;
     }
+    if (api === null) {
+      this.js('mediaFailed', [JSON.stringify(id), JSON.stringify('没有连接服务器')]);
+      return;
+    }
+    let data: Uint8Array;
     try {
-      const data = await api.download('/api/attachments/' + enc(id));
-      await viewer.show(name, data);
+      data = await api.download('/api/attachments/' + enc(id));
+    } catch (e) {
+      this.js('mediaFailed', [JSON.stringify(id), JSON.stringify(errorText(e as Object))]);
+      return;
+    }
+    const CHUNK = 1024 * 1024;
+    if (data.byteLength === 0) {
+      await this.jsAwait('mediaChunk', [JSON.stringify(id), JSON.stringify(''), 'true']);
+      return;
+    }
+    for (let off = 0; off < data.byteLength; off += CHUNK) {
+      const end = Math.min(off + CHUNK, data.byteLength);
+      const ok = await this.jsAwait('mediaChunk',
+        [JSON.stringify(id), JSON.stringify(b64(data.subarray(off, end))), end >= data.byteLength ? 'true' : 'false']);
+      if (!ok) {
+        return;
+      }
+    }
+  }
+
+  /** 按顺序调渲染器方法（等上一次执行完再发下一次），返回是否发出去了。 */
+  private async jsAwait(method: string, args: string[]): Promise<boolean> {
+    if (!this.webReady) {
+      return false;
+    }
+    try {
+      await this.controller.runJavaScript('window.limon && window.limon.' + method + '(' + args.join(',') + ')');
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** 查看器里保存网页生成的图片（SVG、流程图转成的 PNG）：先存相册（系统弹框确认），不可用时走保存对话框。 */
+  private async saveImage(name: string, mime: string, data: string): Promise<void> {
+    const ctx = app.context;
+    if (ctx === null || data.length === 0) {
+      return;
+    }
+    let bytes: Uint8Array;
+    try {
+      bytes = fromB64(data);
+    } catch (e) {
+      app.showToast('保存失败', true);
+      return;
+    }
+    const fileName = name.length > 0 ? name : 'image.png';
+    try {
+      if (await saveImageToAlbum(ctx, fileName, mime, bytes)) {
+        app.showToast('已保存到相册');
+      }
+      return;
+    } catch (e) {
+      // 相册弹框不可用：走保存对话框
+    }
+    try {
+      if (await saveBytes(ctx, fileName, bytes)) {
+        app.showToast('已保存');
+      }
     } catch (e) {
       app.showError(e as Object);
     }
@@ -645,6 +716,9 @@ export struct SessionView {
       contribute_memory: this.contributeMemory,
       web_search: this.webSearch
     };
+    if (this.reasoningEffort.length > 0) {
+      req.reasoning_effort = this.reasoningEffort;
+    }
     if (this.agentId.length > 0) {
       req.agent_id = this.agentId;
     }
@@ -833,6 +907,7 @@ export struct SessionView {
         this.contributeMemory = false;
       }
     }
+    this.fitEffort();
     this.pushAssistant();
     this.loadMcp();
   }
@@ -932,7 +1007,9 @@ export struct SessionView {
 
   private async setModel(key: string): Promise<void> {
     const old = this.modelKey;
+    const oldEffort = this.reasoningEffort;
     this.modelKey = key;
+    this.fitEffort();
     prefs.setLastModel(key);
     const api = app.api;
     if (this.sid.length > 0 && api !== null) {
@@ -941,6 +1018,35 @@ export struct SessionView {
         await api.patch<Object>('/api/sessions/' + enc(this.sid), body);
       } catch (e) {
         this.modelKey = old;
+        this.reasoningEffort = oldEffort;
+        app.showError(e as Object);
+      }
+    }
+  }
+
+  /** 当前模型可调的思考等级（空 = 不能调）。 */
+  private currentEfforts(): string[] {
+    const m = app.models.find((x: ModelInfo) => modelKey(x) === this.modelKey);
+    return m !== undefined ? (m.efforts ?? []) : [];
+  }
+
+  /** 换模型后新模型没有当前这一档：清成模型默认（服务器同样会清）。 */
+  private fitEffort(): void {
+    if (this.reasoningEffort.length > 0 && !this.currentEfforts().includes(this.reasoningEffort)) {
+      this.reasoningEffort = '';
+    }
+  }
+
+  private async setReasoningEffort(v: string): Promise<void> {
+    const old = this.reasoningEffort;
+    this.reasoningEffort = v;
+    const api = app.api;
+    if (this.sid.length > 0 && api !== null) {
+      try {
+        const body: PatchReasoningEffort = { reasoning_effort: v };
+        await api.patch<Object>('/api/sessions/' + enc(this.sid), body);
+      } catch (e) {
+        this.reasoningEffort = old;
         app.showError(e as Object);
       }
     }
@@ -1437,6 +1543,27 @@ export struct SessionView {
             }, (m: ModelInfo) => modelKey(m))
           }
         }, (g: ModelGroup) => g.provider)
+        if (this.currentEfforts().length > 0) {
+          ListItemGroup({ header: this.groupHeader('思考等级') }) {
+            ForEach([''].concat(this.currentEfforts()), (e: string) => {
+              ListItem() {
+                Row({ space: 8 }) {
+                  Text(e.length > 0 ? effortLabel(e) : '模型默认').fontSize(Type.body).fontColor(theme.c.text).layoutWeight(1)
+                  if (e === this.reasoningEffort) {
+                    Icon({ d: Lucide.check, iconSize: 18, color: theme.c.accent })
+                  }
+                }
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+                .onClick(() => {
+                  if (e !== this.reasoningEffort) {
+                    this.setReasoningEffort(e);
+                  }
+                })
+              }
+            }, (e: string) => this.modelKey + '/' + e + (e === this.reasoningEffort))
+          }
+        }
       }
       .layoutWeight(1)
     }
@@ -1705,6 +1832,20 @@ export struct SessionView {
 
 function modelKey(m: ModelInfo): string {
   return m.provider_id + '|' + m.model_id;
+}
+
+/** 思考等级的中文名（不认识的原样显示）。 */
+function effortLabel(e: string): string {
+  switch (e) {
+    case 'none': return '关闭';
+    case 'minimal': return '最少';
+    case 'low': return '低';
+    case 'medium': return '中';
+    case 'high': return '高';
+    case 'xhigh': return '很高';
+    case 'max': return '最高';
+    default: return e;
+  }
 }
 
 /** 只允许加载渲染器自己（docs/renderer.md 安全）。 */

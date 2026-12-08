@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.CompletableDeferred
 import cn.lemonit.limon.app.ChatController
 import cn.lemonit.limon.app.Navigator
 import cn.lemonit.limon.app.Phase
@@ -29,12 +30,27 @@ class MainActivity : FragmentActivity() {
         if (!ok) app().model.store.update { it.copy(systemNotify = false) }
     }
 
+    /** 定位权限框：AI 获取位置时由 LocationService 通过 [askLocation] 弹出 */
+    private var locationWait: CompletableDeferred<Map<String, Boolean>>? = null
+    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
+        locationWait?.complete(r)
+        locationWait = null
+    }
+    private val askLocation: suspend (Array<String>) -> Map<String, Boolean> = { perms ->
+        val d = CompletableDeferred<Map<String, Boolean>>()
+        locationWait?.complete(emptyMap())
+        locationWait = d
+        locationPermission.launch(perms)
+        d.await()
+    }
+
     private fun app() = application as LimonApplication
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         handle(intent)
+        app().location.permissionAsker = askLocation
         val model = app().model
         val platform = app().platform
         setContent {
@@ -64,6 +80,13 @@ class MainActivity : FragmentActivity() {
             }
             LimonRoot(model, nav, host, browser = app().browser)
         }
+    }
+
+    override fun onDestroy() {
+        if (app().location.permissionAsker === askLocation) app().location.permissionAsker = null
+        locationWait?.complete(emptyMap())
+        locationWait = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

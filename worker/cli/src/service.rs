@@ -18,9 +18,44 @@ fn exe() -> Result<PathBuf> {
 fn run(cmd: &mut Command) -> Result<String> {
     let out = cmd.output().with_context(|| format!("运行 {:?} 失败", cmd))?;
     if !out.status.success() {
-        bail!("{}", String::from_utf8_lossy(&out.stderr).trim().to_string() + &String::from_utf8_lossy(&out.stdout));
+        let msg = format!("{}\n{}", text(&out.stderr).trim(), text(&out.stdout).trim());
+        bail!("{}", friendly(msg.trim()));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    Ok(text(&out.stdout))
+}
+
+/// 系统命令的输出转成文字。Windows 的 schtasks 等按控制台代码页（中文系统是 GBK）输出，不是 UTF-8。
+fn text(b: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(b) {
+        return s.to_string();
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_OEMCP};
+        if b.len() < i32::MAX as usize {
+            let n = unsafe { MultiByteToWideChar(CP_OEMCP, 0, b.as_ptr(), b.len() as i32, std::ptr::null_mut(), 0) };
+            if n > 0 {
+                let mut w = vec![0u16; n as usize];
+                let n = unsafe { MultiByteToWideChar(CP_OEMCP, 0, b.as_ptr(), b.len() as i32, w.as_mut_ptr(), n) };
+                if n > 0 {
+                    return String::from_utf16_lossy(&w[..n as usize]);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(b).to_string()
+}
+
+/// 常见失败换成说得清的中文（原文附在后面）。
+fn friendly(msg: &str) -> String {
+    let m = msg.to_lowercase();
+    if msg.contains("拒绝访问") || m.contains("access is denied") {
+        return format!("没有权限创建计划任务（{msg}）");
+    }
+    if msg.is_empty() {
+        return "系统命令执行失败".into();
+    }
+    msg.to_string()
 }
 
 #[cfg(target_os = "macos")]
@@ -69,7 +104,7 @@ pub fn installed() -> Option<bool> {
         if !out.status.success() {
             return None;
         }
-        Some(String::from_utf8_lossy(&out.stdout).contains("S-1-5-18"))
+        Some(text(&out.stdout).contains("S-1-5-18"))
     }
 }
 
@@ -141,21 +176,50 @@ pub fn install(system: bool) -> Result<()> {
     #[cfg(windows)]
     {
         // 数据目录：SYSTEM 运行时自动用系统目录，用户运行时用用户目录（config::data_dir）。
-        let tr = format!("\"{}\" run --supervised", exe.display());
-        let mut c = Command::new("schtasks");
-        c.args(["/Create", "/F", "/TN", TASK, "/TR", &tr, "/RL", "HIGHEST"]);
-        if system {
-            c.args(["/SC", "ONSTART", "/RU", "SYSTEM"]);
+        // 用 XML 建任务：`/SC ONLOGON` 建的是「任何用户登录时」触发器，普通权限（包括没提权的管理员）建不了，
+        // 会报「拒绝访问」；`/RL HIGHEST` 同样要提权。登录触发器限定为当前用户、以普通权限运行就不用提权。
+        // 另外 schtasks 默认的 72 小时运行时限和用电池时不启动 / 停止都要关掉。
+        let _ = &data;
+        let user = format!("{}\\{}", std::env::var("USERDOMAIN").unwrap_or_default(), std::env::var("USERNAME").unwrap_or_default());
+        let (trigger, principal) = if system {
+            (
+                "<BootTrigger><Enabled>true</Enabled></BootTrigger>".to_string(),
+                "<Principal id=\"Author\"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>".to_string(),
+            )
         } else {
-            c.args(["/SC", "ONLOGON"]);
+            (
+                format!("<LogonTrigger><Enabled>true</Enabled><UserId>{}</UserId></LogonTrigger>", xml(&user)),
+                format!("<Principal id=\"Author\"><UserId>{}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal>", xml(&user)),
+            )
+        };
+        let task = format!(
+            r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<RegistrationInfo><Description>Limon Worker</Description></RegistrationInfo>
+<Triggers>{trigger}</Triggers>
+<Principals>{principal}</Principals>
+<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>
+<Actions Context="Author"><Exec><Command>{}</Command><Arguments>run --supervised</Arguments></Exec></Actions>
+</Task>
+"#,
+            xml(&exe.display().to_string())
+        );
+        // schtasks /XML 要 UTF-16 带 BOM 的文件
+        let mut bytes = vec![0xFF, 0xFE];
+        for u in task.encode_utf16() {
+            bytes.extend_from_slice(&u.to_le_bytes());
         }
-        run(&mut c)?;
+        let f = std::env::temp_dir().join(format!("limon-worker-task-{}.xml", std::process::id()));
+        std::fs::write(&f, bytes)?;
+        let r = run(Command::new("schtasks").args(["/Create", "/F", "/TN", TASK, "/XML"]).arg(&f));
+        let _ = std::fs::remove_file(&f);
+        r?;
         let _ = Command::new("schtasks").args(["/Run", "/TN", TASK]).output();
     }
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }

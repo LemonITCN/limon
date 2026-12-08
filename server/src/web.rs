@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 struct Assets;
 
 const RENDERER: &str = "renderer.html";
-const RENDERER_CSP: &str = "default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; frame-src 'self' about:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
+const RENDERER_CSP: &str = "default-src 'none'; img-src 'self' data: blob:; media-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; frame-src 'self' about:; connect-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 
 pub async fn static_handler(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');

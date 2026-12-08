@@ -106,6 +106,11 @@ internal sealed class SettingsPage : Page
                 Settings.Shared.BrowserEnabled = on;
                 S.ReportBrowser();
             }), "打开后，AI 可以在这台电脑的内置浏览器里打开网页、点击和填写；每个网站第一次访问要你允许，密码和验证码只由你自己输入"),
+            K.SettingRow("允许 AI 获取位置", K.Switch(Settings.Shared.LocationEnabled, on =>
+            {
+                Settings.Shared.LocationEnabled = on;
+                S.ReportLocation();
+            })),
             K.SettingRow("清除内置浏览器数据", K.Btn("清除", () => Ui.Run(ClearBrowserData), "danger"), "清除内置浏览器的 Cookie、缓存和网站登录状态"),
             sites), 0, 22, 0, 0));
         RenderSites(sites);

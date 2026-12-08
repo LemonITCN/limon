@@ -2,7 +2,7 @@
 
 use crate::db::{params, Db, OptionalExtension};
 use crate::keys::Keys;
-use limon_proto::api::{BrowserResult, ConfirmInfo, Message, ModelRef, SecretAnswer, ServerWs};
+use limon_proto::api::{BrowserResult, ConfirmInfo, LocationResult, Message, ModelRef, SecretAnswer, ServerWs};
 use limon_proto::worker::{BrowserStatus, McpStatusItem, ServerToWorker, ToolResult};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
@@ -192,6 +192,8 @@ pub struct AppState {
     pub confirms: Mutex<HashMap<String, PendingConfirm>>,
     /// 等设备回结果的浏览器调用：call_id → (令牌 ID, 通道)
     pub browser_waits: Mutex<HashMap<String, (String, oneshot::Sender<BrowserResult>)>>,
+    /// 等设备回结果的定位请求：call_id → (令牌 ID, 通道)
+    pub location_waits: Mutex<HashMap<String, (String, oneshot::Sender<LocationResult>)>>,
     /// 每个会话最近快照里的元素：ref → 那一行描述（判断敏感操作用）
     pub browser_refs: Mutex<HashMap<String, HashMap<String, String>>>,
     /// 各 worker 报上来的内置浏览器状态

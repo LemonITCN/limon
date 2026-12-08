@@ -318,7 +318,8 @@ const workerName = (id: string) => rows.value.find((w) => w.id === id)?.name ?? 
         <a-form-item label="预先分配的用户">
           <a-select v-model:value="enroll.users" mode="multiple" :options="userOptions" placeholder="不分配" />
         </a-form-item>
-        <a-form-item label="有效期">
+        <a-form-item>
+          <template #label>注册码有效期 <InfoTip text="这段时间内没加入就作废；加入后的 worker 长期有效。" /></template>
           <a-space-compact>
             <a-input-number v-model:value="enroll.ttl" :min="1" :max="720" style="width: 140px" />
             <a-button disabled class="addon">小时</a-button>

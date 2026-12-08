@@ -128,7 +128,7 @@ internal sealed class Sidebar : Border
         }
         var head = K.Bar(lead, title, K.Row(6, mark, K.Text(Fmt.Time(ss.Long("updated_at")), 12, Th.Text3)), 6);
 
-        // 预览：引用的 worker（最多 2 个，多的 +n）+ 最后一条
+        // 标题下方：引用的 worker（最多 2 个，多的 +n）；没有引用时不占这一行
         var preview = new StackPanel { Orientation = Orientation.Horizontal };
         var workers = ss.Strs("workers");
         foreach (var wid in workers.Take(2))
@@ -137,9 +137,7 @@ internal sealed class Sidebar : Border
             preview.Children.Add(K.Margin(K.Chip(Fmt.Abbrev(s.WorkerName(wid)), null, online ? Th.Text2 : Th.Text3, "laptop"), 0, 0, 4, 0));
         }
         if (workers.Count > 2) preview.Children.Add(K.Margin(K.Text("+" + (workers.Count - 2), 12, Th.Text3), 0, 0, 4, 0));
-        var pv = K.Text(ss.Str("last_message_preview").Replace('\n', ' '), 12.5, Th.Text2);
-        var previewRow = K.Bar(preview.Children.Count > 0 ? preview : null, pv, null, 2);
-        var body = K.Col(3, head, previewRow);
+        FrameworkElement body = preview.Children.Count > 0 ? K.Col(3, head, preview) : head;
         var b = K.RowBtn(body, () => w.OpenSession(id), new Thickness(10, 7, 10, 7));
         b.Margin = new Thickness(0, 1, 0, 1);
         if (highlight == "session:" + id) b.Background = Th.Selection;

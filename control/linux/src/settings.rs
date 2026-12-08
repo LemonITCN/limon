@@ -358,6 +358,21 @@ impl SettingsPage {
         gw.add(&sites);
         page.add(&gw);
 
+        // ---- 定位（docs/location.md 1）：开关存设备本地，改了报给服务器 ----
+        let gl = adw::PreferencesGroup::new();
+        gl.set_title("位置");
+        let lsw = adw::SwitchRow::new();
+        lsw.set_title("允许 AI 获取位置");
+        lsw.set_active(!app().cfg.borrow().location_off);
+        lsw.connect_active_notify(|r| {
+            let a = app();
+            a.cfg.borrow_mut().location_off = !r.is_active();
+            a.save_cfg();
+            crate::location::report();
+        });
+        gl.add(&lsw);
+        page.add(&gl);
+
         // ---- 已保存的网站密码（docs/worker-browser.md 3.5）：worker 浏览器填登录信息时保存的账号 ----
         let gc = adw::PreferencesGroup::new();
         gc.set_title("已保存的网站密码");

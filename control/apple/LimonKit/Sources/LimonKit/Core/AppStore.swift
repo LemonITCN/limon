@@ -44,7 +44,6 @@ public final class AppStore: ObservableObject {
     @Published public var toast: String?
     @Published public var serverVersion = ""
     @Published public var update: UpdateLatest?
-    @Published public var imageViewer: ImageRef?
     /// 登录后要改初始密码时，带过去当旧密码
     var loginPassword: String?
 
@@ -60,6 +59,8 @@ public final class AppStore: ObservableObject {
     public let notifier = Notifier()
     /// 内置浏览器（整个 App 一个，docs/browser.md）
     public let browser = BrowserController()
+    /// 定位（docs/location.md）
+    public let location = LocationController()
     public var onEventHook: ((String) -> Void)?
     /// 自测用：会话事件
     public var onSessionEventHook: ((String, [String: Any]) -> Void)?
@@ -67,6 +68,7 @@ public final class AppStore: ObservableObject {
     public init() {
         notifier.onOpen = { [weak self] sid in self?.openSession(sid) }
         browser.store = self
+        location.store = self
     }
 
     // MARK: 启动与登录
@@ -163,6 +165,7 @@ public final class AppStore: ObservableObject {
         if route == nil && !compact { route = .session(newKey()) }
         connect()
         browser.report()
+        location.report()
         Task { await refreshAll() }
         Task { await ensureTokenId() }
         notifier.requestIfNeeded(enabled: prefs.systemNotify)
@@ -299,6 +302,7 @@ public final class AppStore: ObservableObject {
             }
             everConnected = true
             browser.report()
+            location.report()
             if let a = active, let sid = a.session?.id { api?.client.subscribe(sessionId: sid) }
         case "locked":
             if phase == .main { phase = .locked }
@@ -326,6 +330,10 @@ public final class AppStore: ObservableObject {
             browser.handleCall(o)
         case "browser_cancel":
             browser.handleCancel(o["call_id"] as? String)
+        case "location_call":
+            location.handleCall(o)
+        case "location_cancel":
+            location.handleCancel(o["call_id"] as? String)
         case "session_deleted":
             guard let sid = o["session_id"] as? String else { return }
             removeSession(sid)
@@ -570,11 +578,6 @@ public final class AppStore: ObservableObject {
             if !Task.isCancelled { self?.toast = nil }
         }
     }
-}
-
-public struct ImageRef: Identifiable, Equatable {
-    public var id: String
-    public var name: String
 }
 
 extension Notification.Name {

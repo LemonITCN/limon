@@ -17,6 +17,8 @@
 | `upsertMessage(m)` | `Message` | 新消息或替换同 id 的（收到 `message` 事件时调用；会自动清掉对应的流式临时内容） |
 | `event(e)` | `SessionEvent` | 直接把事件流里的 `event` 交给它：`run_started`、`text_delta`、`reasoning_delta`、`tool_call`、`tool_result`、`confirm`、`confirm_resolved`、`run_finished` |
 | `setImage(id, dataUrl)` | 附件 ID、`data:` URL | 回应 `needImage` |
+| `mediaChunk(id, b64, done)` | 附件 ID、这一块的 base64（不带 `data:` 前缀）、是否最后一块 | 回应 `needMedia`：按顺序分块送（每块原始数据 1 MB 左右，base64 后约 1.4 MB），最后一块 `done = true`（可以是空字符串） |
+| `mediaFailed(id, reason)` | 附件 ID、中文原因 | `needMedia` 下载失败 |
 | `setPendingConfirm(c)` | `ConfirmInfo` 或 `null` | 打开会话时已有的待确认项 |
 | `setBusy(b)` | `bool` | 会话是否在运行（显示末尾的「正在思考」） |
 | `setAssistant(a)` | `{name, color?}` | 回复者：每轮回复开头显示头像与名字，运行中头像会跳动。默认智能体传 `{name: "Limon"}`（显示柠檬宝宝，不调用时也是它）；自定义智能体传名字与颜色名（docs/platform.md 1.1，显示首字色块） |
@@ -44,7 +46,8 @@
 |---|---|---|
 | `ready` | | 网页就绪，可以调用上面的方法 |
 | `needImage` | `id`、`thumb` | 用 `GET /api/attachments/{id}`（`thumb` 为真时加 `?thumb=1`）下载，再 `setImage` |
-| `openImage` | `id`、`name` | 原生全屏看图（可缩放、保存） |
+| `needMedia` | `id` | 查看器要播放视频附件（不超过 50 MB）：用 `GET /api/attachments/{id}` 下载完整文件，用 `mediaChunk` 分块送回，失败调 `mediaFailed`。不要缓存在内存里 |
+| `saveImage` | `name`、`mime`、`data`（base64） | 查看器里保存网页生成的图片（SVG、流程图转成的 PNG）：桌面弹保存对话框（默认文件名用 `name`），手机存到相册（没有相册权限时走系统分享）。附件图片的保存仍发 `download` |
 | `confirm` | `id`、`approve` | `POST /api/sessions/{sid}/confirm` |
 | `retry` | | 重发最后一条用户消息 |
 | `loadMore` | | 加载更早的消息，再 `prependMessages` |
@@ -54,8 +57,18 @@
 | `scrolled` | `atBottom` | 用于显示原生的「回到底部」按钮（可选，网页自己也有） |
 | `uiAnswer` | `id`、`value` | 用户在交互组件上作答：`id` 是组件 ID（`ui_` 开头），`value` 是作答内容（结构见 docs/ui-components.md 3）。宿主调 `POST /api/sessions/{sid}/ui/{id}/answer`，请求体 `{value}`；成功后服务器推来的组件消息更新与用户消息照常 `upsertMessage`，失败时调 `uiAnswerFailed(id, 原因)`。渲染器点了之后显示「提交中」，直到收到带 `answer` 的组件消息或 `uiAnswerFailed` |
 
+## 查看器
+
+对话里的图片（附件、工具截图、Markdown 里的 `data:` 图片）、`svg` 代码块、流程图、不超过 50 MB 的视频附件，点了都在渲染器自己的全屏查看器里打开（`src/viewer.ts`），各端不需要原生看图界面：
+
+- 同一条消息（或同一个工具步骤）里的图片、视频按顺序排成一组，左右滑动 / 方向键 / 两侧箭头切换，顶部显示「名字 2 / 4」。
+- 双指捏合、滚轮（触控板捏合）、双击放大（最多 8 倍），放大后可拖动；手机上下滑或点一下关闭，电脑点图片外面或按 Esc 关闭。
+- 附件图片先显示缩略图，同时 `needImage {thumb: false}` 要原图。视频用 `needMedia` 分块拿到后在查看器里播放；超过 50 MB 的视频仍是文件条，点了 `download`。
+- 保存：附件发 `download`；SVG、流程图按长边至少 2048 像素转成 PNG（透明底按当前主题背景色填充）发 `saveImage`。
+- 测试：`python3 scripts/test_renderer_viewer.py`（先 `scripts/build-renderer.sh`）。
+
 ## 安全
 
-- 网页内容安全策略：`default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src about: blob:`，不能联网。
+- 网页内容安全策略：`default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; font-src data:; frame-src about: blob:`，不能联网。
 - Markdown 里的原始 HTML 经 DOMPurify 清理；`html` 代码块在 `sandbox="allow-scripts"` 的 iframe（`srcdoc`）里预览，iframe 内同样禁止联网、不能访问宿主与存储；`svg` 代码块作为 `<img>` 显示（不执行脚本）。
 - 宿主要拦截网页里所有导航（只允许加载 renderer 自己），链接一律走 `openLink`。

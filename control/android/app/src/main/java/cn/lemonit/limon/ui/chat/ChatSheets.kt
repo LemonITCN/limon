@@ -70,15 +70,42 @@ fun WorkerChecklist(all: List<WorkerInfo>, selected: List<String>, onToggle: (St
 
 /** 选择模型：按供应商分组，带「看图」「画图」标记。 */
 @Composable
-fun ModelPickerSheet(models: List<ModelInfo>, current: ModelRef?, onPick: (ModelRef) -> Unit, onDismiss: () -> Unit) {
+fun ModelPickerSheet(
+    models: List<ModelInfo>,
+    current: ModelRef?,
+    onPick: (ModelRef) -> Unit,
+    onDismiss: () -> Unit,
+    effort: String = "",
+    onEffort: ((String) -> Unit)? = null,
+) {
     Sheet(onDismiss, title = "选择模型") {
         if (models.isEmpty()) LText("没有可用的模型，请联系管理员", Modifier.padding(20.dp), color = Limon.colors.text2)
-        ModelList(models, current, onPick)
+        ModelList(models, current, onPick, effort, onEffort)
     }
 }
 
+/** 思考等级档位的中文名；不认识的原样显示 */
+fun effortLabel(e: String): String = when (e) {
+    "" -> "模型默认"
+    "none" -> "关闭"
+    "minimal" -> "最少"
+    "low" -> "低"
+    "medium" -> "中"
+    "high" -> "高"
+    "xhigh" -> "很高"
+    "max" -> "最高"
+    else -> e
+}
+
+/** 模型列表；传了 [onEffort] 且当前模型可调思考等级时，下面加「思考等级」小节。 */
 @Composable
-fun ModelList(models: List<ModelInfo>, current: ModelRef?, onPick: (ModelRef) -> Unit) {
+fun ModelList(
+    models: List<ModelInfo>,
+    current: ModelRef?,
+    onPick: (ModelRef) -> Unit,
+    effort: String = "",
+    onEffort: ((String) -> Unit)? = null,
+) {
     models.groupBy { it.providerName.ifBlank { it.providerId } }.forEach { (provider, list) ->
         LText(provider, Modifier.padding(start = 20.dp, top = 12.dp, bottom = 4.dp), style = Limon.type.small, color = Limon.colors.text2)
         list.forEach { m ->
@@ -90,6 +117,17 @@ fun ModelList(models: List<ModelInfo>, current: ModelRef?, onPick: (ModelRef) ->
                     if (m.kind == "image") { Spacer(Modifier.width(8.dp)); Tag("画图", color = Limon.colors.accent) }
                 }
                 if (on) LIcon(Lucide.Check, tint = Limon.colors.accent, size = 20.dp)
+            }
+        }
+    }
+    val efforts = models.firstOrNull { current != null && it.providerId == current.providerId && it.modelId == current.modelId }?.efforts.orEmpty()
+    if (onEffort != null && efforts.isNotEmpty()) {
+        Section(title = "思考等级") {
+            (listOf("") + efforts).forEachIndexed { i, e ->
+                if (i > 0) RowDivider()
+                ListRow(effortLabel(e), onClick = { onEffort(e) }, trailing = {
+                    if (effort == e) LIcon(Lucide.Check, tint = Limon.colors.accent, size = 20.dp)
+                })
             }
         }
     }
@@ -158,7 +196,7 @@ fun SessionSettings(app: AppModel, c: ChatController) {
         LText("MCP", Modifier.padding(start = 20.dp, top = 16.dp, bottom = 0.dp), style = Limon.type.sub, color = Limon.colors.text2)
         McpToggles(c)
         LText("模型", Modifier.padding(start = 20.dp, top = 16.dp), style = Limon.type.sub, color = Limon.colors.text2)
-        ModelList(models.filter { it.kind == "chat" || it.kind == "image" }, c.model) { c.setModel(it) }
+        ModelList(models.filter { it.kind == "chat" || it.kind == "image" }, c.model, { c.setModel(it) }, c.reasoningEffort, { c.setReasoningEffort(it) })
         Section(title = "权限档位", info = "完全信任：不弹确认；危险操作需确认：删除、结束进程等先确认；只读：只能查看。实际不会高于 Worker 的权限上限") {
             Permission.entries.forEachIndexed { i, p ->
                 if (i > 0) RowDivider(48.dp)

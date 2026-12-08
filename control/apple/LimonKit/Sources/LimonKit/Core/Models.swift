@@ -37,6 +37,8 @@ public struct Me: Codable, Equatable {
     public var webSearchAvailable: Bool?
     /// 这台设备的令牌上记的内置浏览器开关（PUT /api/me/browser）
     public var browser: Bool?
+    /// 这台设备的令牌上记的定位开关（PUT /api/me/location）
+    public var location: Bool?
 }
 
 public struct LoginResult: Codable {
@@ -86,9 +88,29 @@ public struct ModelInfo: Codable, Identifiable, Equatable {
     public var context: Int64
     public var reasoning: Bool?
     public var kind: String?
+    /// 可调的思考等级（模型自己的档位名，由低到高）；空 = 不能调
+    public var efforts: [String]?
     public var id: String { providerId + "/" + modelId }
     public var ref: ModelRef { ModelRef(providerId: providerId, modelId: modelId) }
     public var isImage: Bool { kind == "image" }
+    public var effortList: [String] { efforts ?? [] }
+}
+
+/// 思考等级档位的中文名（空 = 模型默认）。
+public enum Effort {
+    public static func label(_ e: String) -> String {
+        switch e {
+        case "": return "模型默认"
+        case "none": return "关闭"
+        case "minimal": return "最少"
+        case "low": return "低"
+        case "medium": return "中"
+        case "high": return "高"
+        case "xhigh": return "很高"
+        case "max": return "最高"
+        default: return e
+        }
+    }
 }
 
 public enum Permission: String, Codable, CaseIterable, Identifiable {
@@ -247,6 +269,8 @@ public struct Session: Codable, Identifiable, Equatable {
     public var contributeMemory: Bool?
     /// 联网搜索开关（老服务器没有这个字段时当作打开）
     public var webSearch: Bool?
+    /// 思考等级（空 / 没有 = 模型默认）
+    public var reasoningEffort: String?
 }
 
 public struct AttachmentInfo: Codable, Equatable, Identifiable {

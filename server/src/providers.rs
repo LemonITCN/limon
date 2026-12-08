@@ -34,6 +34,7 @@ pub struct FetchedModel {
     pub vision: bool,
     pub context: i64,
     pub reasoning: bool,
+    pub efforts: Vec<String>,
     pub supported: bool,
     pub mtype: &'static str,
 }
@@ -46,11 +47,32 @@ fn guess_volc(id: &str) -> (bool, &'static str) {
     (vision, if image { "image" } else { "chat" })
 }
 
+/// OpenCode Go 模型列表的推理能力：`capabilities.reasoning.supported` 与可调档位 `effort`
+/// （如 ["low","high","max"]，按低到高排；只有一档的不算可调）。老格式只有顶层 `reasoning: true`。
+pub fn reasoning_caps(m: &Value) -> (bool, Vec<String>) {
+    let caps = m.pointer("/capabilities/reasoning");
+    let supported = caps.and_then(|c| c.get("supported")).and_then(|x| x.as_bool()).or_else(|| m.get("reasoning").and_then(|x| x.as_bool())).unwrap_or(false);
+    let mut efforts: Vec<String> = caps.and_then(|c| c.get("effort")).and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).map(|s| s.to_string()).collect()).unwrap_or_default();
+    efforts.sort_by_key(|e| effort_rank(e));
+    efforts.dedup();
+    if !supported || efforts.len() < 2 {
+        efforts.clear();
+    }
+    (supported, efforts)
+}
+
+/// 档位由低到高；不认识的名字排最后（保持原顺序）。
+pub fn effort_rank(e: &str) -> usize {
+    ["none", "minimal", "low", "medium", "high", "xhigh", "max"].iter().position(|x| *x == e).unwrap_or(99)
+}
+
 /// 拉模型列表。
 pub async fn fetch_models(st: &St, kind: &str, base_url: &str, key: &str) -> anyhow::Result<Vec<FetchedModel>> {
     match kind {
         "opencode_go" => {
-            let resp = st.http.get(OPENCODE_GO_MODELS).bearer_auth(key).header("x-opencode-session", "limon-models").timeout(std::time::Duration::from_secs(30)).send().await?;
+            // 端到端测试把模型列表指到本机假服务（scripts/e2e.py）
+            let url = std::env::var("LIMON_TEST_OPENCODE_MODELS").unwrap_or_else(|_| OPENCODE_GO_MODELS.to_string());
+            let resp = st.http.get(url).bearer_auth(key).header("x-opencode-session", "limon-models").timeout(std::time::Duration::from_secs(30)).send().await?;
             let status = resp.status();
             let text = resp.text().await?;
             anyhow::ensure!(status.is_success(), "OpenCode 返回 {status}：{}", text.chars().take(300).collect::<String>());
@@ -66,8 +88,8 @@ pub async fn fetch_models(st: &St, kind: &str, base_url: &str, key: &str) -> any
                 let input = m.pointer("/modalities/input").and_then(|x| x.as_array()).cloned().unwrap_or_default();
                 let vision = input.iter().any(|x| x.as_str().map(|s| s.starts_with("image")).unwrap_or(false));
                 let context = m.pointer("/limit/context").or_else(|| m.get("context_length")).or_else(|| m.get("context_window")).and_then(|x| x.as_i64()).unwrap_or(128_000);
-                let reasoning = m.get("reasoning").and_then(|x| x.as_bool()).unwrap_or(false);
-                out.push(FetchedModel { id: id.to_string(), name, supported: !base_url.is_empty(), base_url, vision, context, reasoning, mtype: "chat" });
+                let (reasoning, efforts) = reasoning_caps(&m);
+                out.push(FetchedModel { id: id.to_string(), name, supported: !base_url.is_empty(), base_url, vision, context, reasoning, efforts, mtype: "chat" });
             }
             Ok(out)
         }
@@ -83,7 +105,7 @@ pub async fn fetch_models(st: &St, kind: &str, base_url: &str, key: &str) -> any
             for m in arr {
                 let Some(id) = m.get("id").and_then(|x| x.as_str()) else { continue };
                 let (vision, mtype) = guess_volc(id);
-                out.push(FetchedModel { id: id.to_string(), name: id.to_string(), base_url: base.to_string(), vision, context: 128_000, reasoning: false, supported: true, mtype });
+                out.push(FetchedModel { id: id.to_string(), name: id.to_string(), base_url: base.to_string(), vision, context: 128_000, reasoning: false, efforts: vec![], supported: true, mtype });
             }
             Ok(out)
         }
@@ -115,15 +137,15 @@ pub async fn refresh(st: &St, provider_id: &str) -> ApiResult<usize> {
                     }
                     for (i, m) in models.iter().enumerate() {
                         tx.execute(
-                            "INSERT INTO provider_models(provider_id, model_id, name, base_url, vision, context, reasoning, supported, enabled, mtype, sort) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?10)
+                            "INSERT INTO provider_models(provider_id, model_id, name, base_url, vision, context, reasoning, supported, enabled, mtype, sort, efforts) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0,?9,?10,?11)
                              ON CONFLICT(provider_id, model_id) DO UPDATE SET name = CASE WHEN provider_models.manual = 1 THEN provider_models.name ELSE excluded.name END,
                                base_url = excluded.base_url, supported = excluded.supported, sort = excluded.sort,
                                vision = CASE WHEN provider_models.manual = 1 OR provider_models.manual_edit = 1 THEN provider_models.vision ELSE excluded.vision END,
                                context = CASE WHEN provider_models.manual = 1 OR provider_models.manual_edit = 1 THEN provider_models.context ELSE excluded.context END,
-                               reasoning = excluded.reasoning,
+                               reasoning = excluded.reasoning, efforts = excluded.efforts,
                                mtype = CASE WHEN provider_models.manual = 1 OR provider_models.manual_edit = 1 THEN provider_models.mtype ELSE excluded.mtype END,
                                enabled = CASE WHEN excluded.supported = 0 THEN 0 ELSE provider_models.enabled END",
-                            params![pid, m.id, m.name, m.base_url, m.vision as i64, m.context, m.reasoning as i64, m.supported as i64, m.mtype, i as i64],
+                            params![pid, m.id, m.name, m.base_url, m.vision as i64, m.context, m.reasoning as i64, m.supported as i64, m.mtype, i as i64, serde_json::to_string(&m.efforts).unwrap_or_default()],
                         )?;
                     }
                     tx.execute("UPDATE providers SET refreshed_at = ?1, refresh_error = '' WHERE id = ?2", params![now, pid])?;
@@ -141,10 +163,10 @@ pub async fn refresh(st: &St, provider_id: &str) -> ApiResult<usize> {
     }
 }
 
-const MODEL_SELECT: &str = "SELECT p.id, p.name, m.model_id, m.name, m.vision, m.context, m.reasoning, m.mtype FROM provider_models m JOIN providers p ON p.id = m.provider_id";
+const MODEL_SELECT: &str = "SELECT p.id, p.name, m.model_id, m.name, m.vision, m.context, m.reasoning, m.mtype, m.efforts FROM provider_models m JOIN providers p ON p.id = m.provider_id";
 
 fn model_row(r: &r2d2_sqlite::rusqlite::Row) -> r2d2_sqlite::rusqlite::Result<ModelInfo> {
-    Ok(ModelInfo { provider_id: r.get(0)?, provider_name: r.get(1)?, model_id: r.get(2)?, name: r.get(3)?, vision: r.get::<_, i64>(4)? != 0, context: r.get(5)?, reasoning: r.get::<_, i64>(6)? != 0, kind: r.get(7)? })
+    Ok(ModelInfo { provider_id: r.get(0)?, provider_name: r.get(1)?, model_id: r.get(2)?, name: r.get(3)?, vision: r.get::<_, i64>(4)? != 0, context: r.get(5)?, reasoning: r.get::<_, i64>(6)? != 0, kind: r.get(7)?, efforts: serde_json::from_str(&r.get::<_, String>(8)?).unwrap_or_default() })
 }
 
 /// 用户可用的模型（启用的模型 ∩ 用户授权）。
@@ -232,6 +254,7 @@ pub async fn test_model(st: &St, m: &ModelRef) -> ApiResult<serde_json::Value> {
         headers: if t.kind == "opencode_go" { vec![("x-opencode-session".into(), "limon-model-test".into())] } else { vec![] },
         max_tokens: Some(64),
         reasoning: false,
+        effort: None,
     };
     let started = std::time::Instant::now();
     let r = tokio::time::timeout(std::time::Duration::from_secs(60), limon_llm::chat_stream(&st.http, &req, &limon_llm::tokio_util_cancel::Token::default(), |_| {})).await;
@@ -275,4 +298,26 @@ pub async fn generate_image(st: &St, t: &CallTarget, prompt: &str, size: &str, r
     }
     anyhow::ensure!(!out.is_empty(), "画图模型没有返回图片");
     Ok(out)
+}
+
+#[cfg(test)]
+mod effort_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reasoning_caps_from_opencode_list() {
+        let m = json!({"capabilities": {"reasoning": {"supported": true, "effort": ["max", "low", "high"]}}});
+        assert_eq!(reasoning_caps(&m), (true, vec!["low".to_string(), "high".into(), "max".into()]));
+        // 只有一档 = 不能调
+        let m = json!({"capabilities": {"reasoning": {"supported": true, "effort": ["max"]}}});
+        assert_eq!(reasoning_caps(&m), (true, vec![]));
+        // 只能开关、没有档位
+        let m = json!({"capabilities": {"reasoning": {"supported": true, "toggle": true}}});
+        assert_eq!(reasoning_caps(&m), (true, vec![]));
+        let m = json!({"capabilities": {"reasoning": {"supported": false, "effort": ["low", "high"]}}});
+        assert_eq!(reasoning_caps(&m), (false, vec![]));
+        // 老格式
+        assert_eq!(reasoning_caps(&json!({"reasoning": true})), (true, vec![]));
+    }
 }

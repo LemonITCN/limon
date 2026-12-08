@@ -112,24 +112,21 @@ export struct SessionRow {
         Text(formatTime(this.s.updated_at)).fontSize(Type.small).fontColor(theme.c.text3)
       }
       .width('100%')
-      Row({ space: 4 }) {
-        ForEach(this.workerTags().slice(0, 2), (w: WorkerInfo) => {
-          Row({ space: 2 }) {
-            Icon({ d: osIcon(w.os), iconSize: 12, color: theme.c.text2 })
-            Text(shortName(w.name)).fontSize(Type.small).fontColor(theme.c.text2).maxLines(1)
+      // 引用的 worker 小标签在标题下方；没有引用时不占这一行
+      if (this.workerTags().length > 0 || this.s.workers.length > 2) {
+        Row({ space: 4 }) {
+          ForEach(this.workerTags().slice(0, 2), (w: WorkerInfo) => {
+            Row({ space: 2 }) {
+              Icon({ d: osIcon(w.os), iconSize: 12, color: theme.c.text2 })
+              Text(shortName(w.name)).fontSize(Type.small).fontColor(theme.c.text2).maxLines(1)
+            }
+          }, (w: WorkerInfo) => w.id)
+          if (this.s.workers.length > 2) {
+            Text('+' + (this.s.workers.length - 2)).fontSize(Type.small).fontColor(theme.c.text2)
           }
-        }, (w: WorkerInfo) => w.id)
-        if (this.s.workers.length > 2) {
-          Text('+' + (this.s.workers.length - 2)).fontSize(Type.small).fontColor(theme.c.text2)
         }
-        Text(this.s.last_message_preview)
-          .fontSize(Type.sub)
-          .fontColor(theme.c.text2)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
+        .width('100%')
       }
-      .width('100%')
     }
     .width('100%')
     .padding({ left: this.dense ? 12 : Metrics.margin, right: this.dense ? 12 : Metrics.margin, top: 10, bottom: 10 })

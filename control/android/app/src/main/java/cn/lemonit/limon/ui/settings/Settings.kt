@@ -115,6 +115,8 @@ fun SettingsScreen(app: AppModel, nav: Navigator) {
                 RowDivider(48.dp)
                 ListRow("内置浏览器", icon = Lucide.Globe, value = if (settings.browserEnabled) "已开启" else "已关闭", chevron = true, onClick = { nav.push(Route.BrowserSettings) })
                 RowDivider(48.dp)
+                SwitchRow("允许 AI 获取位置", settings.locationEnabled, { on -> app.store.update { it.copy(locationEnabled = on) } }, icon = Lucide.Map)
+                RowDivider(48.dp)
                 ListRow("已保存的网站密码", icon = Lucide.KeyRound, chevron = true, onClick = { nav.push(Route.SavedPasswords) })
                 RowDivider(48.dp)
                 ListRow("关于", icon = Lucide.Info, chevron = true, onClick = { nav.push(Route.About) }, trailing = {

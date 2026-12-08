@@ -120,6 +120,8 @@ export class AppModel {
   private toastSeq: number = 0;
   private wasConnected: boolean = false;
   browserHook: BrowserHook | null = null;
+  /** 定位（location/LocationModel.ets）：location_call / location_cancel，回调形状同内置浏览器 */
+  locationHook: BrowserHook | null = null;
 
   // ---------------- 布局 ----------------
 
@@ -304,6 +306,9 @@ export class AppModel {
     if (this.browserHook !== null) {
       this.browserHook.onConnected();
     }
+    if (this.locationHook !== null) {
+      this.locationHook.onConnected();
+    }
     if (prefs.systemNotify) {
       Notifier.requestPermission();
     }
@@ -374,6 +379,9 @@ export class AppModel {
     }
     if (this.browserHook !== null) {
       this.browserHook.onSignedOut();
+    }
+    if (this.locationHook !== null) {
+      this.locationHook.onSignedOut();
     }
     this.me = null;
     this.sessions = [];
@@ -628,6 +636,9 @@ export class AppModel {
       if (this.browserHook !== null) {
         this.browserHook.onConnected();
       }
+      if (this.locationHook !== null) {
+        this.locationHook.onConnected();
+      }
     }
   }
 
@@ -679,6 +690,12 @@ export class AppModel {
       case 'browser_cancel':
         if (this.browserHook !== null) {
           this.browserHook.onMessage(m.type, json);
+        }
+        break;
+      case 'location_call':
+      case 'location_cancel':
+        if (this.locationHook !== null) {
+          this.locationHook.onMessage(m.type, json);
         }
         break;
       default:

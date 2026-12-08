@@ -85,6 +85,26 @@ internal static class Fmt
         _ => "完全信任",
     };
 
+    /// <summary>模型可调的思考等级（ModelInfo.efforts，由低到高）；老服务器不带该字段时为空 = 不能调</summary>
+    public static List<string> Efforts(JObj? model) => model?.Strs("efforts") ?? new List<string>();
+
+    /// <summary>换模型后当前思考等级不在新模型的档位里就清成空（模型默认）</summary>
+    public static string ClampEffort(string effort, List<string> efforts) => effort.Length > 0 && efforts.Contains(effort) ? effort : "";
+
+    /// <summary>思考等级中文名；空 = 模型默认，不认识的原样显示</summary>
+    public static string EffortLabel(string e) => e switch
+    {
+        "" => "模型默认",
+        "none" => "关闭",
+        "minimal" => "最少",
+        "low" => "低",
+        "medium" => "中",
+        "high" => "高",
+        "xhigh" => "很高",
+        "max" => "最高",
+        _ => e,
+    };
+
     public static string PermissionIcon(string p) => p switch
     {
         "readonly" => "eye",

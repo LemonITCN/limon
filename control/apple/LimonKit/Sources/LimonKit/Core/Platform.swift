@@ -6,6 +6,7 @@ import AppKit
 public typealias PlatformImage = NSImage
 #else
 import UIKit
+import Photos
 public typealias PlatformImage = UIImage
 #endif
 
@@ -44,6 +45,34 @@ enum Platform {
         let url = dir.appendingPathComponent(name.isEmpty ? "文件" : name)
         try? data.write(to: url)
         share([url])
+        #endif
+    }
+
+    /// 保存网页生成的图片（查看器里的 SVG、流程图 PNG）：桌面弹保存对话框，手机存相册（没有权限或失败时走系统分享）。
+    /// 返回要显示的提示文字，没保存（取消、走了分享）时返回 nil。
+    static func saveImage(data: Data, name: String) async -> String? {
+        let name = name.isEmpty ? "图片.png" : name
+        #if os(macOS)
+        let p = NSSavePanel()
+        p.nameFieldStringValue = name
+        p.canCreateDirectories = true
+        guard p.runModal() == .OK, let url = p.url else { return nil }
+        do { try data.write(to: url) } catch { return "保存失败" }
+        return "已保存"
+        #else
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        if status == .authorized || status == .limited {
+            let ok: Bool = await withCheckedContinuation { c in
+                PHPhotoLibrary.shared().performChanges({
+                    let opt = PHAssetResourceCreationOptions()
+                    opt.originalFilename = name
+                    PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: opt)
+                }, completionHandler: { ok, _ in c.resume(returning: ok) })
+            }
+            if ok { return "已保存到相册" }
+        }
+        save(data: data, name: name)
+        return nil
         #endif
     }
 

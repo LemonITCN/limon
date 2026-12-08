@@ -147,7 +147,7 @@ function onDrop(e: DragEvent) {
       <div class="spacer" />
 
       <template v-if="!ui.narrow">
-        <ModelPicker :model="s.model" @select="ctl.setModel" />
+        <ModelPicker :model="s.model" :effort="s.reasoningEffort" @select="ctl.setModel" @effort="ctl.setReasoningEffort" />
         <template v-if="ctl.computerAllowed.value">
           <span v-for="w in workerChips" :key="w.id" class="wchip" :class="{ off: !w.online }" :title="w.online ? w.name : w.name + '（离线）'">
             <Monitor :size="13" />

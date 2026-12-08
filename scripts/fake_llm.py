@@ -2,6 +2,7 @@
 """端到端测试用的假大模型服务（OpenAI 兼容）。按固定剧本回复，不联网。
 
 - GET  /models                    两个模型：fake-chat（对话）、fake-seedream（画图）
+- GET  /zen/go/v1/models          OpenCode Go 格式：fake-think（档位 low/high/max）、fake-fixed（只有一档，不可调）
 - POST /chat/completions          流式：
     * 没有工具（起标题、压缩）       → 回一句话
     * 最后一条是用户消息且有 worker 工具 → 调用 run_command（worker 取工具定义里的第一个名字）
@@ -50,7 +51,18 @@ class H(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path.endswith("/models"):
+        if self.path.endswith("/zen/go/v1/models"):
+            base = f"http://127.0.0.1:{self.server.server_address[1]}"
+            api = {"chat-completions": {"base_url": base}}
+            body = json.dumps({"data": [
+                {"id": "fake-think", "name": "Fake Think", "api": api, "capabilities": {"reasoning": {"supported": True, "effort": ["max", "low", "high"]}}},
+                {"id": "fake-fixed", "name": "Fake Fixed", "api": api, "capabilities": {"reasoning": {"supported": True, "effort": ["max"]}}},
+            ]}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path.endswith("/models"):
             body = json.dumps({"data": [{"id": "fake-chat"}, {"id": "fake-seedream"}]}).encode()
             self.send_response(200)
             self.send_header("content-type", "application/json")
@@ -78,6 +90,12 @@ class H(BaseHTTPRequestHandler):
                 body = msgs[-1].get("content", "")
                 ops = [{"op": "add", "type": "user", "title": "住在杭州", "content": "用户说自己住在杭州"}] if "我住在杭州" in body else []
                 return sse(self, text_chunks(json.dumps({"ops": ops}, ensure_ascii=False)))
+            # 起标题（scripts/e2e_title.py）：只打了招呼时回「待定」，说了要做什么再起
+            body = msgs[-1].get("content", "") if msgs else ""
+            if "给对话起" in sysmsg + body and "标题测试" in body:
+                if "杭州" in body.split("只输出：待定", 1)[-1]:
+                    return sse(self, text_chunks("杭州周末天气与出行建议"))
+                return sse(self, text_chunks("待定"))
             return sse(self, text_chunks("测试会话"))
         system = msgs[0].get("content", "") if msgs and msgs[0].get("role") == "system" else ""
         if last.get("role") == "tool":
@@ -93,6 +111,9 @@ class H(BaseHTTPRequestHandler):
             content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
         content = content or ""
         names = {t["function"]["name"]: t for t in tools}
+        # 思考等级：把请求里的推理参数原样报回去
+        if "思考等级" in content:
+            return sse(self, text_chunks("EFFORT:" + json.dumps({k: req[k] for k in ("reasoning_effort", "reasoning", "thinking") if k in req}, sort_keys=True)))
         # 交互组件（docs/ui-components.md）
         if "[这是用户对组件" in content:
             return sse(self, text_chunks("UI-ANSWER:" + content.split("结构化结果：", 1)[1].rstrip("]")))
@@ -104,6 +125,9 @@ class H(BaseHTTPRequestHandler):
             return sse(self, tool_chunks("show_ui", {"component": {"type": "steps", "key": "deploy", "steps": [{"title": "构建", "status": "done"}, {"title": "上线", "status": "active"}]}}))
         if "坏组件" in content and "show_ui" in names:
             return sse(self, tool_chunks("show_ui", {"component": {"type": "chart", "kind": "bar", "x": ["1月", "2月"], "series": [{"name": "营收", "data": [1]}]}}))
+        # 定位（scripts/e2e_location.py）
+        if "定位一下" in content and "get_location" in names:
+            return sse(self, tool_chunks("get_location", {"precision": "precise" if "精确" in content else "city"}))
         # 联网（scripts/e2e_search.py）
         if "列工具" in content:
             return sse(self, text_chunks("TOOLS:" + ",".join(sorted(names)) + " PROMPT:" + ("搜索" if "web_search 搜索" in system else "无")))

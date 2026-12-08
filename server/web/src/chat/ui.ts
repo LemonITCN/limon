@@ -18,7 +18,6 @@ export const ui = reactive({
   drawer: false,
   sideCollapsed: readCollapsed(),
   rename: { open: false, id: '', title: '' },
-  viewer: { open: false, id: '', name: '' },
 })
 
 window.addEventListener('resize', () => {

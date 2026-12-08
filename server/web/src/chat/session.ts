@@ -51,6 +51,8 @@ export function createSessionCtl() {
     contributeMemory: true,
     /** 联网搜索（新会话默认打开） */
     webSearch: true,
+    /** 思考等级（空 = 模型默认） */
+    reasoningEffort: '',
     busy: false,
     queued: 0,
     sending: false,
@@ -123,9 +125,24 @@ export function createSessionCtl() {
       case 'needImage':
         loadImage(String(m.id), !!m.thumb)
         break
-      case 'openImage':
-        ui.viewer = { open: true, id: String(m.id), name: String(m.name || '') }
+      case 'needMedia':
+        loadMedia(String(m.id))
         break
+      case 'saveImage': {
+        // 查看器里保存网页生成的图片（SVG、流程图转成的 PNG）
+        const bin = atob(String(m.data ?? ''))
+        const buf = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i)
+        const url = URL.createObjectURL(new Blob([buf], { type: String(m.mime || 'image/png') }))
+        const a = document.createElement('a')
+        a.href = url
+        a.download = String(m.name || '图片.png')
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 10000)
+        break
+      }
       case 'confirm':
         if (s.session) api.confirm(s.session.id, String(m.id), !!m.approve, typeof m.choice === 'string' && m.choice ? m.choice : undefined).catch(() => undefined)
         break
@@ -181,6 +198,25 @@ export function createSessionCtl() {
     }
   }
 
+  /** 查看器要播放的视频（docs/renderer.md needMedia）：整个下载后分块送给渲染器，不缓存 */
+  async function loadMedia(id: string) {
+    try {
+      const r = await fetch(api.attachmentUrl(id), { credentials: 'same-origin' })
+      if (!r.ok) throw new Error(r.status === 404 ? '视频已被删除' : `下载失败（${r.status}）`)
+      const data = new Uint8Array(await r.arrayBuffer())
+      const CHUNK = 1 << 20
+      for (let off = 0; off < data.length; off += CHUNK) {
+        const part = data.subarray(off, off + CHUNK)
+        let bin = ''
+        for (let i = 0; i < part.length; i += 0x8000) bin += String.fromCharCode(...part.subarray(i, i + 0x8000))
+        bridge.call('mediaChunk', id, btoa(bin), off + CHUNK >= data.length)
+      }
+      if (!data.length) bridge.call('mediaChunk', id, '', true)
+    } catch (e) {
+      bridge.call('mediaFailed', id, e instanceof Error && e.message ? e.message : '视频加载失败')
+    }
+  }
+
   async function loadImage(id: string, thumb: boolean) {
     const key = id + (thumb ? ':t' : '')
     const have = imageCache.get(key)
@@ -227,6 +263,7 @@ export function createSessionCtl() {
     s.useMemory = x.use_memory
     s.contributeMemory = x.contribute_memory
     s.webSearch = x.web_search !== false
+    s.reasoningEffort = x.reasoning_effort ?? ''
     pushAssistant()
   }
 
@@ -253,6 +290,7 @@ export function createSessionCtl() {
     s.useMemory = true
     s.contributeMemory = true
     s.webSearch = true
+    s.reasoningEffort = ''
     resetComposer()
     selectAgent(agentId ? (agentOf(agentId) ?? null) : null)
     bridge.call('clear')
@@ -439,6 +477,7 @@ export function createSessionCtl() {
         const body: api.NewSession = { model, permission: s.permission, workers: computerAllowed.value ? s.workers : [], use_memory: s.useMemory, contribute_memory: s.contributeMemory, web_search: s.webSearch }
         if (s.disabledMcp.length) body.disabled_mcp = s.disabledMcp
         if (s.agentId) body.agent_id = s.agentId
+        if (s.reasoningEffort && modelInfo(model)?.efforts?.includes(s.reasoningEffort)) body.reasoning_effort = s.reasoningEffort
         const x = await api.createSession(body)
         s.session = x
         apply(x)
@@ -573,6 +612,8 @@ export function createSessionCtl() {
 
   function setModel(m: api.ModelRef) {
     s.model = m
+    // 新模型没有当前这一档就回到模型默认（已有会话由服务器清，返回后刷新）
+    if (!s.session && !modelInfo(m)?.efforts?.includes(s.reasoningEffort)) s.reasoningEffort = ''
     patch({ model: m })
     chatPrefs.lastModel = m
     savePrefs()
@@ -600,6 +641,11 @@ export function createSessionCtl() {
   function setWebSearch(v: boolean) {
     s.webSearch = v
     patch({ web_search: v })
+  }
+
+  function setReasoningEffort(v: string) {
+    s.reasoningEffort = v
+    patch({ reasoning_effort: v })
   }
 
   function setIncognito(v: boolean) {
@@ -691,6 +737,7 @@ export function createSessionCtl() {
     setWorkers,
     toggleWorker,
     setModel,
+    setReasoningEffort,
     setPermission,
     setUseMemory,
     setWebSearch,

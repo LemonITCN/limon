@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
-pub const SESSION_COLS: &str = "id, title, provider_id, model_id, permission, workers, disabled_mcp, status, source, task_id, pinned, created_at, updated_at, preview, user_id, agent_id, use_memory, contribute_memory, web_search";
+pub const SESSION_COLS: &str = "id, title, provider_id, model_id, permission, workers, disabled_mcp, status, source, task_id, pinned, created_at, updated_at, preview, user_id, agent_id, use_memory, contribute_memory, web_search, reasoning_effort";
 
 pub fn session_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<Session> {
     Ok(Session {
@@ -32,6 +32,7 @@ pub fn session_from_row(r: &Row) -> r2d2_sqlite::rusqlite::Result<Session> {
         use_memory: r.get::<_, i64>(16)? != 0,
         contribute_memory: r.get::<_, i64>(17)? != 0,
         web_search: r.get::<_, i64>(18)? != 0,
+        reasoning_effort: r.get(19)?,
     })
 }
 
@@ -293,8 +294,11 @@ pub async fn switch_model(st: &St, s: &Session, m: &ModelRef) -> ApiResult<()> {
     if &s.model == m {
         return Ok(());
     }
+    // 新模型没有当前这一档思考等级时回到模型默认
+    let keep = !s.reasoning_effort.is_empty() && crate::providers::model_info(st, m).await.map(|i| i.efforts.contains(&s.reasoning_effort)).unwrap_or(false);
+    let effort = if keep { s.reasoning_effort.clone() } else { String::new() };
     let (sid, p, mo) = (s.id.clone(), m.provider_id.clone(), m.model_id.clone());
-    st.db.call(move |c| c.execute("UPDATE sessions SET provider_id = ?1, model_id = ?2 WHERE id = ?3", params![p, mo, sid])).await?;
+    st.db.call(move |c| c.execute("UPDATE sessions SET provider_id = ?1, model_id = ?2, reasoning_effort = ?3 WHERE id = ?4", params![p, mo, effort, sid])).await?;
     let name = crate::providers::model_name(st, m).await;
     notice(st, &s.id, &format!("已切换模型为 {name}")).await;
     Ok(())

@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { cameraPicker } from '@kit.CameraKit';
-import { picker, fileIo } from '@kit.CoreFileKit';
+import { picker, fileIo, fileUri } from '@kit.CoreFileKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 
 /** 选附件、读写文件、剪贴板（系统选择器，不需要存储与相机权限）。 */
@@ -71,6 +71,53 @@ export async function saveBytes(context: common.Context, name: string, data: Uin
     fileIo.closeSync(f);
   }
   return true;
+}
+
+/**
+ * 把图片存进相册：系统弹框让用户确认（showAssetsCreationDialog，不需要申请受限权限）。
+ * 返回 true 已保存、false 用户取消；接口不可用或出错时抛出，调用方改走保存对话框。
+ */
+export async function saveImageToAlbum(context: common.UIAbilityContext, name: string, mime: string, data: Uint8Array): Promise<boolean> {
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.substring(0, dot) : (name.length > 0 ? name : 'image');
+  let ext = dot > 0 ? name.substring(dot + 1).toLowerCase() : '';
+  if (ext.length === 0) {
+    ext = mime === 'image/jpeg' ? 'jpg' : (mime.startsWith('image/') ? mime.substring(6) : 'png');
+  }
+  const path = context.cacheDir + '/save-' + Date.now().toString() + '.' + ext;
+  const tmp = fileIo.openSync(path, fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+  try {
+    fileIo.writeSync(tmp.fd, data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+  } finally {
+    fileIo.closeSync(tmp);
+  }
+  try {
+    const helper = photoAccessHelper.getPhotoAccessHelper(context);
+    const cfg: photoAccessHelper.PhotoCreationConfig = {
+      title: base,
+      fileNameExtension: ext,
+      photoType: photoAccessHelper.PhotoType.IMAGE
+    };
+    const dest = await helper.showAssetsCreationDialog([fileUri.getUriFromPath(path)], [cfg]);
+    if (dest.length === 0) {
+      return false;
+    }
+    const src = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+    const dst = fileIo.openSync(dest[0], fileIo.OpenMode.WRITE_ONLY);
+    try {
+      fileIo.copyFileSync(src.fd, dst.fd);
+    } finally {
+      fileIo.closeSync(src);
+      fileIo.closeSync(dst);
+    }
+    return true;
+  } finally {
+    try {
+      fileIo.unlinkSync(path);
+    } catch (e) {
+      // 临时文件删不掉不影响
+    }
+  }
 }
 
 export function fileNameOf(uri: string): string {

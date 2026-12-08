@@ -23,6 +23,7 @@ import { leadingIcon } from '../main/Nav';
 import { AgentListSection, InstructionsSection, MemorySection, SkillListSection } from './PlatformViews';
 import { BrowserSettingsPage, SavedCredentialsPage } from './BrowserSettings';
 import { browser } from '../../browser/BrowserModel';
+import { locator } from '../../location/LocationModel';
 
 function sub(page: string): void {
   app.push(new Route('settingsPage', '', page));
@@ -107,6 +108,7 @@ export struct SettingsHomePage {
         Card() {
           NavRow({ title: 'MCP 插件', icon: Lucide.puzzle, onTap: () => sub('mcp') })
           NavRow({ title: '内置浏览器', icon: Lucide.globe, value: browser.enabled ? '开' : '关', onTap: () => sub('browser') })
+          ToggleRow({ title: '允许 AI 获取位置', icon: Lucide.mapPin, isOn: locator.enabled, onToggle: (v: boolean) => { locator.setEnabled(v); } })
           NavRow({ title: '通知', icon: Lucide.bell, onTap: () => sub('notify') })
           NavRow({ title: '外观', icon: Lucide.sunMoon, value: theme.mode === 'light' ? '浅色' : (theme.mode === 'dark' ? '深色' : '跟随系统'), onTap: () => sub('appearance') })
           NavRow({ title: '关于', icon: Lucide.info, divider: false, onTap: () => sub('about') })

@@ -77,6 +77,9 @@ internal sealed class Settings
     /// <summary>内置浏览器开关（本机，默认打开；改了要报给服务器 PUT /api/me/browser）</summary>
     public bool BrowserEnabled { get => data.Bool("browser_enabled", true); set { data["browser_enabled"] = value; Save(); } }
 
+    /// <summary>允许 AI 获取位置（本机，默认打开；改了要报给服务器 PUT /api/me/location，docs/location.md）</summary>
+    public bool LocationEnabled { get => data.Bool("location_enabled", true); set { data["location_enabled"] = value; Save(); } }
+
     /// <summary>浏览器面板宽度</summary>
     public double BrowserWidth { get => data.Num("browser_width", 560); set { data["browser_width"] = value; Save(); } }
 

@@ -60,6 +60,8 @@ export interface ModelInfo {
   context: number
   reasoning: boolean
   kind: 'chat' | 'image'
+  /** 可调的思考等级（模型自己的档位名，由低到高）；空 / 没有 = 不能调 */
+  efforts?: string[]
 }
 
 export interface WorkerInfo {
@@ -126,6 +128,8 @@ export interface Session {
   use_memory: boolean
   contribute_memory: boolean
   web_search: boolean
+  /** 思考等级（空 = 模型默认） */
+  reasoning_effort?: string
   title: string
   model: ModelRef
   permission: Permission
@@ -376,12 +380,13 @@ export interface NewSession {
   use_memory?: boolean
   contribute_memory?: boolean
   web_search?: boolean
+  reasoning_effort?: string
 }
 
 export const sessions = (before?: number, limit = 50) => get<Session[]>('/sessions', { before, limit })
 export const createSession = (b: NewSession) => post<Session>('/sessions', b)
 export const getSession = (id: string) => get<Session>('/sessions/' + id)
-export const patchSession = (id: string, b: Partial<Pick<Session, 'title' | 'model' | 'permission' | 'pinned' | 'workers' | 'disabled_mcp' | 'use_memory' | 'contribute_memory' | 'web_search'>>) =>
+export const patchSession = (id: string, b: Partial<Pick<Session, 'title' | 'model' | 'permission' | 'pinned' | 'workers' | 'disabled_mcp' | 'use_memory' | 'contribute_memory' | 'web_search' | 'reasoning_effort'>>) =>
   request<Session>('PATCH', '/sessions/' + id, { body: b })
 export const deleteSession = (id: string) => del('/sessions/' + id)
 export const sessionMcp = (id: string) => get<SessionMcp[]>(`/sessions/${id}/mcp`)

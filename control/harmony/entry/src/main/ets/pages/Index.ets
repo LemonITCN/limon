@@ -6,11 +6,10 @@ import { PromptHost } from '../components/Dialogs';
 import { LoginView } from '../views/auth/LoginView';
 import { UnlockView, ChangePasswordView } from '../views/auth/UnlockView';
 import { MainView } from '../views/main/MainView';
-import { ImageViewer, viewer } from '../views/session/ImageViewer';
 import { BrowserLayer } from '../browser/BrowserView';
 import { browser } from '../browser/BrowserModel';
 
-/** 应用根：登录 / 改密码 / 主界面切换，解锁遮罩、看图、输入对话框、提示条。 */
+/** 应用根：登录 / 改密码 / 主界面切换，解锁遮罩、输入对话框、提示条。 */
 @Entry
 @ComponentV2
 struct Index {
@@ -32,9 +31,6 @@ struct Index {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .backgroundColor(theme.c.bg)
-      }
-      if (viewer.current !== null) {
-        ImageViewer()
       }
       if (app.locked && app.phase === 'main') {
         UnlockView()
@@ -77,10 +73,6 @@ struct Index {
   onBackPress(): boolean | void {
     if (app.phase !== 'main' || app.locked) {
       return false;
-    }
-    if (viewer.current !== null) {
-      viewer.current = null;
-      return true;
     }
     if (browser.open) {
       browser.backOrClose();

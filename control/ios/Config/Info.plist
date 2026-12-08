@@ -36,6 +36,8 @@
 	<string>把对话里的图片保存到相册。</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>用 Face ID 解锁 Limon。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Limon 在你让 AI 回答与所在地有关的问题时获取你的位置</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

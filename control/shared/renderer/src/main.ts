@@ -8,6 +8,7 @@ import DOMPurify from 'dompurify'
 import 'katex/dist/katex.min.css'
 import './style.css'
 import { icon } from './icons'
+import { initViewer, markViewable, openFrom, onImage, mediaChunk, mediaFailed, VIDEO_INLINE_MAX } from './viewer'
 import { initUi, setCompact, uiSlot, beforeListRender, mountUis, uiAnswerFailed, fromUiMark, type UiBlock, type UiAnswerRef } from './ui'
 
 // ---------------- 类型 ----------------
@@ -83,7 +84,7 @@ md.renderer.rules.fence = (tokens, idx) => {
   if (lang === 'svg' || (lang === 'xml' && code.trim().startsWith('<svg'))) {
     const clean = DOMPurify.sanitize(code, { USE_PROFILES: { svg: true, svgFilters: true } })
     const url = 'data:image/svg+xml;base64,' + b64(clean)
-    return `<div class="block svg-block" data-code="${enc}"><div class="block-head"><span>SVG</span><span class="block-actions">${btn('toggle', '源码')}${btn('copy', '复制')}</span></div><div class="svg-out"><img src="${url}" alt="SVG"></div><pre class="src" hidden><code>${esc(code)}</code></pre></div>`
+    return `<div class="block svg-block" data-code="${enc}"><div class="block-head"><span>SVG</span><span class="block-actions">${btn('toggle', '源码')}${btn('copy', '复制')}</span></div><div class="svg-out"><img src="${url}" alt="SVG" data-view="img"></div><pre class="src" hidden><code>${esc(code)}</code></pre></div>`
   }
   if (lang === 'html') {
     return `<div class="block html-block" data-code="${enc}"><div class="block-head"><span>HTML 预览</span><span class="block-actions">${btn('toggle', '源码')}${btn('copy', '复制')}</span></div><div class="html-out"></div><pre class="src" hidden><code class="hljs">${hl(code, 'html')}</code></pre></div>`
@@ -142,7 +143,7 @@ function enhance(root: HTMLElement) {
       }
       const mermaid = await mermaidReady
       const { svg } = await mermaid.render('m' + Math.random().toString(36).slice(2), code)
-      out.innerHTML = `<img src="data:image/svg+xml;base64,${b64(svg)}" alt="流程图">`
+      out.innerHTML = `<img src="data:image/svg+xml;base64,${b64(svg)}" alt="流程图" data-view="img">`
     } catch (e) {
       out.innerHTML = `<div class="err">流程图语法有误，显示源码</div>`
       el.querySelector('.src')?.removeAttribute('hidden')
@@ -159,6 +160,7 @@ function enhance(root: HTMLElement) {
     el.querySelector('.html-out')!.appendChild(f)
   })
   root.querySelectorAll<HTMLImageElement>('img[data-att]:not([src])').forEach(img => needImage(img.dataset.att!, img.dataset.thumb === '1'))
+  markViewable(root)
 }
 
 /** requestAnimationFrame，窗口被遮挡（WebKit 暂停 rAF）时用定时器兜底。 */
@@ -244,7 +246,11 @@ function attachmentsHtml(list: Attachment[], large: boolean) {
   const parts = list.map(a => {
     if (a.mime.startsWith('image/')) {
       const thumb = large ? '0' : '1'
-      return `<button class="att-img${large ? ' large' : ''}" data-act="openImage" data-id="${a.id}" data-name="${esc(a.name)}"><img data-att="${a.id}" data-thumb="${thumb}" alt="${esc(a.name)}"></button>`
+      return `<button class="att-img${large ? ' large' : ''}" data-view="att" data-id="${a.id}" data-name="${esc(a.name)}"><img data-att="${a.id}" data-thumb="${thumb}" alt="${esc(a.name)}"></button>`
+    }
+    // 不太大的视频在对话里直接看（docs/renderer.md「查看器」），太大的仍是文件，下载后用系统播放器
+    if (a.mime.startsWith('video/') && a.size > 0 && a.size <= VIDEO_INLINE_MAX) {
+      return `<button class="att-video" data-view="video" data-id="${a.id}" data-name="${esc(a.name)}" data-mime="${esc(a.mime)}" data-size="${a.size}"><span class="play">${icon('play')}</span><span class="vmeta"><span class="att-name">${esc(a.name)}</span><span class="att-size">${fmtSize(a.size)}</span></span></button>`
     }
     return `<button class="att-file" data-act="download" data-id="${a.id}" data-name="${esc(a.name)}">${icon('file')}<span class="att-name">${esc(a.name)}</span><span class="att-size">${fmtSize(a.size)}</span></button>`
   })
@@ -615,6 +621,12 @@ document.addEventListener('click', ev => {
     if (/^https?:\/\//i.test(url)) post({ type: 'openLink', url })
     return
   }
+  const v = t.closest<HTMLElement>('[data-view]')
+  if (v) {
+    ev.preventDefault()
+    openFrom(v)
+    return
+  }
   const el = t.closest<HTMLElement>('[data-act]')
   if (!el) return
   const act = el.dataset.act!
@@ -685,9 +697,6 @@ document.addEventListener('click', ev => {
       renderTail()
       break
     }
-    case 'openImage':
-      post({ type: 'openImage', id, name: el.dataset.name || '' })
-      break
     case 'download':
       post({ type: 'download', id, name: el.dataset.name || '' })
       break
@@ -816,6 +825,15 @@ const api = {
     })
     state.images.set(id + ':t', dataUrl)
     state.images.set(id, dataUrl)
+    onImage(id, dataUrl)
+  },
+  /** 视频分块送达（回应 needMedia）：b64 是这一块的 base64，done 为真表示最后一块 */
+  mediaChunk(id: string, b64: string, done: boolean) {
+    mediaChunk(id, b64 || '', !!done)
+  },
+  /** 视频拿不到（回应 needMedia） */
+  mediaFailed(id: string, reason: string) {
+    mediaFailed(id, reason)
   },
   setPendingConfirm(c: ConfirmInfo | null) {
     state.confirms = c ? [{ info: c }] : []
@@ -862,6 +880,19 @@ function renderTailOnly() {
 }
 
 initUi({ post, renderMd, enhance })
+initViewer({
+  post,
+  image: id => state.images.get(id),
+  plainMermaid: async code => {
+    if (!mermaidReady) mermaidReady = import('mermaid').then(m => {
+      m.default.initialize({ startOnLoad: false, securityLevel: 'strict', theme: state.theme.dark ? 'dark' : 'default', fontFamily: 'inherit' })
+      return m.default
+    })
+    const mermaid = await mermaidReady
+    const { svg } = await mermaid.render('p' + Math.random().toString(36).slice(2), '%%{init: {"htmlLabels": false, "flowchart": {"htmlLabels": false}}}%%\n' + code)
+    return svg
+  },
+})
 ;(window as any).limon = api
 applyTheme()
 post({ type: 'ready' })

@@ -34,7 +34,6 @@ public struct LimonRootView: View {
         .tint(LC.accent)
         .foregroundColor(LC.text)
         .lcColorScheme(prefs.appearance)
-        .sheet(item: $store.imageViewer) { r in ImageViewer(ref: r).environmentObject(store) }
         .onChange(of: scenePhase) { p in
             switch p {
             case .background: store.enteredBackground()

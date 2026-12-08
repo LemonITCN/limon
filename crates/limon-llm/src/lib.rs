@@ -20,6 +20,8 @@ pub struct ChatRequest {
     pub max_tokens: Option<u32>,
     /// false 时请求关闭推理
     pub reasoning: bool,
+    /// 思考等级（模型自己的档位名，如 low / high / max）；None = 用模型默认
+    pub effort: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -120,6 +122,8 @@ async fn chat_once(client: &reqwest::Client, req: &ChatRequest, cancel: &tokio_u
     if !req.reasoning {
         body["reasoning"] = json!({"enabled": false});
         body["thinking"] = json!({"type": "disabled"});
+    } else if let Some(e) = req.effort.as_deref().filter(|e| !e.is_empty()) {
+        body["reasoning_effort"] = json!(e);
     }
     let url = format!("{}/chat/completions", req.base_url.trim_end_matches('/'));
     let mut rb = client.post(&url).bearer_auth(&req.api_key).json(&body).timeout(Duration::from_secs(600));
