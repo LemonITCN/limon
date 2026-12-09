@@ -126,38 +126,45 @@ Future<InstallResult> _installMac(Directory work, File zip) async {
   if (r.exitCode != 0) throw InstallError('解压安装包失败：${'${r.stderr}'.trim()}');
   final newApp = out.listSync().whereType<Directory>().where((d) => d.path.endsWith('.app')).firstOrNull;
   if (newApp == null) throw const InstallError('安装包里没有 Limon.app');
-  final app = _runningMacApp();
-  // 调试运行、在只读的 DMG 里、被系统「App 转移」到随机路径时不硬换
-  if (kDebugMode || app == null || app.contains('/AppTranslocation/') || app.startsWith('/Volumes/') || !await _writable(Directory(app).parent)) {
+  final running = _runningMacApp();
+  if (kDebugMode || running == null) {
     return _manual(zip, '新版本已下载并校验。解压后把 Limon 拖进「应用程序」文件夹替换旧版本。');
   }
+  // 在只读的 DMG 里、被系统「App 转移」到随机路径时，装到「应用程序」文件夹
+  final app = (running.contains('/AppTranslocation/') || running.startsWith('/Volumes/')) ? '/Applications/Limon.app' : running;
   final parent = Directory(app).parent.path;
   final name = app.substring(parent.length + 1);
   final tmpNew = '$parent/.$name.new';
   final tmpOld = '$parent/.$name.old';
-  await _rmrf(tmpNew);
-  await _rmrf(tmpOld);
-  final cp = await Process.run('/usr/bin/ditto', [newApp.path, tmpNew]);
-  if (cp.exitCode != 0) {
-    await _rmrf(tmpNew);
-    return _manual(zip, '没有权限写入 $parent。新版本已下载并校验，请手动替换。');
+  // 先复制到同目录的临时名，再两次改名整包替换；失败时换回旧的。没有写权限时整段交给管理员授权执行
+  const script = r"""
+set -e
+app="$1"; new="$2"; tmpNew="$3"; tmpOld="$4"; owner="$5"
+rm -rf "$tmpNew" "$tmpOld"
+/usr/bin/ditto "$new" "$tmpNew"
+[ -n "$owner" ] && chown -R "$owner" "$tmpNew" || true
+if [ -e "$app" ]; then mv "$app" "$tmpOld"; fi
+if ! mv "$tmpNew" "$app"; then [ -e "$tmpOld" ] && mv "$tmpOld" "$app"; rm -rf "$tmpNew"; exit 1; fi
+rm -rf "$tmpOld"
+""";
+  final writable = await _writable(Directory(parent)) && (!await Directory(app).exists() || await _writable(Directory(app)));
+  ProcessResult res;
+  if (writable) {
+    res = await Process.run('/bin/sh', ['-c', script, 'sh', app, newApp.path, tmpNew, tmpOld, '']);
+  } else {
+    // 系统的管理员授权框（输密码或触控 ID），和 LemonGalaxy 一样
+    final user = Platform.environment['USER'] ?? '';
+    String q(String v) => "'${v.replaceAll("'", r"'\''")}'";
+    final cmd = ['/bin/sh', '-c', q(script), 'sh', q(app), q(newApp.path), q(tmpNew), q(tmpOld), q(user)].join(' ');
+    final as = 'do shell script "${cmd.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}" with prompt "Limon 要安装新版本" with administrator privileges';
+    res = await Process.run('/usr/bin/osascript', ['-e', as]);
+    if (res.exitCode != 0 && '${res.stderr}'.contains('-128')) {
+      return _manual(zip, '已取消授权。新版本已下载并校验，可以稍后再装，或解压后手动替换。');
+    }
   }
-  try {
-    await Directory(app).rename(tmpOld);
-  } catch (_) {
-    await _rmrf(tmpNew);
-    return _manual(zip, '没有权限替换 $app。新版本已下载并校验，请手动替换。');
+  if (res.exitCode != 0) {
+    return _manual(zip, '替换 Limon 失败（${'${res.stderr}'.trim()}）。新版本已下载并校验，请手动替换。');
   }
-  try {
-    await Directory(tmpNew).rename(app);
-  } catch (e) {
-    try {
-      await Directory(tmpOld).rename(app);
-    } catch (_) {}
-    await _rmrf(tmpNew);
-    throw InstallError('替换 Limon 失败：$e');
-  }
-  await _rmrf(tmpOld);
   await _rmrf(work.path);
   // 等本进程退出后再打开新版本（同一个包名的 App 正在运行时 open 只会把它切到前台）
   await Process.start('/bin/sh', ['-c', 'while kill -0 $pid 2>/dev/null; do sleep 0.2; done; /usr/bin/open "\$1"', 'sh', app], mode: ProcessStartMode.detached);
@@ -174,14 +181,39 @@ Future<InstallResult> _installWindows(Directory work, File zip) async {
   if (exe == null) throw const InstallError('安装包里没有 Limon.exe');
   final from = exe.parent;
   final to = File(Platform.resolvedExecutable).parent;
-  if (kDebugMode || !await _writable(to)) {
+  if (kDebugMode) {
     final keep = await _keepDir(from);
-    return InstallManual(keep, '程序所在的文件夹 ${to.path} 不能直接写入。新版本已下载并校验，已打开它所在的文件夹，请关闭 Limon 后用里面的文件替换。');
+    return InstallManual(keep, '新版本已下载并校验，已打开它所在的文件夹，请关闭 Limon 后用里面的文件替换。');
   }
+  if (!await _writable(to)) return _installWindowsElevated(from, to);
   await _replaceTree(from, to);
   final newExe = await _findFile(to, 'limon.exe', recursive: false) ?? File(Platform.resolvedExecutable);
   await _rmrf(work.path);
   await Process.start(newExe.path, const [], mode: ProcessStartMode.detached, workingDirectory: to.path);
+  return const InstallRestart();
+}
+
+/// 程序目录（如 Program Files）不能直接写：弹 UAC 授权，由管理员权限的 PowerShell 等本进程退出后复制新文件并重开
+Future<InstallResult> _installWindowsElevated(Directory from, Directory to) async {
+  final keep = await _keepDir(from);
+  final ps1 = File('${(await Directory.systemTemp.createTemp('limon-install-')).path}\\install.ps1');
+  String q(String v) => "'${v.replaceAll("'", "''")}'";
+  await ps1.writeAsString('''
+\$ErrorActionPreference = 'Stop'
+try { Wait-Process -Id $pid -Timeout 60 -ErrorAction SilentlyContinue } catch {}
+Start-Sleep -Milliseconds 300
+Copy-Item -Path (Join-Path ${q(keep)} '*') -Destination ${q(to.path)} -Recurse -Force
+Start-Process -FilePath (Join-Path ${q(to.path)} 'Limon.exe') -WorkingDirectory ${q(to.path)}
+''');
+  final r = await Process.run('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    "Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',${q('"${ps1.path}"')}",
+  ]);
+  if (r.exitCode != 0) {
+    return InstallManual(keep, '没有得到管理员授权。新版本已下载并校验，已打开它所在的文件夹，可以关闭 Limon 后用里面的文件替换 ${to.path} 里的文件。');
+  }
   return const InstallRestart();
 }
 

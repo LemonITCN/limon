@@ -137,9 +137,32 @@ class PlatformStorage implements Storage {
   Future<Credentials?> loadCredentials() async {
     try {
       final s = _secureOk ? await _secure.read(key: _secureKey) : _memCreds;
-      if (s == null || s.isEmpty) return null;
+      if (s == null || s.isEmpty) return await _migrateLegacy();
       final c = Credentials.fromJson(jMap(jsonDecode(s)));
       return c.token.isEmpty ? null : c;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 旧的原生客户端（0.1.8 及以前，SwiftUI）把登录信息存在钥匙串 service「cn.lemonit.limon」、
+  /// account「credentials」里，JSON 字段 server / token / tokenId / username。覆盖升级后第一次启动
+  /// 接过来，用户不用重新登录；接过来后删掉旧条目。
+  Future<Credentials?> _migrateLegacy() async {
+    if (!_secureOk || !(Platform.isMacOS || Platform.isIOS)) return null;
+    try {
+      const legacy = FlutterSecureStorage(
+        mOptions: MacOsOptions(accountName: 'cn.lemonit.limon', usesDataProtectionKeychain: false),
+        iOptions: IOSOptions(accountName: 'cn.lemonit.limon'),
+      );
+      final s = await legacy.read(key: 'credentials');
+      if (s == null || s.isEmpty) return null;
+      final j = jMap(jsonDecode(s));
+      final c = Credentials(server: jStr(j['server']), token: jStr(j['token']), tokenId: jStr(j['tokenId']), username: jStr(j['username']));
+      if (c.server.isEmpty || c.token.isEmpty) return null;
+      await saveCredentials(c);
+      await legacy.delete(key: 'credentials');
+      return c;
     } catch (_) {
       return null;
     }
