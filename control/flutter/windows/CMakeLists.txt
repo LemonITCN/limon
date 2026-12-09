@@ -31,6 +31,9 @@ set(CMAKE_CXX_FLAGS_PROFILE "${CMAKE_CXX_FLAGS_RELEASE}")
 
 # Use Unicode for all projects.
 add_definitions(-DUNICODE -D_UNICODE)
+# biometric_signature、flutter_inappwebview_windows 还在用 <experimental/coroutine>，新版 MSVC（14.52 起）
+# 默认直接报 STL1011；上游改用 C++20 <coroutine> 之前先用微软给的开关放行
+add_definitions(-D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 
 # Compilation settings that should be applied to most targets.
 #

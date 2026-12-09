@@ -73,7 +73,7 @@ build_macos() {
   local zip="$OUT/limon-control-$V-macos-universal.zip"
   rm -f "$zip"
   (cd "$(dirname "$app")" && ditto -c -k --sequesterRsrc --keepParent "Limon.app" "$zip")
-  echo "Limon.app：$archs，$(du -sh "$app" | cut -f1)"
+  echo "Limon.app：${archs}，$(du -sh "$app" | cut -f1)"
   echo "$zip"
 }
 
@@ -286,7 +286,7 @@ build_ohos() {
   local mode="${2:-release}"
   case "$mode" in debug | release) ;; *) echo "鸿蒙构建模式只能是 debug 或 release：$mode" >&2; exit 2 ;; esac
   local flutter="${FLUTTER_OHOS:-$HOME/development/flutter_ohos/bin/flutter}"
-  [ -x "$flutter" ] || { echo "没有鸿蒙分支的 Flutter：$flutter（git clone https://gitcode.com/openharmony-tpc/flutter_flutter.git -b 3.50.0+ohos-0.0.1-pre）" >&2; exit 1; }
+  [ -x "$flutter" ] || { echo "没有鸿蒙分支的 Flutter：${flutter}（git clone https://gitcode.com/openharmony-tpc/flutter_flutter.git -b 3.50.0+ohos-0.0.1-pre）" >&2; exit 1; }
   local deveco="${DEVECO_HOME:-/Applications/DevEco-Studio.app/Contents}"
   [ -d "$deveco/sdk" ] || { echo "没有 DevEco Studio：$deveco" >&2; exit 1; }
   export DEVECO_SDK_HOME="${DEVECO_SDK_HOME:-$deveco/sdk}"
@@ -404,7 +404,7 @@ PY
   [ "$mode" = debug ] && suffix="-debug"
   if [ -z "$hap" ]; then
     hap="$(ls -t "$hapdir"/*.hap 2>/dev/null | head -1 || true)"
-    [ -n "$hap" ] || { echo "没有找到 HAP（$hapdir）" >&2; exit 1; }
+    [ -n "$hap" ] || { echo "没有找到 HAP（${hapdir}）" >&2; exit 1; }
     suffix="$suffix-unsigned"
     echo "没有签名文件（control/flutter/ohos/signing.local.json 或 LIMON_OHOS_SIGNING）：出的是未签名 HAP，不能装机。"
   fi
