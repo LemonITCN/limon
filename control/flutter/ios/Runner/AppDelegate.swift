@@ -18,7 +18,12 @@ import UserNotifications
       let channel = FlutterMethodChannel(name: "limon/window", binaryMessenger: registrar.messenger())
       channel.setMethodCallHandler { call, result in
         if call.method == "badge" {
-          UNUserNotificationCenter.current().setBadgeCount((call.arguments as? Int) ?? 0) { _ in }
+          let n = (call.arguments as? Int) ?? 0
+          if #available(iOS 16.0, *) {
+            UNUserNotificationCenter.current().setBadgeCount(n) { _ in }
+          } else {
+            UIApplication.shared.applicationIconBadgeNumber = n
+          }
           result(nil)
         } else {
           result(FlutterMethodNotImplemented)
