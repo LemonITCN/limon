@@ -412,6 +412,24 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     if !has("tokens", "location")? {
         c.execute_batch("ALTER TABLE tokens ADD COLUMN location INTEGER NOT NULL DEFAULT 0;")?;
     }
+    // 定时任务的笔记、管理会话与数据表（docs/spec.md 8.1、8.2）
+    if !has("tasks", "notes")? {
+        c.execute_batch("ALTER TABLE tasks ADD COLUMN notes TEXT NOT NULL DEFAULT '';")?;
+    }
+    if !has("tasks", "origin_session_id")? {
+        c.execute_batch("ALTER TABLE tasks ADD COLUMN origin_session_id TEXT;")?;
+    }
+    c.execute_batch(
+        "CREATE TABLE IF NOT EXISTS task_data (
+          task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          tbl TEXT NOT NULL,
+          key TEXT NOT NULL,
+          data TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (task_id, tbl, key)
+        );",
+    )?;
     Ok(())
 }
 

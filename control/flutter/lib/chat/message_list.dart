@@ -132,7 +132,7 @@ class _MessageListState extends State<MessageList> {
         TextBlock(:final m) => AssistantText(m),
         ImagesBlock(:final m) => Padding(padding: const EdgeInsets.only(bottom: 4), child: AttachmentView(m.id, m.attachments, large: true)),
         StepsBlock() => StepsGroup(b, ctl, isLast: isLastSteps),
-        NoticeBlock(:final m) => NoticeLine(m.text),
+        NoticeBlock(:final m) => m.taskReport == null ? NoticeLine(m.text) : TaskReportCard(m.taskReport!),
         CompactionBlock() => const NoticeLine('较早的内容已压缩为摘要'),
         UiBlock(:final m) => UiComponentView(ui: m.ui!, ctl: ctl, scope: m.id),
       };

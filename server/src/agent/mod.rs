@@ -7,6 +7,7 @@ pub mod web;
 pub mod browser;
 pub mod location;
 pub mod ui;
+pub mod task_tools;
 
 use crate::db::{params, OptionalExtension};
 use crate::state::{now_ms, St};
@@ -65,6 +66,7 @@ async fn to_openai(st: &St, history: &[Message], vision: bool, skills: &[crate::
     let mut out: Vec<Value> = Vec::new();
     let mut pending_images: Vec<Value> = Vec::new();
     let mut open_calls: Vec<String> = Vec::new();
+    let mut deferred: Vec<String> = Vec::new();
     let flush = |out: &mut Vec<Value>, pending: &mut Vec<Value>, open: &mut Vec<String>| {
         for id in open.drain(..) {
             out.push(json!({"role": "tool", "tool_call_id": id, "content": "（这一步没有执行完）"}));
@@ -76,6 +78,12 @@ async fn to_openai(st: &St, history: &[Message], vision: bool, skills: &[crate::
         }
     };
     for m in history {
+        // 挪后的任务结果在下一条用户 / 助手消息之前补上（这时那批工具调用要么已有结果，要么就此结束）
+        if !deferred.is_empty() && matches!(m.role, MsgRole::User | MsgRole::Assistant | MsgRole::Compaction) {
+            flush(&mut out, &mut pending_images, &mut open_calls);
+            out.push(json!({"role": "user", "content": deferred.join("\n\n")}));
+            deferred.clear();
+        }
         match m.role {
             MsgRole::Compaction => {
                 out.push(json!({"role": "user", "content": format!("以下是之前对话的总结（更早的内容已省略）：\n{}", m.text)}));
@@ -169,10 +177,27 @@ async fn to_openai(st: &St, history: &[Message], vision: bool, skills: &[crate::
                     flush(&mut out, &mut pending_images, &mut open_calls);
                 }
             }
-            MsgRole::Notice => {}
+            // 定时任务结果卡片（docs/spec.md 8.3）：作为系统消息给模型；正好夹在工具调用中间时挪到这批工具结果之后
+            MsgRole::Notice => {
+                if let Some(r) = &m.task_report {
+                    let text = crate::tasks::report_for_model(r);
+                    if open_calls.is_empty() {
+                        out.push(json!({"role": "user", "content": text}));
+                    } else {
+                        deferred.push(text);
+                    }
+                }
+            }
+        }
+        if open_calls.is_empty() && !deferred.is_empty() {
+            out.push(json!({"role": "user", "content": deferred.join("\n\n")}));
+            deferred.clear();
         }
     }
     flush(&mut out, &mut pending_images, &mut open_calls);
+    if !deferred.is_empty() {
+        out.push(json!({"role": "user", "content": deferred.join("\n\n")}));
+    }
     out
 }
 
@@ -304,6 +329,9 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
         agent_id: agent_id.as_deref(),
         skills: &skills,
         memory_source: "model",
+        task_id: if is_task_run { s.task_id.as_deref() } else { None },
+        model: &s.model,
+        disabled_mcp: &s.disabled_mcp,
     };
     let user_name = user.public().display_name;
     // 会话标题：还没有，或上次起名时还看不出主题（docs/spec.md 会话标题）；用户改过的不动
@@ -348,6 +376,8 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
                 browser_token: browser_token.clone(),
                 browser_workers: &browser_workers,
                 location,
+                task_manage: !is_task_run,
+                task_self: is_task_run && s.task_id.is_some(),
             },
         );
         let memory_index = if memory_read {
@@ -382,7 +412,17 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
             memory_auto: mem_user.auto,
             skills: skills.iter().map(|k| (k.name.clone(), k.description.clone())).collect(),
         };
-        let system = prompt::build(&pctx);
+        let mut system = prompt::build(&pctx);
+        // 定时任务（docs/spec.md 8）：执行时带上本任务的笔记与数据表；普通会话说明怎么在聊天里建任务
+        if is_task_run {
+            if let Some(tid) = s.task_id.as_deref() {
+                if let Some(t) = task_tools::run_prompt(st, tid).await {
+                    system.push_str(&t);
+                }
+            }
+        } else {
+            system.push_str(TASK_CHAT_HINT);
+        }
         let history = crate::sessions::history(st, session_id).await.map_err(|e| anyhow!(e.message))?;
         let mut messages = vec![json!({"role": "system", "content": system})];
         messages.extend(to_openai(st, &history, vision, &skills, &id_labels).await);
@@ -477,6 +517,8 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
     }
     Ok(())
 }
+
+const TASK_CHAT_HINT: &str = "\n\n## 定时任务\n用户想让你定期或到点自动做某件事（每天、每周、每隔几小时、某个时间），就用定时任务：每次执行都是一轮完整的你（能用 MCP、电脑上的工具、联网），适合需要判断、写不成固定脚本的活。先跟用户把要做什么、多久一次、用哪台电脑、结果放哪、怎么避免重复聊清楚，再调用 task_create；写入前系统会弹卡片让用户确认。之后用户想看、改、暂停、删除、试跑，或查看改动任务笔记和数据表，都用 task_* 工具。用户只是随口一提时先问要不要建成定时任务。\n";
 
 /// 画图模型：最后一条用户消息当提示词，带的图片当参考图。
 async fn run_image(st: &St, s: &Session, user_id: &str, t: &crate::providers::CallTarget) -> Result<()> {

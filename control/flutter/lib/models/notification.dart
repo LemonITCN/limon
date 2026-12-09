@@ -96,4 +96,13 @@ class LimonTask {
         createdAt: jInt(j['created_at']),
         raw: j,
       );
+
+  /// 任务笔记（docs/spec.md 8.2）
+  String get notes => jStr(raw['notes']);
+
+  /// 数据表概况：（表名, 行数）
+  List<(String, int)> get tables => [
+        for (final t in (raw['tables'] is List ? raw['tables'] as List : const []))
+          if (t is Map) (jStr(t['name']), jInt(t['rows'])),
+      ];
 }

@@ -100,8 +100,15 @@
 | GET / PUT / DELETE | `/api/tasks/{id}` | |
 | POST | `/api/tasks/{id}/run` | 立即执行一次 → `{session_id}` |
 | GET | `/api/tasks/{id}/runs?limit=50` | 执行记录 |
+| GET | `/api/tasks/{id}/data[?table=&q=&limit=&offset=]` | 任务数据表（docs/spec.md 8.2）：不带 table 返回 `{tables:[{name,rows}]}`；带 table 返回 `{rows:[{key,data,updated_at}],total}`，按更新时间倒序，q 过滤 key 或内容 |
 
 `TaskInput`：`{name, workers: [id], model: {provider_id, model_id}, prompt, permission, disabled_mcp: [id], schedule: {kind: "cron", expr, tz} | {kind: "interval", minutes} | {kind: "once", at}, missed: "catch_up"|"skip", reuse_session, notify: {on_success, on_failure}, enabled}`。
+
+`Task` 在 `TaskInput` 的字段之外还有：`id, next_run_at, last_run, created_at, notes`（任务笔记）、`origin_session_id`（管理会话，执行结果发回这里，可能为空）、`tables: [{name, rows}]`（数据表概况）。笔记、管理会话、数据表不属于 `TaskInput`，表单保存不会改动它们（docs/spec.md 8.1–8.3）。
+
+确认卡片 `ConfirmInfo` 的 `kind = "task"` 时多一个 `details: [{label, value, old?}]`（逐项列出要写入的定时任务设置，`old` 是修改前的值）；`reason` 里也有同样内容的纯文字版，给不认识 `details` 的旧客户端。
+
+`role = notice` 的消息可能带 `task_report: {task_id, task_name, run_id, status, session_id, summary, error, started_at}`：定时任务执行结果卡片，显示成卡片并提供「查看这次执行」（打开 `session_id`）。
 
 `Task` 另加 `{id, next_run_at, last_run: TaskRun?, created_at}`；`TaskRun`：`{id, task_id, session_id, started_at, finished_at, status: "running"|"success"|"failed"|"skipped"|"cancelled", summary, error}`。
 

@@ -12,6 +12,7 @@ import '../models/models.dart';
 import '../state/app_state.dart';
 import '../state/scope.dart';
 import '../state/session_controller.dart';
+import '../ui/adaptive_shell.dart' show openSessionUi;
 import '../ui/widgets.dart';
 import '../viewer/viewer_item.dart';
 import 'attachments.dart';
@@ -520,13 +521,19 @@ class ConfirmCard extends StatelessWidget {
     final app = Scope.read<AppState>(context);
     final info = entry.info;
     final worker = info.workerId == null ? null : app.worker(info.workerId!)?.name;
+    final isTask = info.kind == 'task' && info.details.isNotEmpty;
     final title = switch (info.kind) {
       'use_worker' => '引用 Worker ${worker ?? ''}？',
       'browser_site' => '访问网站',
       'browser_secret' => '填写登录信息',
+      'task' => info.summary.isEmpty ? '定时任务' : info.summary,
       _ => '需要确认',
     };
-    final icon = info.kind == 'browser_site' ? LIcons.globe : LIcons.shield;
+    final icon = switch (info.kind) {
+      'browser_site' => LIcons.globe,
+      'task' => LIcons.task,
+      _ => LIcons.shield,
+    };
     final buttons = <Widget>[];
     if (entry.resolved) {
       final ok = entry.approved!;
@@ -541,8 +548,14 @@ class ConfirmCard extends StatelessWidget {
             onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: !ch.danger, choice: ch.value)));
       }
     } else {
-      buttons.add(LButton('拒绝', onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: false)));
-      buttons.add(LButton.primary('允许', onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: true)));
+      buttons.add(LButton(isTask ? '不要' : '拒绝', onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: false)));
+      buttons.add(LButton.primary(isTask ? '确认' : '允许', onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: true)));
+    }
+    if (isTask && entry.resolved) {
+      buttons
+        ..clear()
+        ..add(Text('${entry.approved! ? '已确认' : '没有写入'}${entry.by.isNotEmpty ? ' · 由 ${entry.by}' : ''}',
+            style: TextStyle(fontSize: c.body - 1, color: entry.approved! ? c.success : c.text2, fontWeight: FontWeight.w500)));
     }
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -559,11 +572,12 @@ class ConfirmCard extends StatelessWidget {
           Flexible(child: Text(title, style: TextStyle(fontSize: c.body, fontWeight: FontWeight.w600, color: c.text))),
           if (worker != null && info.kind != 'use_worker') ...[const SizedBox(width: 8), _Chip(icon: LIcons.worker, text: worker)],
         ]),
-        if (info.tool.isNotEmpty && info.kind != 'use_worker') ...[
+        if (isTask) ...[const SizedBox(height: 8), TaskDetails(info.details)],
+        if (info.tool.isNotEmpty && info.kind != 'use_worker' && !isTask) ...[
           const SizedBox(height: 6),
           Text(toolTitle(info.tool), style: TextStyle(fontSize: c.body - 1, color: c.text2)),
         ],
-        if (info.summary.isNotEmpty) ...[
+        if (info.summary.isNotEmpty && !isTask) ...[
           const SizedBox(height: 6),
           Container(
             width: double.infinity,
@@ -572,10 +586,97 @@ class ConfirmCard extends StatelessWidget {
             child: Text(info.summary, style: TextStyle(fontFamily: monoFont, fontFamilyFallback: c.monoFallback, fontSize: c.small + 0.5, color: c.text, height: 1.45)),
           ),
         ],
-        if (info.reason.isNotEmpty) ...[const SizedBox(height: 6), Text(info.reason, style: TextStyle(fontSize: c.body - 1, color: c.text))],
+        if (info.reason.isNotEmpty && !isTask) ...[const SizedBox(height: 6), Text(info.reason, style: TextStyle(fontSize: c.body - 1, color: c.text))],
         if (info.secret != null && !entry.resolved) ...[const SizedBox(height: 10), SecretForm(entry, ctl)],
         if (buttons.isNotEmpty) const SizedBox(height: 10),
         if (buttons.isNotEmpty) Align(alignment: Alignment.centerRight, child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: buttons)),
+      ]),
+    );
+  }
+}
+
+/// 定时任务确认卡片里的逐项设置：改过的项显示「原值 → 新值」
+class TaskDetails extends StatelessWidget {
+  final List<ConfirmDetail> details;
+  const TaskDetails(this.details, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.lc;
+    final label = TextStyle(fontSize: c.small + 0.5, color: c.text2, height: 1.45);
+    final value = TextStyle(fontSize: c.body - 1, color: c.text, height: 1.45);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(color: c.dark ? c.bg : c.bg2, borderRadius: BorderRadius.circular(8)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final d in details)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 92, child: Text(d.label, style: label)),
+              Expanded(
+                child: d.old == null
+                    ? SelectableText(d.value, style: value)
+                    : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(d.old!.isEmpty ? '（空）' : d.old!, style: value.copyWith(color: c.text2, decoration: TextDecoration.lineThrough)),
+                        const SizedBox(height: 2),
+                        SelectableText(d.value.isEmpty ? '（空）' : d.value, style: value.copyWith(fontWeight: FontWeight.w600)),
+                      ]),
+              ),
+            ]),
+          ),
+      ]),
+    );
+  }
+}
+
+/// 定时任务执行结果卡片（插在任务的管理会话里，docs/spec.md 8.3）
+class TaskReportCard extends StatelessWidget {
+  final TaskReport r;
+  const TaskReportCard(this.r, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.lc;
+    final (word, color, icon) = switch (r.status) {
+      'success' => ('执行完成', c.success, LIcons.check),
+      'cancelled' => ('已取消', c.text2, LIcons.close),
+      _ => ('执行失败', c.danger, LIcons.alert),
+    };
+    final body = r.status == 'success' ? r.summary : (r.error.isNotEmpty ? r.error : r.summary);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: c.bg2,
+        borderRadius: BorderRadius.circular(LimonRadius.card),
+        border: Border.all(color: c.divider),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(LIcons.task, size: 16, color: c.text2),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Row(children: [
+              Flexible(child: Text(r.taskName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.body, fontWeight: FontWeight.w600, color: c.text))),
+              const SizedBox(width: 8),
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 3),
+              Text(word, style: TextStyle(fontSize: c.small + 0.5, color: color, fontWeight: FontWeight.w500)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Text(fmtMsgTime(r.startedAt), style: TextStyle(fontSize: c.small, color: c.text2)),
+        ]),
+        if (body.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(body, maxLines: 8, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.body - 1, color: c.text, height: 1.5)),
+        ],
+        if (r.sessionId != null) ...[
+          const SizedBox(height: 8),
+          LLink('查看这次执行', onTap: () => openSessionUi(context, r.sessionId!)),
+        ],
       ]),
     );
   }

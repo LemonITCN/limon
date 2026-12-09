@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -414,6 +415,19 @@ class _TaskEditViewState extends State<TaskEditView> {
             LGroup(title: '执行记录', children: [
               for (final r in _runs) _RunRow(r: r),
             ]),
+          // 任务笔记与数据表（AI 执行时读写，docs/spec.md 8.2）：这里只看
+          if (task!.notes.isNotEmpty)
+            LGroup(title: '任务笔记', children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: SelectableText(task!.notes, style: TextStyle(fontSize: c.body, color: c.text, height: 1.5)),
+              ),
+            ]),
+          if (task!.tables.isNotEmpty)
+            LGroup(title: '任务数据', children: [
+              for (final (name, rows) in task!.tables)
+                LRow(title: name, value: '$rows 行', chevron: true, onTap: () => openEditor<void>(context, (_) => TaskDataView(taskId: task!.id, table: name))),
+            ]),
         ],
       ],
     );
@@ -543,3 +557,76 @@ class _RunRow extends StatelessWidget {
   }
 }
 
+
+/// 看一张任务数据表（只读，按更新时间倒序）
+class TaskDataView extends StatefulWidget {
+  final String taskId;
+  final String table;
+  const TaskDataView({super.key, required this.taskId, required this.table});
+
+  @override
+  State<TaskDataView> createState() => _TaskDataViewState();
+}
+
+class _TaskDataViewState extends State<TaskDataView> {
+  final List<(String, String, int)> _rows = [];
+  int _total = 0;
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _more();
+  }
+
+  Future<void> _more() async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    try {
+      final app = Scope.read<AppState>(context);
+      final raw = await app.client?.get('/api/tasks/${widget.taskId}/data?table=${Uri.encodeQueryComponent(widget.table)}&limit=100&offset=${_rows.length}');
+      final m = raw is Map ? raw.cast<String, dynamic>() : const <String, dynamic>{};
+      final list = m['rows'] is List ? m['rows'] as List : const [];
+      setState(() {
+        _total = jInt(m['total']);
+        for (final r in list) {
+          if (r is Map) _rows.add((jStr(r['key']), _fmt(r['data']), jInt(r['updated_at'])));
+        }
+      });
+    } catch (e) {
+      setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// 一行的内容：对象按「字段：值」逐项列出
+  static String _fmt(Object? d) {
+    if (d is Map) return [for (final e in d.entries) '${e.key}：${e.value is String ? e.value : jsonEncode(e.value)}'].join('\n');
+    return d == null ? '' : jsonEncode(d);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.lc;
+    return EditorFrame(title: widget.table, cancelLabel: '关闭', children: [
+      if (_error != null) ErrorBar(_error!),
+      LGroup(title: '共 $_total 行', children: [
+        if (_rows.isEmpty && !_loading) const MutedRow('没有数据'),
+        for (final (key, body, at) in _rows)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(key, style: TextStyle(fontSize: c.body, fontWeight: FontWeight.w600, color: c.text))),
+                Text(fmtDateTime(at), style: TextStyle(fontSize: c.small, color: c.text2)),
+              ]),
+              if (body.isNotEmpty) ...[const SizedBox(height: 4), SelectableText(body, style: TextStyle(fontSize: c.small + 0.5, color: c.text2, height: 1.5))],
+            ]),
+          ),
+      ]),
+      if (_rows.length < _total) Center(child: LButton(_loading ? '加载中…' : '加载更多', onPressed: _loading ? null : _more)),
+    ]);
+  }
+}

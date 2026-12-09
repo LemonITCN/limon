@@ -28,6 +28,7 @@ const browseOpen = ref(false)
 const dragging = ref(0)
 
 ctl.onCreated = (id) => router.replace('/c/' + id)
+ctl.onOpen = (id) => router.push('/c/' + id)
 
 // ---------- 路由 → 打开会话 ----------
 // ?agent=<id>（设置里「开新会话」）：用这个智能体开新会话；?worker=<id>（Worker 详情「用这台电脑开新会话」）：引用这台电脑开新会话。

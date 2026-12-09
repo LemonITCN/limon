@@ -555,6 +555,9 @@ pub struct Message {
     /// compaction 消息：总结覆盖到哪条 seq（之后的历史原样保留）
     #[serde(default, skip_serializing_if = "is_zero")]
     pub compacted_until: i64,
+    /// 定时任务执行结果（role = notice，docs/spec.md 8.3）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_report: Option<TaskReport>,
 }
 
 fn is_zero(v: &i64) -> bool {
@@ -594,6 +597,18 @@ pub struct ConfirmInfo {
     /// kind = browser_secret：请用户填写登录信息（docs/worker-browser.md 3.4）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<SecretRequest>,
+    /// kind = task：逐项列出要写入的定时任务设置（docs/spec.md 8.1）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<ConfirmDetail>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ConfirmDetail {
+    pub label: String,
+    pub value: String,
+    /// 修改时的原值（没变的项为空）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -846,6 +861,47 @@ pub struct Task {
     pub created_at: i64,
     #[serde(default)]
     pub user_id: String,
+    /// 任务笔记（docs/spec.md 8.2）
+    #[serde(default)]
+    pub notes: String,
+    /// 管理会话：执行结果发回这里（docs/spec.md 8.3）
+    #[serde(default)]
+    pub origin_session_id: Option<String>,
+    /// 数据表概况
+    #[serde(default)]
+    pub tables: Vec<TaskTable>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskTable {
+    pub name: String,
+    pub rows: i64,
+}
+
+/// 任务数据表的一行（docs/spec.md 8.2）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskDataRow {
+    pub key: String,
+    pub data: serde_json::Value,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+/// 定时任务执行结果卡片（插在管理会话里的 notice 消息上，docs/spec.md 8.3）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TaskReport {
+    pub task_id: String,
+    pub task_name: String,
+    pub run_id: String,
+    /// success / failed / cancelled
+    pub status: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub error: String,
+    pub started_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

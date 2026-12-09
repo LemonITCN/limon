@@ -26,11 +26,15 @@ interface Message {
   ui?: UiBlock | null
   /** 用户在组件上作答产生的用户消息 */
   ui_answer?: UiAnswerRef | null
+  /** 定时任务执行结果（notice 上，docs/spec.md 8.3） */
+  task_report?: TaskReport | null
 }
+interface TaskReport { task_id: string; task_name: string; run_id: string; status: string; session_id?: string | null; summary: string; error: string; started_at: number }
+interface ConfirmDetail { label: string; value: string; old?: string | null }
 interface ConfirmChoice { value: string; label: string; primary?: boolean; danger?: boolean }
 interface SavedCredential { id: string; username: string; last_used_at?: number }
 interface SecretRequest { origin: string; fields: { kind: string; label: string }[]; saved: SavedCredential[] }
-interface ConfirmInfo { id: string; kind: string; tool: string; worker_id?: string; summary: string; reason: string; expires_at: number; choices?: ConfirmChoice[]; secret?: SecretRequest }
+interface ConfirmInfo { id: string; kind: string; tool: string; worker_id?: string; summary: string; reason: string; expires_at: number; choices?: ConfirmChoice[]; secret?: SecretRequest; details?: ConfirmDetail[] }
 /** 填写登录信息卡片里正在填的内容（重绘时保留） */
 interface SecretForm { account: string; username: string; password: string; save: boolean; values: Record<string, string>; sent?: boolean }
 const secretForms: Record<string, SecretForm> = {}
@@ -369,7 +373,7 @@ function blockHtml(b: Block, isLastSteps: boolean): string {
       return `<div class="steps">${head}${b.steps.map(s => stepHtml(s, state.expanded.has(s.call.id))).join('')}</div>`
     }
     case 'notice':
-      return `<div class="notice">${esc(b.m.text)}</div>`
+      return b.m.task_report ? taskReportHtml(b.m.task_report) : `<div class="notice">${esc(b.m.text)}</div>`
     case 'compaction':
       return `<div class="notice">较早的内容已压缩为摘要</div>`
   }
@@ -468,8 +472,44 @@ function fmtDay(ms?: number) {
   return `${d.getMonth() + 1}月${d.getDate()}日`
 }
 
+function fmtStamp(ms: number) {
+  if (!ms) return ''
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
+/** 定时任务执行结果卡片 */
+function taskReportHtml(r: TaskReport) {
+  const [word, cls, ic] = r.status === 'success' ? ['执行完成', 'ok', 'check'] : r.status === 'cancelled' ? ['已取消', 'muted', 'x'] : ['执行失败', 'bad', 'alert']
+  const body = r.status === 'success' ? r.summary : r.error || r.summary
+  return `<div class="task-report"><div class="task-report-head">${icon('clock')}<span class="task-report-name">${esc(r.task_name)}</span><span class="task-report-status ${cls}">${icon(ic)}${word}</span><span class="task-report-time">${esc(fmtStamp(r.started_at))}</span></div>${
+    body ? `<div class="task-report-body">${esc(body)}</div>` : ''
+  }${r.session_id ? `<button class="link" data-act="open-session" data-id="${esc(r.session_id)}">查看这次执行</button>` : ''}</div>`
+}
+
+/** 定时任务确认卡片的逐项设置 */
+function taskDetailsHtml(ds: ConfirmDetail[]) {
+  return `<div class="task-details">${ds
+    .map(
+      d =>
+        `<div class="task-detail"><div class="task-detail-label">${esc(d.label)}</div><div class="task-detail-value">${
+          d.old != null ? `<div class="task-detail-old">${esc(d.old || '（空）')}</div><div class="task-detail-new">${esc(d.value || '（空）')}</div>` : esc(d.value)
+        }</div></div>`,
+    )
+    .join('')}</div>`
+}
+
 function confirmHtml(c: { info: ConfirmInfo; resolved?: { approved: boolean; by: string } }) {
   const info = c.info
+  if (info.kind === 'task' && info.details && info.details.length) {
+    const head = `<div class="confirm-title">${icon('clock')}${esc(info.summary || '定时任务')}</div>${taskDetailsHtml(info.details)}`
+    if (c.resolved) {
+      const ok = c.resolved.approved
+      return `<div class="confirm resolved">${head}<div class="confirm-done ${ok ? 'ok' : 'no'}">${ok ? '已确认' : '没有写入'}${c.resolved.by ? ' · ' + esc(c.resolved.by) : ''}</div></div>`
+    }
+    return `<div class="confirm">${head}<div class="confirm-btns"><button class="btn" data-act="deny" data-id="${info.id}">不要</button><button class="btn primary" data-act="approve" data-id="${info.id}">确认</button></div></div>`
+  }
   const w = info.worker_id && state.workers[info.worker_id] ? `<span class="chip">${esc(state.workers[info.worker_id])}</span>` : ''
   const title = info.kind === 'use_worker' ? '引用电脑' : info.kind === 'browser_site' ? '访问网站' : info.kind === 'browser_secret' ? '填写登录信息' : '需要确认'
   const ic = info.kind === 'browser_site' ? 'globe' : 'shield'
@@ -667,6 +707,9 @@ document.addEventListener('click', ev => {
       if (m && pre) { pre.textContent = m.text; el.remove() }
       break
     }
+    case 'open-session':
+      post({ type: 'openSession', id })
+      break
     case 'approve':
     case 'deny':
       post({ type: 'confirm', id, approve: act === 'approve' })

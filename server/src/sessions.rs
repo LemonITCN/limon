@@ -193,8 +193,14 @@ pub async fn history(st: &St, session_id: &str) -> ApiResult<Vec<Message>> {
             let last: Option<String> = c.query_row("SELECT body FROM messages WHERE session_id = ?1 AND role = 'compaction' ORDER BY seq DESC LIMIT 1", params![sid], |r| r.get(0)).optional()?;
             let comp = last.and_then(|b| serde_json::from_str::<Message>(&b).ok());
             let from = comp.as_ref().map(|m| m.compacted_until).unwrap_or(0);
-            let mut q = c.prepare("SELECT body FROM messages WHERE session_id = ?1 AND seq > ?2 AND role NOT IN ('notice', 'compaction') ORDER BY seq")?;
-            let mut v: Vec<Message> = q.query_map(params![sid, from], |r| r.get::<_, String>(0))?.filter_map(|r| r.ok()).filter_map(|b| serde_json::from_str::<Message>(&b).ok()).collect();
+            // notice 只留定时任务结果卡片（作为系统消息给模型，docs/spec.md 8.3）
+            let mut q = c.prepare("SELECT body FROM messages WHERE session_id = ?1 AND seq > ?2 AND role <> 'compaction' ORDER BY seq")?;
+            let mut v: Vec<Message> = q
+                .query_map(params![sid, from], |r| r.get::<_, String>(0))?
+                .filter_map(|r| r.ok())
+                .filter_map(|b| serde_json::from_str::<Message>(&b).ok())
+                .filter(|m| m.role != MsgRole::Notice || m.task_report.is_some())
+                .collect();
             if let Some(m) = comp {
                 v.insert(0, m);
             }

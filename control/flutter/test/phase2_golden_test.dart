@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:limon/app.dart';
+import 'package:limon/chat/message_widgets.dart';
 import 'package:limon/chat/ui_components/ui_view.dart';
 import 'package:limon/models/models.dart';
 import 'package:limon/pages/session_page.dart';
@@ -521,6 +522,71 @@ final _groups = <String, List<(Json, Object?, String)>>{
   ],
 };
 
+/// 定时任务：新建确认卡片、修改确认卡片（已确认）、执行结果卡片（成功 / 失败）
+class _TaskCards extends StatelessWidget {
+  final SessionController ctl;
+  const _TaskCards(this.ctl);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.lc;
+    final create = ConfirmEntry(ConfirmInfo.fromJson({
+      'id': 'c1',
+      'kind': 'task',
+      'tool': '定时任务',
+      'summary': '新建定时任务「每日追剧」',
+      'details': [
+        {'label': '名字', 'value': '每日追剧'},
+        {'label': '计划', 'value': '每天 09:00'},
+        {'label': '电脑', 'value': 'Mac mini'},
+        {'label': '档位', 'value': '危险操作要确认'},
+        {'label': '模型', 'value': 'deepseek-chat'},
+        {'label': '电脑不在线时', 'value': '上线后补跑'},
+        {'label': '要求', 'value': '去影视库搜索今天更新的剧集，挑出和片单里名字、年份都对得上的那一部，用网盘 MCP 存到「追剧/剧名」文件夹；存过的集数记在「剧集」表里，不要重复存。'},
+      ],
+    }));
+    final update = ConfirmEntry(ConfirmInfo.fromJson({
+      'id': 'c2',
+      'kind': 'task',
+      'summary': '修改定时任务「每日追剧」',
+      'details': [
+        {'label': '名字', 'value': '每日追剧'},
+        {'label': '计划', 'value': '每周一、三 08:30', 'old': '每天 09:00'},
+        {'label': '状态', 'value': '暂停', 'old': '启用'},
+      ],
+    }))
+      ..approved = true;
+    return Material(
+      color: c.bg,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ConfirmCard(create, ctl),
+          ConfirmCard(update, ctl),
+          TaskReportCard(TaskReport.fromJson({
+            'task_id': 't1',
+            'task_name': '每日追剧',
+            'run_id': 'r1',
+            'status': 'success',
+            'session_id': 's9',
+            'summary': '今天《三体》更新了第 4 集，已存到网盘「追剧/三体」；《漫长的季节》没有更新。',
+            'started_at': now.millisecondsSinceEpoch,
+          })),
+          TaskReportCard(TaskReport.fromJson({
+            'task_id': 't1',
+            'task_name': '每日追剧',
+            'run_id': 'r2',
+            'status': 'failed',
+            'session_id': 's10',
+            'error': 'Mac mini 不在线',
+            'started_at': now.millisecondsSinceEpoch,
+          })),
+        ]),
+      ),
+    );
+  }
+}
+
 class _Components extends StatelessWidget {
   final SessionController ctl;
   final List<(Json, Object?, String)> list;
@@ -601,6 +667,11 @@ void main() {
       _chat(s);
       await _shot(t, app: _app(s, desktop: true, dark: dark), size: const Size(1280, 2700), name: 'session_full_desktop_$mode');
       debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('定时任务卡片 $mode', (t) async {
+      final s = _state();
+      await _shot(t, app: _app(s, desktop: true, dark: dark, home: _TaskCards(s.controller('s1'))), size: const Size(640, 1000), name: 'task_cards_$mode');
     });
 
     for (final g in _groups.keys) {

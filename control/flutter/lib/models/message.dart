@@ -144,6 +144,36 @@ class Message {
 
   /// show_ui 交互组件（下阶段渲染）
   Json? get ui => jMapOrNull(raw['ui']);
+
+  /// 定时任务执行结果（notice 消息上，docs/spec.md 8.3）
+  TaskReport? get taskReport {
+    final r = jMapOrNull(raw['task_report']);
+    return r == null ? null : TaskReport.fromJson(r);
+  }
+}
+
+class TaskReport {
+  final String taskId;
+  final String taskName;
+  final String runId;
+
+  /// success / failed / cancelled
+  final String status;
+  final String? sessionId;
+  final String summary;
+  final String error;
+  final int startedAt;
+  const TaskReport({required this.taskId, required this.taskName, required this.runId, required this.status, this.sessionId, this.summary = '', this.error = '', this.startedAt = 0});
+  factory TaskReport.fromJson(Json j) => TaskReport(
+        taskId: jStr(j['task_id']),
+        taskName: jStr(j['task_name']),
+        runId: jStr(j['run_id']),
+        status: jStr(j['status']),
+        sessionId: jStrOrNull(j['session_id']),
+        summary: jStr(j['summary']),
+        error: jStr(j['error']),
+        startedAt: jInt(j['started_at']),
+      );
 }
 
 /// 会话事件（docs/api.md 7 SessionEvent），按 kind 区分。

@@ -188,6 +188,24 @@ class H(BaseHTTPRequestHandler):
             return sse(self, tool_chunks("browser_click", {"ref": "e2", "summary": "点击页面上的按钮"}))
         if "浏览器滚动" in content and "browser_scroll" in names:
             return sse(self, tool_chunks("browser_scroll", {"direction": "down"}))
+        # 定时任务（scripts/e2e_tasks.py）
+        if "定时任务「每日追剧」" in system and "task_data_put" in names:
+            if "剧集：1 行" in system:
+                return sse(self, text_chunks("RUN2: 笔记=" + ("有" if "三体追到第 3 集" in system else "无")))
+            return sse(self, tool_chunks("task_data_put", {"table": "剧集", "rows": [{"key": "三体", "data": {"状态": "在追", "已存到": 3}}]}))
+        if "建任务测试" in content and "task_create" in names:
+            return sse(self, tool_chunks("task_create", {"name": "每日追剧", "prompt": "去影视库搜新剧，挑对的那部，存到网盘「追剧」文件夹", "schedule": {"kind": "cron", "expr": "0 9 * * *"}}))
+        if "改任务测试" in content and "task_update" in names:
+            return sse(self, tool_chunks("task_update", {"task": "每日追剧", "schedule": {"kind": "cron", "expr": "30 8 * * 1"}}))
+        if "跑任务测试" in content and "task_run" in names:
+            return sse(self, tool_chunks("task_run", {"task": "每日追剧"}))
+        if "写笔记测试" in content and "task_notes_write" in names:
+            return sse(self, tool_chunks("task_notes_write", {"task": "每日追剧", "content": "三体追到第 3 集"}))
+        if "删任务测试" in content and "task_delete" in names:
+            return sse(self, tool_chunks("task_delete", {"task": "每日追剧"}))
+        if "任务结果呢" in content:
+            seen = any("[系统消息] 定时任务「每日追剧」" in str(m.get("content", "")) for m in msgs)
+            return sse(self, text_chunks("REPORT:" + ("看到了" if seen else "没看到")))
         # 客户端渲染（control/flutter/integration_test）：Markdown 全元素 + 流程图
         if "渲染测试" in content:
             return sse(self, text_chunks(RENDER_DEMO))

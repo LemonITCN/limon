@@ -156,6 +156,9 @@ export function createSessionCtl() {
       case 'retry':
         retry()
         break
+      case 'openSession':
+        if (typeof m.id === 'string' && m.id) onOpen(m.id)
+        break
       case 'loadMore':
         loadMore()
         break
@@ -462,6 +465,8 @@ export function createSessionCtl() {
 
   /** 新会话第一条消息时先建会话，返回新会话 id（交给页面换地址） */
   let onCreated: (id: string) => void = () => {}
+  /** 渲染器里点了「查看这次执行」等：打开另一个会话 */
+  let onOpen: (id: string) => void = () => {}
 
   async function sendRaw(text: string, ids: string[], refs: api.FileRef[] = [], deliver?: string): Promise<boolean> {
     s.sending = true
@@ -746,6 +751,9 @@ export function createSessionCtl() {
     setMcp,
     selectAgent,
     loadMcp,
+    set onOpen(fn: (id: string) => void) {
+      onOpen = fn
+    },
     set onCreated(fn: (id: string) => void) {
       onCreated = fn
     },

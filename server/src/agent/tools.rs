@@ -81,6 +81,10 @@ pub struct BuildInput<'a> {
     pub browser_workers: &'a [String],
     /// 定位找哪台设备（docs/location.md）；工具总是给，拿不到时返回原因
     pub location: super::location::Target,
+    /// 普通会话：能在聊天里管理定时任务（docs/spec.md 8.1）
+    pub task_manage: bool,
+    /// 定时任务自己的会话：只有本任务的笔记与数据工具（docs/spec.md 8.2）
+    pub task_self: bool,
 }
 
 /// show_ui 的工具说明（完整规范见 docs/ui-components.md）。
@@ -162,6 +166,13 @@ pub fn build(st: &St, b: &BuildInput) -> Registry {
             "根据描述画图，图片会显示给用户。可以附参考图（用户上传过的图片 ID）。",
             json!({"type":"object","properties":{"prompt":{"type":"string","description":"画面描述，越具体越好"},"size":{"type":"string","description":"如 1024x1024、1920x1080，默认 1024x1024"},"reference_ids":{"type":"array","items":{"type":"string"}}},"required":["prompt"]}),
         );
+    }
+    // 定时任务
+    {
+        let wl: Vec<String> = b.all_workers.iter().map(|(l, _)| l.clone()).collect();
+        for (n, d, p) in super::task_tools::defs(b.task_manage, b.task_self, &wl) {
+            add(&mut defs, &mut map, n, d, p);
+        }
     }
     // 记忆
     if b.memory_read {
@@ -304,7 +315,7 @@ pub fn tool_title(name: &str) -> &'static str {
         "use_skill" => "使用 Skill",
         "skill_read" => "读取 Skill 附件",
         "skill_install" => "安装 Skill 到电脑",
-        n => n.strip_prefix(super::browser::PREFIX).and_then(super::browser::title).unwrap_or("调用插件"),
+        n => super::task_tools::title(n).or_else(|| n.strip_prefix(super::browser::PREFIX).and_then(super::browser::title)).unwrap_or("调用插件"),
     }
 }
 
@@ -332,6 +343,7 @@ pub fn summarize(name: &str, args: &Value) -> String {
         "memory_delete" => g("id"),
         "use_skill" | "skill_install" => g("name"),
         "skill_read" => format!("{} / {}", g("name"), g("path")),
+        n if n.starts_with("task_") => super::task_tools::summarize(n, args),
         n if n.starts_with(super::browser::PREFIX) => {
             let s = g("summary");
             if !s.is_empty() {
@@ -387,6 +399,11 @@ pub struct ExecCtx<'a> {
     pub agent_id: Option<&'a str>,
     pub skills: &'a [crate::skills::Row],
     pub memory_source: &'a str,
+    /// 定时任务自己的会话：本任务 id（docs/spec.md 8.2）
+    pub task_id: Option<&'a str>,
+    /// 会话的模型、关掉的 MCP（在聊天里新建定时任务时作默认值）
+    pub model: &'a ModelRef,
+    pub disabled_mcp: &'a [String],
 }
 
 /// 确认一次（危险操作或引用新 worker）。
@@ -583,6 +600,7 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
     let g = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match t {
         "show_ui" => show_ui(ctx, args).await,
+        n if n.starts_with("task_") => super::task_tools::execute(ctx, reg, n, args).await,
         "get_location" => super::location::execute(ctx, &reg.location, args).await,
         "web_search" => {
             let q = match crate::search::query_from_args(args) {

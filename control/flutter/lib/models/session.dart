@@ -75,6 +75,15 @@ class ConfirmChoice {
 }
 
 /// 确认请求（docs/api.md 7 confirm）。`secret` 原样保留（填写登录信息卡片下阶段做）。
+/// 确认卡片上的一项（改前 [old] 为空表示没改或新建）
+class ConfirmDetail {
+  final String label;
+  final String value;
+  final String? old;
+  const ConfirmDetail({required this.label, required this.value, this.old});
+  factory ConfirmDetail.fromJson(Json j) => ConfirmDetail(label: jStr(j['label']), value: jStr(j['value']), old: jStrOrNull(j['old']));
+}
+
 class ConfirmInfo {
   final String id;
 
@@ -88,6 +97,9 @@ class ConfirmInfo {
   final List<ConfirmChoice> choices;
   final Json? secret;
 
+  /// kind = task：要写入的定时任务设置，逐项（docs/spec.md 8.1）
+  final List<ConfirmDetail> details;
+
   const ConfirmInfo({
     required this.id,
     this.kind = 'danger',
@@ -98,6 +110,7 @@ class ConfirmInfo {
     this.expiresAt = 0,
     this.choices = const [],
     this.secret,
+    this.details = const [],
   });
 
   factory ConfirmInfo.fromJson(Json j) => ConfirmInfo(
@@ -110,6 +123,7 @@ class ConfirmInfo {
         expiresAt: jInt(j['expires_at']),
         choices: jList(j['choices'], ConfirmChoice.fromJson),
         secret: jMapOrNull(j['secret']),
+        details: jList(j['details'], ConfirmDetail.fromJson),
       );
 
   static ConfirmInfo? tryParse(Object? v) {
