@@ -44,7 +44,8 @@ val checkReleaseSigning by tasks.registering {
 
 android {
     namespace = "cn.lemonit.limon"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications、androidx.core 1.19 要求至少用 API 37 编译（只影响编译，targetSdk 不变）
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

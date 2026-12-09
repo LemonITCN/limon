@@ -65,7 +65,7 @@ build_macos() {
   done < <(find "$app/Contents/Frameworks" -depth \( -name '*.framework' -o -name '*.dylib' \) -print0 2>/dev/null)
   codesign --force --options runtime --timestamp=none --entitlements "$APP/macos/Runner/Release.entitlements" --sign "$sid" "$app"
   codesign --verify --deep --strict "$app"
-  codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Authority|Signature|Runtime|TeamIdentifier)" || true
+  codesign -dvv "$app" 2>&1 | grep -E "^(Identifier|Authority|Signature|Runtime|TeamIdentifier)" || true
   # 构建目录里的副本不登记到启动服务（避免系统里出现多份同名应用）
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$app" >/dev/null 2>&1 || true
 

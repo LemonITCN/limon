@@ -373,7 +373,7 @@ jobs:
         run: scripts/build-control-flutter.sh macos
       - name: 核对签名身份
         run: |
-          codesign -dv control/flutter/build/macos/Build/Products/Release/Limon.app 2>&1 | grep -F "Authority=$LIMON_MACOS_SIGN_IDENTITY" \
+          codesign -dvv control/flutter/build/macos/Build/Products/Release/Limon.app 2>&1 | grep -F "Authority=$LIMON_MACOS_SIGN_IDENTITY" \
             || { echo "Limon.app 没有用登记的身份签名"; exit 1; }
       - name: iOS（未签名）
         run: scripts/build-control-flutter.sh ios
