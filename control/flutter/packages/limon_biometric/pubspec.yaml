@@ -1,0 +1,22 @@
+name: limon_biometric
+description: Limon 生物识别解锁密钥（Apple Secure Enclave，docs/security.md 2.3）。
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.44.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: LimonBiometricPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: LimonBiometricPlugin
+        sharedDarwinSource: true

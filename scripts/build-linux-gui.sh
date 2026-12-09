@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
-# Linux 三个 GTK 应用的构建与打包（docs/release.md）：
-#   limon-control-<v>-linux-<arch>.deb / .tar.gz   Limon（control）
+# Linux 两个 GTK 有头版应用的构建与打包（docs/release.md）：
 #   Limon-Worker-App-<v>-linux-<arch>.deb               Limon Worker 有头版（内含 limon-worker）
 #   Limon-Server-App-<v>-linux-<arch>.deb               Limon Server 有头版（内含 limon-server）
-# 产物放 out/。
+# 产物放 out/。客户端 Limon 是 Flutter 工程，用 scripts/build-control-flutter.sh linux 构建。
 #
-# 在 CI 的 ubuntu-24.04 runner 上跑（WebKitGTK 6.0 / libadwaita 1.5 要 24.04 起）。需要的系统包：
-#   sudo apt-get install -y libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev pkg-config dpkg-dev
-#   以及 Node 20+（构建对话渲染器）。
+# 在 CI 的 ubuntu-24.04 runner 上跑（libadwaita 1.5 要 24.04 起）。需要的系统包：
+#   sudo apt-get install -y libgtk-4-dev libadwaita-1-dev pkg-config dpkg-dev
 #
 # 环境变量：
 #   LIMON_VERSION       版本号（必填，如 0.1.42；编进程序并写进 deb）
 #   LIMON_WORKER_BIN    已编好的 limon-worker（打进 Limon Worker 的 deb）
 #   LIMON_SERVER_BIN    已编好的 limon-server（打进 Limon Server 的 deb）
 #   OUT                 输出目录，默认 out
-#   SKIP_RENDERER=1     跳过渲染器构建（已经有 control/shared/renderer/dist/renderer.html）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,13 +39,7 @@ esac
 
 # ---------------- 构建 ----------------
 
-if [ "${SKIP_RENDERER:-}" != "1" ]; then
-  scripts/build-renderer.sh
-fi
-RENDERER="control/shared/renderer/dist/renderer.html"
-[ -f "$RENDERER" ] || { echo "缺少 $RENDERER" >&2; exit 1; }
-
-# Linux 图形应用自成一个工作区（control/linux/Cargo.toml），target 在 control/linux/target
+# Linux 图形应用自成一个工作区（control/linux/Cargo.toml：worker/linux 与 server-gui/linux），target 在 control/linux/target
 cargo build --release --manifest-path control/linux/Cargo.toml --workspace
 TARGET="${CARGO_TARGET_DIR:-control/linux/target}/release"
 
@@ -115,23 +106,6 @@ build_deb() {
   dpkg-deb --build --root-owner-group -Zxz "$root" "$OUT/$file" >/dev/null
   echo "$OUT/$file"
 }
-
-# ---------------- Limon（control） ----------------
-
-R="$WORK/control"
-mkdir -p "$R/DEBIAN"
-install -Dm755 "$TARGET/limon" "$R/usr/bin/limon"
-install -Dm644 "$RENDERER" "$R/usr/share/limon/renderer.html"
-install -Dm644 control/linux/packaging/cn.lemonit.Limon.desktop "$R/usr/share/applications/cn.lemonit.Limon.desktop"
-install -Dm644 control/linux/packaging/cn.lemonit.Limon.metainfo.xml "$R/usr/share/metainfo/cn.lemonit.Limon.metainfo.xml"
-install -Dm644 LICENSE "$R/usr/share/doc/limon/copyright"
-install_icons "$R" limon cn.lemonit.Limon
-DEPS="$(shlibdeps "$R/usr/bin/limon")"
-build_deb "$R" limon "Limon：可以私有部署的 AI 管家（客户端）" "${DEPS:-libgtk-4-1, libadwaita-1-0, libwebkitgtk-6.0-4}" \
-  "Recommends: gnome-keyring | kwalletmanager | keepassxc" "limon-control-$V-linux-$ARCH.deb"
-# 免安装的压缩包（解开后 usr/bin/limon 直接运行，渲染器在 ../share/limon）
-tar -C "$R" -czf "$OUT/limon-control-$V-linux-$ARCH.tar.gz" --owner=0 --group=0 usr
-echo "$OUT/limon-control-$V-linux-$ARCH.tar.gz"
 
 # ---------------- Limon Worker ----------------
 

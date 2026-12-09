@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 构建对话渲染器（control/shared/renderer），产物 control/shared/renderer/dist/renderer.html。
-# 各端的构建脚本先调它，再把 renderer.html 复制进自己的资源目录（docs/renderer.md）。
+# 网页聊天（server/web/scripts/copy-renderer.mjs）构建前复制它（docs/renderer.md）。客户端已改 Flutter，不再用它。
 set -euo pipefail
 cd "$(dirname "$0")/../control/shared/renderer"
 if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then

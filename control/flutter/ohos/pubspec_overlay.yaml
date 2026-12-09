@@ -1,0 +1,45 @@
+# 鸿蒙构建时合并进 pubspec.yaml（只在 scripts/build-control-flutter.sh ohos 的暂存副本 target/control-ohos 里合并，
+# 主工程的 pubspec.yaml / pubspec.lock 不动，iOS、安卓、macOS、Windows、Linux 的依赖解析不受影响）。
+#
+# ${OHOS_PACKAGES}    社区的 flutter_packages 鸿蒙分支（https://gitcode.com/CPF-Flutter/flutter_packages，oh-3.47.7-dev），
+#                     脚本没找到时浅克隆到 ~/development/flutter_ohos_packages
+# ${OHOS_INAPPWEBVIEW} 社区的 flutter_inappwebview 鸿蒙分支（https://gitcode.com/CPF-Flutter/flutter_inappwebview，br_v6.1.5_ohos），
+#                     没找到时浅克隆到 ~/development/flutter_ohos_inappwebview
+#
+# ${OHOS_PATCHED}     暂存目录里打过补丁的包（target/control-ohos/.ohos_patched）
+#
+# 只认两段：dependencies（加进主工程依赖）与 dependency_overrides（覆盖）。
+
+dependencies:
+  # 自写的鸿蒙平台能力（ArkTS）：安全存储、应用信息、分享、存相册、生物识别、定位、系统通知（lib/platform/ohos.dart）
+  limon_ohos:
+    path: packages/limon_ohos
+  # 官方插件的鸿蒙实现（联合插件，直接依赖即生效）
+  path_provider_ohos:
+    path: ${OHOS_PACKAGES}/packages/path_provider/path_provider_ohos
+  shared_preferences_ohos:
+    path: ${OHOS_PACKAGES}/packages/shared_preferences/shared_preferences_ohos
+  url_launcher_ohos:
+    path: ${OHOS_PACKAGES}/packages/url_launcher/url_launcher_ohos
+  file_selector_ohos:
+    path: ${OHOS_PACKAGES}/packages/file_selector/file_selector_ohos
+  image_picker_ohos:
+    path: ${OHOS_PACKAGES}/packages/image_picker/image_picker_ohos
+  # 复制到暂存目录打过 API 22 编译补丁的副本（脚本里 seekToDefaultPosition 那一处）
+  video_player_ohos:
+    path: ${OHOS_PATCHED}/video_player_ohos
+
+dependency_overrides:
+  # 鸿蒙分支的 TargetPlatform 多一个 ohos：pub 上的 material_ui / cupertino_ui 的 switch 编不过，用社区改过的
+  material_ui:
+    path: ${OHOS_PACKAGES}/packages/material_ui
+  cupertino_ui:
+    path: ${OHOS_PACKAGES}/packages/cupertino_ui
+  # video_player_ohos 依赖 git 上的 pigeon，换成本地副本（只是代码生成工具，运行时不用）
+  pigeon:
+    path: ${OHOS_PACKAGES}/packages/pigeon
+  # 内置浏览器：社区的 6.1.5 鸿蒙版（ArkWeb），与主工程用的 6.1.5 同版本
+  flutter_inappwebview:
+    path: ${OHOS_INAPPWEBVIEW}/flutter_inappwebview
+  flutter_inappwebview_platform_interface:
+    path: ${OHOS_INAPPWEBVIEW}/flutter_inappwebview_platform_interface

@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<paths>
-    <!-- 检查更新下载的安装包 -->
-    <cache-path name="updates" path="updates/" />
-    <!-- 会话里下载后分享的附件 -->
-    <cache-path name="shared" path="shared/" />
-    <!-- 拍照添加附件 -->
-    <cache-path name="camera" path="camera/" />
-</paths>

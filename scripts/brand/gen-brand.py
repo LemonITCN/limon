@@ -21,12 +21,12 @@ BG = '#1F2328'
 YELLOW = '#FFE73C'
 GREEN = '#5AD94C'
 BADGE = '#2C3238'
-# 图标主体（含角标）相对 1024 画布的缩放；安卓自适应图标在 control/android/scripts/gen_icon.py 里再按安全区缩一次
+# 图标主体（含角标）相对 1024 画布的缩放；安卓自适应图标按安全区再缩一次（control/flutter/android 里的前景图）
 ART_SCALE = 0.74
 
 
 # 主体：柠檬宝宝（圆滚滚的柠檬果，头顶一根绿色闪电嫩芽，大眼睛、绿腮红、小微笑）。
-# 只用 path / circle，安卓 VectorDrawable 转换脚本（control/android/scripts/gen_icon.py）按 data-role 处理：
+# 只用 path / circle，按 data-role 区分图层：
 #   body 主体剪影（单色图标里保留）、hole 在单色图标里挖空、face / shine 只在彩色图标里出现
 CX, CY = 512, 606
 TILT = -18

@@ -1,0 +1,17 @@
+name: limon_diagram
+description: "Limon 流程图引擎：mermaid 语法解析、自动布局、Canvas 绘制，可导出 PNG / SVG。"
+version: 0.1.0
+publish_to: 'none'
+
+environment:
+  sdk: ^3.14.2
+  flutter: ">=3.30.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

@@ -1,0 +1,11 @@
+{
+  "app": {
+    "bundleName": "cn.lemonit.limon",
+    "vendor": "lemonit",
+    // 版本由 scripts/build-control-flutter.sh ohos 按 LIMON_VERSION / LIMON_BUILD_NUMBER 改写（flutter build hap 的 --build-name / --build-number）
+    "versionCode": 1000000,
+    "versionName": "0.1.0",
+    "icon": "$media:layered_image",
+    "label": "$string:app_name"
+  }
+}

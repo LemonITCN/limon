@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!--
+  发布版不开 App 沙盒（同旧的原生 Limon.app）：检查更新要整包替换「应用程序」里的 Limon.app 并重开。
+  scripts/build-control-flutter.sh macos 用这份权限、hardened runtime 与固定的代码签名身份重新签名（docs/signing.md）；
+  自签证书没有团队 ID，内嵌的 Flutter / 插件框架过不了库校验，所以关掉库校验。
+-->
+<dict>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<key>com.apple.security.personal-information.location</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+</dict>
+</plist>

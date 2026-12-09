@@ -1,0 +1,9 @@
+{
+  "name": "limon_ohos",
+  "version": "0.1.0",
+  "description": "Limon 鸿蒙端平台能力（Flutter 插件）",
+  "main": "index.ets",
+  "author": "lemonit",
+  "license": "MIT",
+  "dependencies": {}
+}

@@ -30,10 +30,24 @@ GitHub Actions（`.github/workflows/release.yml`）在推送 `v*` 标签或手�
 
 | 脚本 | 产物 |
 |---|---|
-| `scripts/build-renderer.sh` | 对话渲染器 `renderer.html` |
-| `scripts/build-ffi-apple.sh` | `LimonCore.xcframework` + Swift 绑定 |
-| `scripts/build-apple.sh` | Limon.app、Limon Worker.app、Limon Server.app、iOS IPA |
-| `scripts/build-android.sh` | APK |
-| `scripts/build-windows.sh` | Windows 三个应用 |
-| `scripts/build-linux-gui.sh` | Linux 三个 GTK 应用的 deb |
-| `control/harmony/scripts/build.sh` | 鸿蒙 HAP（本机，需华为签名） |
+| `scripts/build-control-flutter.sh macos` | `limon-control-<v>-macos-universal.zip`（Limon.app，arm64 + x86_64，固定身份代码签名） |
+| `scripts/build-control-flutter.sh ios` | `limon-control-<v>-ios.ipa`（未签名） |
+| `scripts/build-control-flutter.sh windows` | `limon-control-<v>-windows-x86_64.zip`（`Limon\Limon.exe` 与 Flutter 运行库，有证书时代码签名） |
+| `scripts/build-control-flutter.sh linux` | `limon-control-<v>-linux-<arch>.deb` 与 `.tar.gz` |
+| `scripts/build-control-flutter.sh android` | `limon-control-<v>-android.apk`（正式签名） |
+| `scripts/build-control-flutter.sh ohos [debug\|release]` | `limon-control-<v>-harmony.hap`（鸿蒙，只在本机构建；没有签名文件时文件名带 `-unsigned`，调试包带 `-debug`） |
+| `scripts/build-apple.sh` | Limon Worker.app、Limon Server.app |
+| `scripts/build-windows.sh` | Windows 的 Limon Worker、Limon Server |
+| `scripts/build-linux-gui.sh` | Linux 的 Limon Worker、Limon Server 两个 GTK 应用的 deb（工作区 control/linux） |
+| `scripts/build-renderer.sh` | 对话渲染器 `renderer.html`（只给网页聊天用） |
+
+### 客户端（Flutter，control/flutter）
+
+- 版本号：`LIMON_VERSION`（`0.1.<n>`）写进 `flutter build --build-name`（预发布后缀去掉），`LIMON_BUILD_NUMBER` 写进 `--build-number`：安卓 versionCode、Apple CFBundleVersion、Windows 文件版本第四段。CI 用工作流运行序号（与旧原生客户端的 versionCode 同一序列，只增不减，旧版可以直接覆盖升级）；本机不设时取版本号最后一段。
+- macOS：`flutter build macos` 出通用二进制，脚本再用 `LIMON_MACOS_SIGN_IDENTITY` 由里到外重新签名（hardened runtime，权限 `control/flutter/macos/Runner/Release.entitlements`：不开沙盒，自动更新要整包替换 /Applications/Limon.app）。没有身份时临时签名，只能本机试用。证书是自签的，不能公证。
+- Windows：可执行文件名 `Limon.exe`（`control/flutter/windows/CMakeLists.txt` 的 BINARY_NAME），压缩包里是 `Limon` 文件夹；旧客户端的自动更新也能接上。
+- Linux：deb 包名 `limon`，整个 Flutter bundle 装在 `/usr/lib/limon`，`/usr/bin/limon` 链接过去；桌面文件与图标 ID `cn.lemonit.limon`（`control/flutter/linux/packaging/`）；依赖由 dpkg-shlibdeps 算出，另加 `libmpv2 | libmpv1`（视频播放）。压缩包解开是 `limon/` 文件夹，直接运行 `limon/limon`。
+- 安卓：签名配置在 `control/flutter/android/app/build.gradle.kts`，只从环境变量读 keystore（docs/signing.md），缺任何一项发布构建失败，绝不退回调试签名、绝不生成新密钥；脚本出包后用 apksigner 核对证书指纹。
+- 鸿蒙：HAP 只在本机构建，不进 CI 与 GitHub 发布（CI 没有华为签名材料，也没有 DevEco Studio）。用 OpenHarmony 社区的 Flutter 分支（`~/development/flutter_ohos`，不进全局 PATH）与本机 DevEco Studio 的 SDK；工程在 `control/flutter/ohos`（bundleName `cn.lemonit.limon`）。脚本把工程复制到 `target/control-ohos` 再构建：合并 `control/flutter/ohos/pubspec_overlay.yaml`（官方插件的鸿蒙实现、自写的 `packages/limon_ohos`、社区 fork 的 material_ui / cupertino_ui / pigeon / flutter_inappwebview），主工程的 pubspec.lock 与构建目录不动；社区仓库浅克隆到 `~/development/flutter_ohos_packages`、`~/development/flutter_ohos_inappwebview`。本机 DevEco 的 SDK 是 API 22，社区引擎与 video_player_ohos 用到了 API 24 / 26 的符号，脚本用 `control/flutter/ohos/patch_embedding.py` 与复制后打补丁绕开（换成 API 26 的 SDK 后可去掉）。签名读 `control/flutter/ohos/signing.local.json`（或环境变量 `LIMON_OHOS_SIGNING` 指的文件，格式同 hvigor 的 signingConfigs[].material，不进 git）；没有就出未签名包，不生成新证书。
+- CI 安装 Flutter 3.50.2（`subosito/flutter-action`）。Linux runner 另装 `libgtk-3-dev libsecret-1-dev libjsoncpp-dev libmpv-dev clang cmake ninja-build`。
+- 应用内检查更新：`control/flutter/lib/platform/updater.dart`，规则见 [spec.md 10](spec.md)。

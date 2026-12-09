@@ -1,0 +1,18 @@
+name: limon_webview_linux
+description: Limon 内置浏览器的 Linux WebView（WebKitGTK 4.1，叠在 Flutter 窗口的 GtkOverlay 上，docs/browser.md）。
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.44.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      linux:
+        pluginClass: LimonWebviewLinuxPlugin

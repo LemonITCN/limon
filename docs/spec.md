@@ -25,10 +25,9 @@ Limon 是可以私有部署的 AI 管家：在手机、平板或电脑上对话�
 | `crates/limon-llm` | OpenAI 兼容流式对话客户端（首期 OpenCode Go），服务器用 |
 | `crates/limon-mcp` | MCP 客户端（stdio、Streamable HTTP），服务器与 worker 共用 |
 | `crates/limon-tools` | 电脑控制工具：命令、文件、截屏、鼠标键盘、剪贴板、进程，worker 用 |
-| `crates/limon-client` | control 端公共内核：登录、请求、事件流；经 uniffi 导出给 Swift / Kotlin / C#，经 napi 导出给鸿蒙 |
 | `server/` | `limon-server`（Rust + axum + SQLite），含 agent loop（`server/src/agent/`）；`server/web` 网页聊天与管理后台（Vue 3 + Vite，打进可执行文件；聊天对话区复用共用渲染器） |
 | `worker/` | `worker/cli`（`limon-worker`），`worker/macos`、`worker/windows`、`worker/linux`（有头版界面） |
-| `control/` | `macos`（SwiftUI）、`windows`（WPF）、`linux`（GTK4 + Rust）、`android`（Kotlin + Compose）、`ios`（SwiftUI）、`harmony`（ArkTS + ArkUI） |
+| `control/` | `flutter`：Limon 客户端六端一套（iOS、安卓、macOS、Windows、Linux、鸿蒙，docs/flutter.md）；`apple/LimonUI`、`windows/Shared`、`linux`：Worker / Server 有头版共用的界面代码；`shared/renderer`：服务器网页聊天的对话渲染器；`shared/browser`：内置浏览器注入脚本 |
 | `server-gui/` | `macos`、`windows`、`linux`：Limon Server 有头版 |
 | `scripts/` | 构建、打包、图标生成、端到端测试 |
 
@@ -203,7 +202,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 
 - 全部在 GitHub Secrets；维护者本机备份在仓库 `.secrets/`（已 gitignore，绝不提交）。
 - CI 缺任何一把密钥时构建失败，不退回调试签名；安卓构建后核对证书 SHA-256 与 `docs/signing.md` 登记的指纹一致，发布签名的公钥与编进程序的公钥一致。
-- iOS 出未签名 IPA；鸿蒙 HAP 要华为颁发的证书，在本机用 `control/harmony/scripts/build.sh` 打包，CI 只编鸿蒙内核适配层。
+- iOS 出未签名 IPA；鸿蒙 HAP 要华为颁发的证书，在本机用 `scripts/build-control-flutter.sh ohos` 打包（docs/release.md）。
 
 ## 12. 数据存储时长
 

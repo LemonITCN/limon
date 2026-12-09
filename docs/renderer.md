@@ -1,6 +1,6 @@
 # 对话渲染器与桥接协议
 
-六个客户端的**会话页对话区**都用同一个网页渲染器（`control/shared/renderer`，构建成单个文件 `renderer.html`，打进各客户端的资源里，离线可用）。外围的会话列表、顶栏、输入区、设置等是原生界面。
+服务器网页聊天（server/web）的对话区用这个网页渲染器（`control/shared/renderer`，构建成单个文件 `renderer.html`）。Limon 客户端已改为 Flutter 原生绘制（docs/flutter.md），不再使用它；下文「宿主」指嵌入它的网页。
 
 构建：`scripts/build-renderer.sh`（需要 Node 20+），产物复制到各端资源目录（见脚本），不入库。
 

@@ -1,0 +1,9 @@
+analyzer:
+  exclude:
+    - build/**
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # 各类图的模型在 src 内部使用，字段类型私有不影响对外接口
+    library_private_types_in_public_api: false

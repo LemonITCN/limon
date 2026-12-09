@@ -8,7 +8,6 @@ members = [
     "crates/limon-llm",
     "crates/limon-mcp",
     "crates/limon-tools",
-    "crates/limon-client",
     "server",
     "worker/cli",
 ]

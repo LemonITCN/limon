@@ -1,0 +1,7 @@
+{
+  "module": {
+    "name": "limon_ohos",
+    "type": "har",
+    "deviceTypes": ["default", "tablet", "2in1"]
+  }
+}

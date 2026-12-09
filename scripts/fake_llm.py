@@ -46,6 +46,32 @@ def tool_chunks(name, args):
     ]
 
 
+RENDER_DEMO = """## 渲染测试
+
+这是**粗体**、*斜体*、`行内代码`，公式 $E=mc^2$。
+
+| 目录 | 大小 |
+|:--|--:|
+| ~/Library/Caches | 18.2 GB |
+| ~/Downloads | 6.1 GB |
+
+```python
+def hello(name: str) -> str:
+    return f"你好，{name}"
+```
+
+```mermaid
+flowchart LR
+  A[收到消息] --> B{要用电脑吗}
+  B -->|是| C[调用 worker]
+  B -->|否| D[直接回答]
+```
+
+- [x] 已完成
+- [ ] 未完成
+"""
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -162,6 +188,9 @@ class H(BaseHTTPRequestHandler):
             return sse(self, tool_chunks("browser_click", {"ref": "e2", "summary": "点击页面上的按钮"}))
         if "浏览器滚动" in content and "browser_scroll" in names:
             return sse(self, tool_chunks("browser_scroll", {"direction": "down"}))
+        # 客户端渲染（control/flutter/integration_test）：Markdown 全元素 + 流程图
+        if "渲染测试" in content:
+            return sse(self, text_chunks(RENDER_DEMO))
         if "【用户调用了 Skill" in content:
             return sse(self, text_chunks("SKILL-INVOKED"))
         if "[引用 " in content:

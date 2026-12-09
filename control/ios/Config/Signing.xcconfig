@@ -1,8 +1,0 @@
-// 装到真机需要开发团队：写进 Config/Signing.local.xcconfig（不进 git），例如
-//   DEVELOPMENT_TEAM = ABCDE12345
-// CI 用 scripts/build-apple.sh 出未签名 IPA（CODE_SIGNING_ALLOWED=NO）。
-CODE_SIGN_STYLE = Automatic
-CODE_SIGN_IDENTITY = Apple Development
-DEVELOPMENT_TEAM =
-
-#include? "Signing.local.xcconfig"

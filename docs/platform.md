@@ -22,7 +22,7 @@ Limon 的 AI 平台能力。设计参考了 Claude Code（CLAUDE.md + 自动记�
 
 各端与管理后台用同一张表（存名字；名字不认识时用 `bot` 与 `lemon`）。
 
-**图标**（40 个 Lucide 图标名，形状取 Lucide 官方路径）：`bot` `sparkles` `code` `terminal` `languages` `book-open` `pen-line` `file-text` `search` `globe` `brain` `lightbulb` `calculator` `chart-line` `database` `server` `monitor` `cpu` `shield` `wrench` `palette` `image` `camera` `music` `mail` `calendar` `clock` `briefcase` `graduation-cap` `heart` `star` `rocket` `map` `shopping-cart` `messages-square` `list-checks` `folder` `user` `flask-conical` `scale`。参考实现：control/harmony/entry/src/main/ets/theme/AgentStyle.ets。
+**图标**（40 个 Lucide 图标名，形状取 Lucide 官方路径）：`bot` `sparkles` `code` `terminal` `languages` `book-open` `pen-line` `file-text` `search` `globe` `brain` `lightbulb` `calculator` `chart-line` `database` `server` `monitor` `cpu` `shield` `wrench` `palette` `image` `camera` `music` `mail` `calendar` `clock` `briefcase` `graduation-cap` `heart` `star` `rocket` `map` `shopping-cart` `messages-square` `list-checks` `folder` `user` `flask-conical` `scale`。参考实现：control/flutter/lib/pages/kit.dart。
 
 **颜色**：
 
