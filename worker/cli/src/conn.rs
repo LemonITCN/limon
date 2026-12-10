@@ -264,6 +264,8 @@ async fn session(sh: &Arc<Shared>, cfg: &Config) -> Result<Ended> {
                     ServerToWorker::ToolCall(req) => {
                         let sh2 = sh.clone();
                         let call_id = req.call_id.clone();
+                        // 登记完才放锁：工具很快执行完时，任务里的 remove 要等登记之后，不会留下删不掉的记录
+                        let mut running = sh.running.lock();
                         let h = tokio::spawn(async move {
                             let r = execute(&sh2, *req).await;
                             sh2.running.lock().remove(&r.call_id);
@@ -271,12 +273,17 @@ async fn session(sh: &Arc<Shared>, cfg: &Config) -> Result<Ended> {
                             sh2.status.lock().running_tools = sh2.running.lock().len();
                             sh2.send(WorkerToServer::ToolResult(Box::new(r)));
                         });
-                        sh.running.lock().insert(call_id, h.abort_handle());
+                        running.insert(call_id, h.abort_handle());
+                        let n = running.len();
+                        drop(running);
                         *sh.last_busy.lock() = std::time::Instant::now();
-                        sh.status.lock().running_tools = sh.running.lock().len();
+                        sh.status.lock().running_tools = n;
                     }
                     ServerToWorker::Cancel { call_id } => {
-                        if let Some(h) = sh.running.lock().remove(&call_id) {
+                        // 先取出来再判断：写成 `if let Some(h) = sh.running.lock().remove(..)` 时锁要到整个块结束才放，
+                        // 块里再拿同一把锁就自己锁死，连接循环和所有查状态的地方全卡住（2026-12-10 树莓派掉线）
+                        let removed = sh.running.lock().remove(&call_id);
+                        if let Some(h) = removed {
                             h.abort();
                             *sh.last_busy.lock() = std::time::Instant::now();
                             sh.status.lock().running_tools = sh.running.lock().len();

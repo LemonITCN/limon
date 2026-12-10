@@ -50,8 +50,11 @@ enum Cmd {
     },
     /// 卸载服务
     UninstallService,
+    /// 启动服务
     StartService,
+    /// 停止服务
     StopService,
+    /// 重启服务
     RestartService,
     /// 本机的 MCP 服务器
     Mcp {
@@ -189,6 +192,10 @@ fn rt() -> Result<tokio::runtime::Runtime> {
 fn real_main() -> Result<()> {
     let cli = Cli::parse();
     let dir = config::data_dir();
+    // 装的是开机自启服务（root，数据在系统目录）时，不带 sudo 运行会用另一份用户目录，看到的是另一台 worker
+    if service::installed() == Some(true) && !config::is_root() && cfg!(unix) && !Config::path(&dir).exists() && !matches!(cli.cmd, Some(Cmd::Version)) {
+        bail!("这台电脑装的是开机自启的服务，数据在 {}，请加 sudo 运行（sudo limon-worker …）", config::system_data_dir().display());
+    }
     match cli.cmd {
         None if std::io::stdin().is_terminal() && std::env::args_os().len() <= 1 => menu(&dir),
         None | Some(Cmd::Run { .. }) => {
@@ -226,6 +233,9 @@ fn real_main() -> Result<()> {
             }
             service::install(system)?;
             println!("已安装并启动服务（{}）。", if system { "开机自启，无头" } else { "登录后自启" });
+            if Config::load(&dir).is_some_and(|c| c.joined()) {
+                wait_ready(&dir);
+            }
             Ok(())
         }
         Some(Cmd::UninstallService) => {
@@ -233,9 +243,20 @@ fn real_main() -> Result<()> {
             println!("已卸载服务。");
             Ok(())
         }
-        Some(Cmd::StartService) => service::control("start"),
-        Some(Cmd::StopService) => service::control("stop"),
-        Some(Cmd::RestartService) => service::control("restart"),
+        Some(Cmd::StartService) | Some(Cmd::RestartService) => {
+            let restart = matches!(cli.cmd, Some(Cmd::RestartService));
+            service::control(if restart { "restart" } else { "start" })?;
+            println!("已{}服务。", if restart { "重启" } else { "启动" });
+            if Config::load(&dir).is_some_and(|c| c.joined()) {
+                wait_ready(&dir);
+            }
+            Ok(())
+        }
+        Some(Cmd::StopService) => {
+            service::control("stop")?;
+            println!("已停止服务（开机后仍会自动启动；不想要就卸载服务）。");
+            Ok(())
+        }
         Some(Cmd::Permission { level }) => {
             let p = Permission::parse(&level).context("档位只能是 full、confirm、readonly")?;
             match rt()?.block_on(control::call(&dir, "PUT", "/permission", Some(json!({"permission": p})))) {
@@ -320,6 +341,13 @@ async fn run(dir: std::path::PathBuf) -> Result<()> {
 
 async fn join(dir: &std::path::Path, code: &str, name: Option<String>) -> Result<()> {
     let (server, token) = config::parse_join_code(code)?;
+    if let Some(old) = Config::load(dir).filter(|c| c.joined()) {
+        println!("这台电脑已经加入了 {}，在 Limon 里叫「{}」。", old.server.split('#').next().unwrap_or(&old.server), old.name);
+        println!("重新加入会换成新的身份（注册码只能用一次，原来那台 worker 要在管理后台删掉）。");
+        if !std::io::stdin().is_terminal() || !confirm("继续重新加入？")? {
+            bail!("没有重新加入");
+        }
+    }
     let addr = limon_net::ServerAddr::parse(&server)?;
     let key = limon_crypto::SignKey::generate();
     let hostname = hostname::get().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
@@ -351,8 +379,13 @@ async fn join(dir: &std::path::Path, code: &str, name: Option<String>) -> Result
     let _ = std::fs::remove_file(dir.join("mcp.json"));
     println!("已加入服务器，这台电脑在 Limon 里叫「{}」。", r.name);
     if service::installed().is_some() {
-        let _ = service::control("restart");
-        println!("服务已重启并连接服务器。");
+        match service::control("restart") {
+            Ok(()) => {
+                println!("已重启服务。");
+                wait_ready(dir);
+            }
+            Err(e) => println!("重启服务失败：{e:#}\n用 limon-worker restart-service 再试（开机自启的服务要 sudo）。"),
+        }
     } else {
         println!("下一步：运行 limon-worker install-service 装成登录自启（或 limon-worker run 前台运行）。");
     }
@@ -371,6 +404,9 @@ fn status_value(dir: &std::path::Path) -> Value {
         "auto_update": cfg.as_ref().map(|c| c.auto_update).unwrap_or(true),
         "install_kind": update::kind().as_str(),
         "service": service::installed().map(|s| if s { "system" } else { "user" }),
+        "service_active": service::active(),
+        // 控制接口已经开过（服务启动过一会儿了）；这时还连不上就是服务没有响应
+        "control_up": config::load_control(dir).is_some_and(|c| pid_alive(c.pid)),
         "running": running.is_some(),
         "live": running,
         "data_dir": dir.display().to_string(),
@@ -390,20 +426,81 @@ fn print_status(v: &Value) {
         println!("  本机最高权限：{}", p.label());
     }
     println!("  服务：{}", match v["service"].as_str() { Some("system") => "已安装（开机自启，无头）", Some(_) => "已安装（登录后自启）", None => "未安装" });
-    match v.get("live").filter(|l| !l.is_null()) {
-        Some(l) => {
-            let s = &l["status"];
-            println!("  运行中：{}", if s["connected"].as_bool().unwrap_or(false) { "已连接服务器".to_string() } else { format!("未连接（{}）", s["last_error"].as_str().unwrap_or("")) });
-            if let Some(m) = l["mcp"].as_array() {
-                for x in m {
-                    println!("  MCP {}：{}{}", x["name"].as_str().unwrap_or(""), x["state"].as_str().unwrap_or(""), x["error"].as_str().filter(|e| !e.is_empty()).map(|e| format!("（{e}）")).unwrap_or_default());
-                }
-            }
+    println!("  运行状态：{}", run_state(v));
+    if let Some(m) = v.get("live").and_then(|l| l["mcp"].as_array()) {
+        for x in m {
+            println!("  MCP {}：{}{}", x["name"].as_str().unwrap_or(""), x["state"].as_str().unwrap_or(""), x["error"].as_str().filter(|e| !e.is_empty()).map(|e| format!("（{e}）")).unwrap_or_default());
         }
-        None => println!("  运行中：否"),
     }
     println!("  图形会话：{}", if v["has_gui"].as_bool().unwrap_or(false) { "有" } else { "没有（不能截屏和操作鼠标键盘）" });
     println!("  数据目录：{}", v["data_dir"].as_str().unwrap_or(""));
+}
+
+fn pid_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        unsafe { libc::kill(pid as i32, 0) == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+/// 运行状态：本机控制接口连得上就看连接结果；连不上再问系统的服务管理器（刚启动时控制接口还没开）。
+fn run_state(v: &Value) -> String {
+    if let Some(l) = v.get("live").filter(|l| !l.is_null()) {
+        let s = &l["status"];
+        let err = s["last_error"].as_str().unwrap_or("");
+        return if s["connected"].as_bool().unwrap_or(false) {
+            "运行中，已连接服务器".into()
+        } else if !v["joined"].as_bool().unwrap_or(false) {
+            "运行中，等待加入服务器".into()
+        } else if err.is_empty() {
+            "运行中，正在连接服务器…".into()
+        } else {
+            format!("运行中，连不上服务器（{err}）")
+        };
+    }
+    match (v["service"].as_str(), v["service_active"].as_bool()) {
+        (Some(_), Some(true)) if v["control_up"].as_bool() == Some(true) => "服务在运行但没有响应（重启服务试试，并把最近日志发给开发者）".into(),
+        (Some(_), Some(true)) => "服务正在启动…".into(),
+        (Some(_), Some(false)) => "已停止".into(),
+        (Some(_), None) => "没有运行".into(),
+        (None, _) => "没有运行（还没装成服务）".into(),
+    }
+}
+
+/// 启动、重启、加入之后等服务连上服务器再报告（最多 20 秒）
+fn wait_ready(dir: &std::path::Path) {
+    print!("等待服务连接服务器");
+    let _ = std::io::stdout().flush();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut last = String::new();
+    while std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let v = status_value(dir);
+        last = run_state(&v);
+        if v["live"]["status"]["connected"].as_bool() == Some(true) {
+            println!("\n已连接服务器 {}。", v["server"].as_str().unwrap_or("").split('#').next().unwrap_or(""));
+            return;
+        }
+        if v["service_active"].as_bool() == Some(false) {
+            break;
+        }
+        print!(".");
+        let _ = std::io::stdout().flush();
+    }
+    println!("\n还没有连上：{last}。稍后在菜单里看「运行状态」，或选「查看最近日志」找原因。");
+}
+
+fn confirm(prompt: &str) -> Result<bool> {
+    print!("{prompt}（y/N）");
+    std::io::stdout().flush()?;
+    let mut c = String::new();
+    std::io::stdin().lock().read_line(&mut c)?;
+    Ok(matches!(c.trim(), "y" | "Y" | "yes"))
 }
 
 fn kv(list: &[String]) -> Result<Vec<KeyValue>> {
@@ -598,18 +695,39 @@ fn menu(dir: &std::path::Path) -> Result<()> {
         let v = status_value(dir);
         println!();
         print_status(&v);
+        if v["service"].as_str() == Some("system") && !config::is_root() && cfg!(unix) {
+            println!("  提示：开机自启的服务以 root 运行，它的状态和设置要用 sudo limon-worker 打开菜单查看");
+        }
         println!();
         let joined = v["joined"].as_bool().unwrap_or(false);
+        let svc = v["service"].as_str();
+        let system = svc == Some("system");
+        let running = v["running"].as_bool().unwrap_or(false) || v["service_active"].as_bool() == Some(true);
         let mut items: Vec<(&str, &str)> = Vec::new();
         if !joined {
             items.push(("join", "加入服务器（粘贴注册码）"));
         }
-        items.push(("install", "装成登录自启服务（能截屏、操作鼠标键盘）"));
-        items.push(("install-system", "装成开机自启的无头服务（需要 root / 管理员）"));
-        items.push(("restart", "重启服务"));
-        items.push(("uninstall", "卸载服务"));
-        items.push(("perm", "设置本机最高权限"));
-        items.push(("mcp", "查看 MCP 服务器"));
+        match svc {
+            None => {
+                if v["has_gui"].as_bool().unwrap_or(false) {
+                    items.push(("install", "装成登录自启的服务（能截屏、操作鼠标键盘）"));
+                }
+                items.push(("install-system", "装成开机自启的无头服务（需要 root / 管理员）"));
+            }
+            Some(_) => {
+                if running {
+                    items.push(("restart", "重启服务"));
+                    items.push(("stop", "停止服务"));
+                } else {
+                    items.push(("start", "启动服务"));
+                }
+                items.push(("uninstall", "卸载服务"));
+            }
+        }
+        if joined {
+            items.push(("perm", "设置本机最高权限"));
+            items.push(("mcp", "查看 MCP 服务器"));
+        }
         items.push(("logs", "查看最近日志"));
         items.push(("update", "检查更新"));
         if joined {
@@ -633,9 +751,18 @@ fn menu(dir: &std::path::Path) -> Result<()> {
             return Ok(());
         }
         let Some((k, _)) = items.get(n - 1) else { continue };
+        println!();
         let exe = std::env::current_exe()?;
-        let call = |args: &[&str]| {
-            let _ = std::process::Command::new(&exe).args(args).status();
+        // 开机自启的服务归 root 管：不是 root 时用 sudo 跑子命令（终端里输入密码）
+        let call = |args: &[&str], as_root: bool| -> bool {
+            let mut c = if as_root && !config::is_root() && cfg!(unix) {
+                let mut c = std::process::Command::new("sudo");
+                c.arg(&exe);
+                c
+            } else {
+                std::process::Command::new(&exe)
+            };
+            c.args(args).status().is_ok_and(|s| s.success())
         };
         match *k {
             "join" => {
@@ -643,12 +770,33 @@ fn menu(dir: &std::path::Path) -> Result<()> {
                 std::io::stdout().flush()?;
                 let mut c = String::new();
                 stdin.lock().read_line(&mut c)?;
-                call(&["join", c.trim()]);
+                if c.trim().is_empty() {
+                    continue;
+                }
+                call(&["join", c.trim()], system);
             }
-            "install" => call(&["install-service"]),
-            "install-system" => call(&["install-service", "--system"]),
-            "restart" => call(&["restart-service"]),
-            "uninstall" => call(&["uninstall-service"]),
+            "install" => {
+                call(&["install-service"], false);
+            }
+            "install-system" => {
+                call(&["install-service", "--system"], true);
+            }
+            "start" => {
+                call(&["start-service"], system);
+            }
+            "restart" => {
+                call(&["restart-service"], system);
+            }
+            "stop" => {
+                call(&["stop-service"], system);
+            }
+            "uninstall" => {
+                if confirm("卸载服务？卸载后这台电脑不再自动运行 worker，加入的服务器信息保留")? {
+                    call(&["uninstall-service"], system);
+                } else {
+                    continue;
+                }
+            }
             "perm" => {
                 print!("1. 完全信任  2. 危险操作需确认  3. 只读：");
                 std::io::stdout().flush()?;
@@ -660,13 +808,31 @@ fn menu(dir: &std::path::Path) -> Result<()> {
                     "3" => "readonly",
                     _ => continue,
                 };
-                call(&["permission", l]);
+                call(&["permission", l], system);
             }
-            "mcp" => call(&["mcp", "list"]),
-            "logs" => call(&["logs"]),
-            "update" => call(&["self-update"]),
-            "leave" => call(&["leave"]),
+            "mcp" => {
+                call(&["mcp", "list"], system);
+            }
+            "logs" => {
+                call(&["logs"], system);
+            }
+            "update" => {
+                call(&["self-update"], system);
+            }
+            "leave" => {
+                if confirm("退出服务器？会清除本机凭据并卸载服务，之后要用新的注册码重新加入")? {
+                    call(&["leave"], system);
+                } else {
+                    continue;
+                }
+            }
             _ => {}
+        }
+        print!("\n按回车返回菜单");
+        std::io::stdout().flush()?;
+        let mut c = String::new();
+        if stdin.lock().read_line(&mut c)? == 0 {
+            return Ok(());
         }
     }
 }

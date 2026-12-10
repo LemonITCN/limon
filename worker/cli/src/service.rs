@@ -285,3 +285,30 @@ pub fn control(action: &str) -> Result<()> {
         }
     }
 }
+
+/// 服务现在是不是在运行（None = 没装，或这个系统上查不到）。
+pub fn active() -> Option<bool> {
+    let system = installed()?;
+    #[cfg(target_os = "macos")]
+    {
+        let domain = if system { "system".to_string() } else { format!("gui/{}", unsafe { libc::getuid() }) };
+        let out = Command::new("launchctl").args(["print", &format!("{domain}/{LABEL}")]).output().ok()?;
+        if !out.status.success() {
+            return Some(false);
+        }
+        Some(text(&out.stdout).lines().any(|l| l.trim() == "state = running"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let mut c = Command::new("systemctl");
+        if !system {
+            c.arg("--user");
+        }
+        Some(c.args(["is-active", "--quiet", "limon-worker.service"]).status().ok()?.success())
+    }
+    #[cfg(windows)]
+    {
+        let _ = system;
+        None
+    }
+}
