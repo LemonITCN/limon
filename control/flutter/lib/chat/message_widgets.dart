@@ -521,17 +521,21 @@ class ConfirmCard extends StatelessWidget {
     final app = Scope.read<AppState>(context);
     final info = entry.info;
     final worker = info.workerId == null ? null : app.worker(info.workerId!)?.name;
-    final isTask = info.kind == 'task' && info.details.isNotEmpty;
+    final detailed = (info.kind == 'task' || info.kind == 'skill' || info.kind == 'mcp') && info.details.isNotEmpty;
     final title = switch (info.kind) {
       'use_worker' => '引用 Worker ${worker ?? ''}？',
       'browser_site' => '访问网站',
       'browser_secret' => '填写登录信息',
       'task' => info.summary.isEmpty ? '定时任务' : info.summary,
+      'skill' => info.summary.isEmpty ? 'Skill' : info.summary,
+      'mcp' => info.summary.isEmpty ? 'MCP' : info.summary,
       _ => '需要确认',
     };
     final icon = switch (info.kind) {
       'browser_site' => LIcons.globe,
       'task' => LIcons.task,
+      'skill' => LIcons.sparkles,
+      'mcp' => LIcons.puzzle,
       _ => LIcons.shield,
     };
     final buttons = <Widget>[];
@@ -548,10 +552,10 @@ class ConfirmCard extends StatelessWidget {
             onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: !ch.danger, choice: ch.value)));
       }
     } else {
-      buttons.add(LButton(isTask ? '不要' : '拒绝', onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: false)));
-      buttons.add(LButton.primary(isTask ? '确认' : '允许', onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: true)));
+      buttons.add(LButton(detailed ? '不要' : '拒绝', onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: false)));
+      buttons.add(LButton.primary(detailed ? '确认' : '允许', onPressed: entry.sending ? null : () => ctl.confirm(entry, approve: true)));
     }
-    if (isTask && entry.resolved) {
+    if (detailed && entry.resolved) {
       buttons
         ..clear()
         ..add(Text('${entry.approved! ? '已确认' : '没有写入'}${entry.by.isNotEmpty ? ' · 由 ${entry.by}' : ''}',
@@ -572,12 +576,12 @@ class ConfirmCard extends StatelessWidget {
           Flexible(child: Text(title, style: TextStyle(fontSize: c.body, fontWeight: FontWeight.w600, color: c.text))),
           if (worker != null && info.kind != 'use_worker') ...[const SizedBox(width: 8), _Chip(icon: LIcons.worker, text: worker)],
         ]),
-        if (isTask) ...[const SizedBox(height: 8), TaskDetails(info.details)],
-        if (info.tool.isNotEmpty && info.kind != 'use_worker' && !isTask) ...[
+        if (detailed) ...[const SizedBox(height: 8), TaskDetails(info.details)],
+        if (info.tool.isNotEmpty && info.kind != 'use_worker' && !detailed) ...[
           const SizedBox(height: 6),
           Text(toolTitle(info.tool), style: TextStyle(fontSize: c.body - 1, color: c.text2)),
         ],
-        if (info.summary.isNotEmpty && !isTask) ...[
+        if (info.summary.isNotEmpty && !detailed) ...[
           const SizedBox(height: 6),
           Container(
             width: double.infinity,
@@ -586,7 +590,7 @@ class ConfirmCard extends StatelessWidget {
             child: Text(info.summary, style: TextStyle(fontFamily: monoFont, fontFamilyFallback: c.monoFallback, fontSize: c.small + 0.5, color: c.text, height: 1.45)),
           ),
         ],
-        if (info.reason.isNotEmpty && !isTask) ...[const SizedBox(height: 6), Text(info.reason, style: TextStyle(fontSize: c.body - 1, color: c.text))],
+        if (info.reason.isNotEmpty && !detailed) ...[const SizedBox(height: 6), Text(info.reason, style: TextStyle(fontSize: c.body - 1, color: c.text))],
         if (info.secret != null && !entry.resolved) ...[const SizedBox(height: 10), SecretForm(entry, ctl)],
         if (buttons.isNotEmpty) const SizedBox(height: 10),
         if (buttons.isNotEmpty) Align(alignment: Alignment.centerRight, child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: buttons)),

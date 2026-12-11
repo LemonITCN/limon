@@ -7,6 +7,8 @@ pub mod web;
 pub mod browser;
 pub mod location;
 pub mod ui;
+pub mod mcp_tools;
+pub mod skill_tools;
 pub mod task_tools;
 
 use crate::db::{params, OptionalExtension};
@@ -300,7 +302,9 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
     let mem_user = crate::memory::user_settings(st, &user.id).await;
     let memory_read = mem_cfg.enabled && caps.memory && s.use_memory;
     let memory_write = memory_read && s.contribute_memory;
-    let skills = crate::skills::usable(st, &user.id, agent.as_ref().and_then(|a| a.input.skills.as_deref())).await.map_err(|e| anyhow!(e.message))?;
+    let skill_only = agent.as_ref().and_then(|a| a.input.skills.clone());
+    // 这一轮里新建的 Skill 要在下一步就能 use_skill，所以放进锁里，工具写完会刷新
+    let skills = Mutex::new(crate::skills::usable(st, &user.id, skill_only.as_deref()).await.map_err(|e| anyhow!(e.message))?);
     let global_instr = st.settings.read().global_instructions.clone();
     let personal_instr = crate::memory::instructions(st, &user.id).await;
 
@@ -308,14 +312,7 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
     let all_workers = crate::workers::user_workers(st, &user.id).await.map_err(|e| anyhow!(e.message))?;
     let labeled = tools::worker_labels(&all_workers);
     let mut referenced: Vec<String> = s.workers.iter().filter(|w| all_workers.iter().any(|a| &a.id == *w)).cloned().collect();
-    let mut server_mcp = crate::mcp::user_server_records(st, &user.id).await.map_err(|e| anyhow!(e.message))?;
-    if let Some(only) = agent.as_ref().and_then(|a| a.input.mcp.clone()) {
-        server_mcp.retain(|r| only.contains(&r.id));
-    }
-    let mut worker_mcp = Vec::new();
-    for w in &all_workers {
-        worker_mcp.extend(crate::mcp::worker_records(st, &w.id).await.map_err(|e| anyhow!(e.message))?);
-    }
+    let mcp_only = agent.as_ref().and_then(|a| a.input.mcp.clone());
     let can_draw = st.settings.read().default_image_model.is_some();
     let is_task_run = s.source == "task" || st.runs.lock().get(session_id).map(|r| r.task_run_id.is_some()).unwrap_or(false);
     let web_search = caps.web && s.web_search && crate::search::available(st).await;
@@ -324,10 +321,12 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
         session_id,
         run_id,
         user_id: &user.id,
+        username: &user.username,
         permission: s.permission,
         cancel: &cancel,
         agent_id: agent_id.as_deref(),
         skills: &skills,
+        skill_only: skill_only.as_deref(),
         memory_source: "model",
         task_id: if is_task_run { s.task_id.as_deref() } else { None },
         model: &s.model,
@@ -359,6 +358,16 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
         };
         // 定位：找最后发消息的设备（docs/location.md）
         let location = location::target(st, session_id, is_task_run).await;
+        let skill_now = skills.lock().clone();
+        // MCP 列表每步重读：这一轮里刚在对话中添加的 MCP，下一步就能调用
+        let mut server_mcp = crate::mcp::user_server_records(st, &user.id).await.map_err(|e| anyhow!(e.message))?;
+        if let Some(only) = &mcp_only {
+            server_mcp.retain(|r| only.contains(&r.id));
+        }
+        let mut worker_mcp = Vec::new();
+        for w in &all_workers {
+            worker_mcp.extend(crate::mcp::worker_records(st, &w.id).await.map_err(|e| anyhow!(e.message))?);
+        }
         let mut reg = tools::build(
             st,
             &tools::BuildInput {
@@ -369,7 +378,7 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
                 disabled: &s.disabled_mcp,
                 can_draw,
                 caps: &caps,
-                skills: &skills,
+                skills: &skill_now,
                 memory_read,
                 memory_write,
                 web_search,
@@ -410,7 +419,8 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
             memory_index,
             memory_write,
             memory_auto: mem_user.auto,
-            skills: skills.iter().map(|k| (k.name.clone(), k.description.clone())).collect(),
+            skills: skill_now.iter().map(|k| (k.name.clone(), k.description.clone())).collect(),
+            manage_skills: !is_task_run,
         };
         let mut system = prompt::build(&pctx);
         // 定时任务（docs/spec.md 8）：执行时带上本任务的笔记与数据表；普通会话说明怎么在聊天里建任务
@@ -422,10 +432,13 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
             }
         } else {
             system.push_str(TASK_CHAT_HINT);
+            if caps.computer && !labeled.is_empty() {
+                system.push_str(MCP_CHAT_HINT);
+            }
         }
         let history = crate::sessions::history(st, session_id).await.map_err(|e| anyhow!(e.message))?;
         let mut messages = vec![json!({"role": "system", "content": system})];
-        messages.extend(to_openai(st, &history, vision, &skills, &id_labels).await);
+        messages.extend(to_openai(st, &history, vision, &skill_now, &id_labels).await);
 
         // 上下文超过 75% 时压缩
         let est = limon_llm::estimate_tokens(&Value::Array(messages.clone())) + limon_llm::estimate_tokens(&Value::Array(reg.defs.clone()));
@@ -518,7 +531,9 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
     Ok(())
 }
 
-const TASK_CHAT_HINT: &str = "\n\n## 定时任务\n用户想让你定期或到点自动做某件事（每天、每周、每隔几小时、某个时间），就用定时任务：每次执行都是一轮完整的你（能用 MCP、电脑上的工具、联网），适合需要判断、写不成固定脚本的活。先跟用户把要做什么、多久一次、用哪台电脑、结果放哪、怎么避免重复聊清楚，再调用 task_create；写入前系统会弹卡片让用户确认。之后用户想看、改、暂停、删除、试跑，或查看改动任务笔记和数据表，都用 task_* 工具。用户只是随口一提时先问要不要建成定时任务。\n";
+const TASK_CHAT_HINT: &str = "\n\n## 定时任务\n用户想让你定期或到点自动做某件事（每天、每周、每隔几小时、某个时间），就用定时任务。每次执行都是一轮完整的你：能 use_skill、能调用所引用电脑上的 MCP、能读写这个任务自己的笔记和数据表。先跟用户把要做什么、多久一次、用哪台电脑、结果放哪聊清楚，再调用 task_create。写入前会弹卡片，确认了才建成，不会自动试跑。\n写 prompt 时当作接手的是不记得这段对话的另一个你：要调用的 Skill 写出名字，并要求先 use_skill；会随时间增减的清单（例如还在连载的剧）不要写死在 prompt 里，建成之后用 task_data_put 存进数据表。没人看着时要调用插件或写文件，permission 填 full，确认卡片上会显示档位。\n之后要看、改、暂停、删除、试跑，用 task_*。要增减清单用 task_data_query / task_data_put / task_data_delete，不必为了改清单去改 prompt。用户只是随口一提时先问要不要建成定时任务。\n";
+
+const MCP_CHAT_HINT: &str = "\n\n## 给电脑添加 MCP\n用户说在某台电脑上装好或启动了提供 MCP 的程序、想让你接上时，用 worker_mcp_add 把它加进那台电脑的 MCP 列表（和后台手动添加是同一份配置）。程序已经在监听地址就用 http（地址由那台电脑自己去连，127.0.0.1 指它本机）；要由电脑启动命令就用 stdio。地址、端口、命令不清楚时先问用户，或用 run_command / read_file 在那台电脑上查（进程、监听端口、程序的配置或日志），不要猜。加好后会返回它提供的工具，这一轮接着就能调用；要在定时任务里用，task_create 的 workers 带上这台电脑。查看、修改、停用、删除用 worker_mcp_list / worker_mcp_update / worker_mcp_delete。\n";
 
 /// 画图模型：最后一条用户消息当提示词，带的图片当参考图。
 async fn run_image(st: &St, s: &Session, user_id: &str, t: &crate::providers::CallTarget) -> Result<()> {

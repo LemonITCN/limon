@@ -167,6 +167,74 @@ try:
     assert open(target2).read() == "hi"
     print("✓ 完全信任档位下写文件成功")
 
+    # ---------- 在对话里给 worker 添加 MCP（docs/spec.md 5.5） ----------
+    mcp_script = f"{tmp}/home/e2e_mcp.py"
+    open(mcp_script, "w").write(
+        "import sys, json\n"
+        "for line in sys.stdin:\n"
+        "    m = json.loads(line)\n"
+        "    if 'id' not in m:\n"
+        "        continue\n"
+        "    meth = m.get('method')\n"
+        "    if meth == 'initialize':\n"
+        "        r = {'protocolVersion': m['params']['protocolVersion'], 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'e2e', 'version': '1'}}\n"
+        "    elif meth == 'tools/list':\n"
+        "        r = {'tools': [{'name': 'echo', 'description': '原样返回', 'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string'}}}}]}\n"
+        "    elif meth == 'tools/call':\n"
+        "        r = {'content': [{'type': 'text', 'text': 'limon-e2e-mcp:' + m['params']['arguments'].get('text', '')}]}\n"
+        "    else:\n"
+        "        r = {}\n"
+        "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)\n"
+    )
+
+    def wait_status(sid, want, secs=60):
+        for _ in range(secs * 2):
+            ss = req("GET", f"/api/sessions/{sid}", token=tok)
+            if ss["status"] in want:
+                return ss
+            time.sleep(0.5)
+        raise SystemExit(f"会话一直没有到 {want}")
+
+    def tool_texts(sid):
+        return [m["text"] for m in req("GET", f"/api/sessions/{sid}/messages", token=tok) if m["role"] == "tool"]
+
+    add_text = f"接上MCP {sys.executable} {mcp_script}"
+    req("PATCH", f"/api/sessions/{s['id']}", {"permission": "readonly"}, token=tok)
+    req("POST", f"/api/sessions/{s['id']}/messages", {"text": add_text}, token=tok)
+    wait_idle(s["id"], tok)
+    assert "只读" in tool_texts(s["id"])[-1], tool_texts(s["id"])[-1]
+    assert req("GET", f"/api/workers/{wid}/mcp", token=tok) == []
+    req("PATCH", f"/api/sessions/{s['id']}", {"permission": "full"}, token=tok)
+    req("POST", f"/api/sessions/{s['id']}/messages", {"text": add_text}, token=tok)
+    c = wait_status(s["id"], ("waiting_confirm",))["pending_confirm"]
+    d = {x["label"]: x["value"] for x in c["details"]}
+    assert c["kind"] == "mcp" and "测试插件" in c["summary"], c
+    assert d["命令"].endswith("e2e_mcp.py") and "secret-value" not in d["环境变量"] and d["调用时"].startswith("按会话"), d
+    req("POST", f"/api/sessions/{s['id']}/confirm", {"confirm_id": c["id"], "approve": True}, token=tok)
+    wait_idle(s["id"], tok)
+    texts = tool_texts(s["id"])
+    assert "已连上「测试插件」" in texts[-2] and "echo" in texts[-2], texts[-2:]
+    assert texts[-1].startswith("limon-e2e-mcp:hi"), texts[-1]
+    ms = req("GET", f"/api/workers/{wid}/mcp", token=tok)
+    assert len(ms) == 1 and ms[0]["name"] == "测试插件" and ms[0]["status"]["state"] == "connected" and not ms[0]["trusted"], ms
+    print("✓ 对话里给 worker 添加 stdio MCP：只读档拒绝、卡片确认、连上后同一轮调用它的工具")
+
+    req("POST", f"/api/sessions/{s['id']}/messages", {"text": "列MCP"}, token=tok)
+    wait_idle(s["id"], tok)
+    assert "测试插件" in tool_texts(s["id"])[-1] and "已连上" in tool_texts(s["id"])[-1], tool_texts(s["id"])[-1]
+    req("POST", f"/api/sessions/{s['id']}/messages", {"text": "停用MCP"}, token=tok)
+    c = wait_status(s["id"], ("waiting_confirm",))["pending_confirm"]
+    assert {x["label"]: x for x in c["details"]}["状态"]["old"] == "启用", c
+    req("POST", f"/api/sessions/{s['id']}/confirm", {"confirm_id": c["id"], "approve": True}, token=tok)
+    wait_idle(s["id"], tok)
+    assert req("GET", f"/api/workers/{wid}/mcp", token=tok)[0]["enabled"] is False
+    req("POST", f"/api/sessions/{s['id']}/messages", {"text": "删MCP"}, token=tok)
+    c = wait_status(s["id"], ("waiting_confirm",))["pending_confirm"]
+    req("POST", f"/api/sessions/{s['id']}/confirm", {"confirm_id": c["id"], "approve": True}, token=tok)
+    wait_idle(s["id"], tok)
+    assert req("GET", f"/api/workers/{wid}/mcp", token=tok) == []
+    print("✓ 对话里查看、停用、删除 worker 的 MCP")
+
     s2 = req("POST", "/api/sessions", {"model": {"provider_id": pid, "model_id": "fake-chat"}}, token=tok)
     req("POST", f"/api/sessions/{s2['id']}/messages", {"text": "1+1 等于几"}, token=tok)
     wait_idle(s2["id"], tok)

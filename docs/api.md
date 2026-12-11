@@ -106,7 +106,7 @@
 
 `Task` 在 `TaskInput` 的字段之外还有：`id, next_run_at, last_run, created_at, notes`（任务笔记）、`origin_session_id`（管理会话，执行结果发回这里，可能为空）、`tables: [{name, rows}]`（数据表概况）。笔记、管理会话、数据表不属于 `TaskInput`，表单保存不会改动它们（docs/spec.md 8.1–8.3）。
 
-确认卡片 `ConfirmInfo` 的 `kind = "task"` 时多一个 `details: [{label, value, old?}]`（逐项列出要写入的定时任务设置，`old` 是修改前的值）；`reason` 里也有同样内容的纯文字版，给不认识 `details` 的旧客户端。
+确认卡片 `ConfirmInfo` 的 `kind = "task"`（定时任务）、`kind = "skill"`（个人 Skill）或 `kind = "mcp"`（在对话里增改删 worker 的 MCP）时多一个 `details: [{label, value, old?}]`（逐项列出要写入的内容，`old` 是修改前的值）；`reason` 里也有同样内容的纯文字版，给不认识 `details` 的旧客户端。按钮是「确认 / 不要」。
 
 `role = notice` 的消息可能带 `task_report: {task_id, task_name, run_id, status, session_id, summary, error, started_at}`：定时任务执行结果卡片，显示成卡片并提供「查看这次执行」（打开 `session_id`）。
 

@@ -167,10 +167,16 @@ pub fn build(st: &St, b: &BuildInput) -> Registry {
             json!({"type":"object","properties":{"prompt":{"type":"string","description":"画面描述，越具体越好"},"size":{"type":"string","description":"如 1024x1024、1920x1080，默认 1024x1024"},"reference_ids":{"type":"array","items":{"type":"string"}}},"required":["prompt"]}),
         );
     }
-    // 定时任务
+    // 定时任务、在聊天里管理 Skill（定时任务自己的执行里不能改 Skill）
     {
         let wl: Vec<String> = b.all_workers.iter().map(|(l, _)| l.clone()).collect();
         for (n, d, p) in super::task_tools::defs(b.task_manage, b.task_self, &wl) {
+            add(&mut defs, &mut map, n, d, p);
+        }
+        for (n, d, p) in super::skill_tools::defs(b.task_manage) {
+            add(&mut defs, &mut map, n, d, p);
+        }
+        for (n, d, p) in super::mcp_tools::defs(b.task_manage && b.caps.computer, &wl) {
             add(&mut defs, &mut map, n, d, p);
         }
     }
@@ -315,7 +321,7 @@ pub fn tool_title(name: &str) -> &'static str {
         "use_skill" => "使用 Skill",
         "skill_read" => "读取 Skill 附件",
         "skill_install" => "安装 Skill 到电脑",
-        n => super::task_tools::title(n).or_else(|| n.strip_prefix(super::browser::PREFIX).and_then(super::browser::title)).unwrap_or("调用插件"),
+        n => super::skill_tools::title(n).or_else(|| super::mcp_tools::title(n)).or_else(|| super::task_tools::title(n)).or_else(|| n.strip_prefix(super::browser::PREFIX).and_then(super::browser::title)).unwrap_or("调用插件"),
     }
 }
 
@@ -343,6 +349,8 @@ pub fn summarize(name: &str, args: &Value) -> String {
         "memory_delete" => g("id"),
         "use_skill" | "skill_install" => g("name"),
         "skill_read" => format!("{} / {}", g("name"), g("path")),
+        n if super::skill_tools::handles(n) => super::skill_tools::summarize(n, args),
+        n if super::mcp_tools::handles(n) => super::mcp_tools::summarize(n, args),
         n if n.starts_with("task_") => super::task_tools::summarize(n, args),
         n if n.starts_with(super::browser::PREFIX) => {
             let s = g("summary");
@@ -394,10 +402,15 @@ pub struct ExecCtx<'a> {
     pub session_id: &'a str,
     pub run_id: &'a str,
     pub user_id: &'a str,
+    /// 写审计日志用
+    pub username: &'a str,
     pub permission: Permission,
     pub cancel: &'a limon_llm::tokio_util_cancel::Token,
     pub agent_id: Option<&'a str>,
-    pub skills: &'a [crate::skills::Row],
+    /// 本轮可用的 Skill。新建或修改后会刷新，下一步就能 use_skill
+    pub skills: &'a parking_lot::Mutex<Vec<crate::skills::Row>>,
+    /// 当前智能体限定的 Skill id；None 表示启用的都能用
+    pub skill_only: Option<&'a [String]>,
     pub memory_source: &'a str,
     /// 定时任务自己的会话：本任务 id（docs/spec.md 8.2）
     pub task_id: Option<&'a str>,
@@ -422,7 +435,7 @@ async fn confirm(ctx: &ExecCtx<'_>, kind: &str, tool: &str, worker_id: Option<St
 }
 
 /// 解析 worker 参数，必要时请求引用。
-async fn resolve_worker(ctx: &ExecCtx<'_>, reg: &mut Registry, label: &str, referenced: &mut Vec<String>) -> Result<WorkerInfo, String> {
+pub(super) async fn resolve_worker(ctx: &ExecCtx<'_>, reg: &mut Registry, label: &str, referenced: &mut Vec<String>) -> Result<WorkerInfo, String> {
     let w = reg
         .workers
         .get(label)
@@ -600,7 +613,9 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
     let g = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     match t {
         "show_ui" => show_ui(ctx, args).await,
-        n if n.starts_with("task_") => super::task_tools::execute(ctx, reg, n, args).await,
+        n if super::skill_tools::handles(n) => super::skill_tools::execute(ctx, n, args).await,
+        n if super::mcp_tools::handles(n) => super::mcp_tools::execute(ctx, reg, referenced, n, args).await,
+        n if n.starts_with("task_") => super::task_tools::execute(ctx, reg, referenced, n, args).await,
         "get_location" => super::location::execute(ctx, &reg.location, args).await,
         "web_search" => {
             let q = match crate::search::query_from_args(args) {
@@ -728,7 +743,7 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
         },
         // ---------- Skills ----------
         "use_skill" => {
-            let Some(s) = ctx.skills.iter().find(|s| s.name == g("name")) else { return Outcome::err("没有这个 Skill") };
+            let Some(s) = find_skill(ctx, &g("name")) else { return Outcome::err("没有这个 Skill") };
             let mut out = format!("# Skill：{}\n{}\n\n{}\n", s.name, s.description, s.body);
             if !s.files.is_empty() {
                 out.push_str("\n附件：\n");
@@ -740,7 +755,7 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
             Outcome::ok(out)
         }
         "skill_read" => {
-            let Some(s) = ctx.skills.iter().find(|s| s.name == g("name")) else { return Outcome::err("没有这个 Skill") };
+            let Some(s) = find_skill(ctx, &g("name")) else { return Outcome::err("没有这个 Skill") };
             match crate::skills::read_file(ctx.st, &s.id, g("path").trim_start_matches('/')).await {
                 Ok(Some(d)) => {
                     if d.iter().take(8000).any(|b| *b == 0) {
@@ -763,7 +778,7 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
             }
         }
         "skill_install" => {
-            let Some(s) = ctx.skills.iter().find(|s| s.name == g("name")).cloned() else { return Outcome::err("没有这个 Skill") };
+            let Some(s) = find_skill(ctx, &g("name")) else { return Outcome::err("没有这个 Skill") };
             let w = match resolve_worker(ctx, reg, &g("worker"), referenced).await {
                 Ok(w) => w,
                 Err(e) => return Outcome::err(e),
@@ -784,6 +799,11 @@ async fn server_tool(ctx: &ExecCtx<'_>, reg: &mut Registry, referenced: &mut Vec
         }
         _ => Outcome::err("未知工具"),
     }
+}
+
+fn find_skill(ctx: &ExecCtx<'_>, name: &str) -> Option<crate::skills::Row> {
+    let name = name.trim();
+    ctx.skills.lock().iter().find(|s| s.name == name).cloned()
 }
 
 /// 用户自己的附件：（MIME、名字、大小、SHA-256）。

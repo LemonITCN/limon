@@ -80,7 +80,7 @@ pub async fn user_server_records(st: &St, user_id: &str) -> ApiResult<Vec<McpRec
         .collect())
 }
 
-fn validate(c: &mut McpServerInput, http_only: bool) -> ApiResult<()> {
+pub(crate) fn validate(c: &mut McpServerInput, http_only: bool) -> ApiResult<()> {
     c.name = c.name.trim().to_string();
     ensure(!c.name.is_empty() && c.name.chars().count() <= 40, "名字不能为空，最长 40 个字")?;
     if http_only {

@@ -124,8 +124,30 @@ class H(BaseHTTPRequestHandler):
                 return sse(self, text_chunks("待定"))
             return sse(self, text_chunks("测试会话"))
         system = msgs[0].get("content", "") if msgs and msgs[0].get("role") == "system" else ""
+        names = {t["function"]["name"]: t for t in tools}
+
+        def blob(m):
+            c = m.get("content")
+            if isinstance(c, list):
+                return " ".join(p.get("text", "") for p in c if isinstance(p, dict))
+            return str(c or "")
+
         if last.get("role") == "tool":
             out = str(last.get("content", ""))
+            chained = any("做成技能并建任务" in blob(m) for m in msgs)
+            if chained and "已新建个人 Skill" in out and "task_create" in names:
+                return sse(self, tool_chunks("task_create", {
+                    "name": "每日追更",
+                    "permission": "full",
+                    "prompt": "先调用 use_skill，名字是 download-show。只处理数据表「剧集」里还在的剧，下完用 task_data_put 更新进度，完结的用 task_data_delete 删掉。",
+                    "schedule": {"kind": "cron", "expr": "0 9 * * *"},
+                }))
+            if chained and out.startswith("已新建（id") and "task_data_put" in names:
+                return sse(self, tool_chunks("task_data_put", {"task": "每日追更", "table": "剧集", "rows": [{"key": "三体", "data": {"状态": "连载中"}}]}))
+            # 在对话里接上 worker 的 MCP（scripts/e2e.py）：加好后同一轮直接调它的工具
+            echo = next((n for n in names if n.startswith("wmcp") and n.endswith("__echo")), None)
+            if "已连上「测试插件」" in out and echo:
+                return sse(self, tool_chunks(echo, {"text": "hi"}))
             if "# Skill：" in out:
                 return sse(self, text_chunks("SKILL-LOADED " + out.splitlines()[2] if len(out.splitlines()) > 2 else "SKILL-LOADED"))
             if out.startswith("已保存"):
@@ -136,7 +158,6 @@ class H(BaseHTTPRequestHandler):
         if isinstance(content, list):
             content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
         content = content or ""
-        names = {t["function"]["name"]: t for t in tools}
         # 思考等级：把请求里的推理参数原样报回去
         if "思考等级" in content:
             return sse(self, text_chunks("EFFORT:" + json.dumps({k: req[k] for k in ("reasoning_effort", "reasoning", "thinking") if k in req}, sort_keys=True)))
@@ -188,11 +209,38 @@ class H(BaseHTTPRequestHandler):
             return sse(self, tool_chunks("browser_click", {"ref": "e2", "summary": "点击页面上的按钮"}))
         if "浏览器滚动" in content and "browser_scroll" in names:
             return sse(self, tool_chunks("browser_scroll", {"direction": "down"}))
+        # worker 的 MCP（scripts/e2e.py）
+        if "worker_mcp_add" in names:
+            wk = names["worker_mcp_add"]["function"]["parameters"]["properties"]["worker"]["enum"][0]
+            mm = re.search(r"接上MCP (\S+) (\S+)", content)
+            if mm:
+                return sse(self, tool_chunks("worker_mcp_add", {"worker": wk, "name": "测试插件", "transport": "stdio", "command": mm.group(1), "args": [mm.group(2)], "env": {"E2E_TOKEN": "secret-value"}}))
+            if "列MCP" in content:
+                return sse(self, tool_chunks("worker_mcp_list", {"worker": wk}))
+            if "停用MCP" in content:
+                return sse(self, tool_chunks("worker_mcp_update", {"worker": wk, "mcp": "测试插件", "enabled": False}))
+            if "删MCP" in content:
+                return sse(self, tool_chunks("worker_mcp_delete", {"worker": wk, "mcp": "测试插件"}))
         # 定时任务（scripts/e2e_tasks.py）
+        if "定时任务「每日追更」" in system:
+            ok = "use_skill" in names and "download-show" in system and "task_data_delete" in names and "skill_create" not in names
+            return sse(self, text_chunks("RUNSKILL:" + ("有" if ok else "缺")))
         if "定时任务「每日追剧」" in system and "task_data_put" in names:
             if "剧集：1 行" in system:
                 return sse(self, text_chunks("RUN2: 笔记=" + ("有" if "三体追到第 3 集" in system else "无")))
             return sse(self, tool_chunks("task_data_put", {"table": "剧集", "rows": [{"key": "三体", "data": {"状态": "在追", "已存到": 3}}]}))
+        if "做成技能并建任务" in content and "skill_create" in names:
+            return sse(self, tool_chunks("skill_create", {
+                "name": "download-show",
+                "title": "下载电视剧",
+                "description": "用户要下载或追更电视剧时使用",
+                "body": "第一步：在引用的电脑上用影视库插件按剧名搜索。第二步：把找到的文件转到网盘的追剧文件夹。",
+                "files": [{"path": "notes.md", "content": "保存到追剧文件夹"}],
+            }))
+        if "改技能测试" in content and "skill_update" in names:
+            return sse(self, tool_chunks("skill_update", {"name": "download-show", "description": "追更电视剧时使用，连载结束就从任务数据表删掉"}))
+        if "删技能测试" in content and "skill_delete" in names:
+            return sse(self, tool_chunks("skill_delete", {"name": "download-show"}))
         if "建任务测试" in content and "task_create" in names:
             return sse(self, tool_chunks("task_create", {"name": "每日追剧", "prompt": "去影视库搜新剧，挑对的那部，存到网盘「追剧」文件夹", "schedule": {"kind": "cron", "expr": "0 9 * * *"}}))
         if "改任务测试" in content and "task_update" in names:

@@ -144,7 +144,7 @@ fn valid_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !n.starts_with('-')
 }
 
-fn clean_path(p: &str) -> ApiResult<String> {
+pub(crate) fn clean_path(p: &str) -> ApiResult<String> {
     let p = p.trim().trim_start_matches('/').replace('\\', "/");
     ensure(!p.is_empty() && p.len() <= 200, "文件路径不对")?;
     ensure(!p.split('/').any(|s| s.is_empty() || s == "." || s == ".."), "文件路径不对")?;
@@ -152,7 +152,7 @@ fn clean_path(p: &str) -> ApiResult<String> {
     Ok(p)
 }
 
-fn validate(i: &mut SkillInput) -> ApiResult<()> {
+pub(crate) fn validate(i: &mut SkillInput) -> ApiResult<()> {
     i.name = i.name.trim().to_lowercase();
     ensure(valid_name(&i.name), "名字只能用小写字母、数字和 -，最长 64 个字符")?;
     i.title = crate::auth::clip(&i.title, 60);
@@ -197,6 +197,49 @@ async fn save(st: &St, id: &str, scope: &str, owner: Option<&str>, i: &SkillInpu
             tx.commit()
         })
         .await?;
+    Ok(())
+}
+
+pub(crate) async fn create_personal(st: &St, user_id: &str, mut i: SkillInput) -> ApiResult<Row> {
+    validate(&mut i)?;
+    i.all_users = false;
+    i.users.clear();
+    let uid = user_id.to_string();
+    let n: i64 = st.db.call(move |c| c.query_row("SELECT COUNT(*) FROM skills WHERE scope = 'user' AND owner_id = ?1", params![uid], |r| r.get(0))).await?;
+    ensure(n < 200, "个人 Skill 最多 200 个")?;
+    let id = new_id();
+    save(st, &id, "user", Some(user_id), &i, true).await?;
+    Ok(find_visible(st, user_id, &id).await?.0)
+}
+
+pub(crate) async fn update_personal(st: &St, user_id: &str, id: &str, mut i: SkillInput) -> ApiResult<Row> {
+    find_own(st, user_id, id).await?;
+    validate(&mut i)?;
+    i.all_users = false;
+    i.users.clear();
+    save(st, id, "user", Some(user_id), &i, false).await?;
+    Ok(find_visible(st, user_id, id).await?.0)
+}
+
+pub(crate) async fn delete_personal(st: &St, user_id: &str, id: &str) -> ApiResult<()> {
+    find_own(st, user_id, id).await?;
+    let id = id.to_string();
+    st.db.call(move |c| c.execute("DELETE FROM skills WHERE id = ?1", params![id])).await?;
+    Ok(())
+}
+
+pub(crate) async fn write_personal_file(st: &St, user_id: &str, id: &str, path: &str, data: Vec<u8>) -> ApiResult<()> {
+    find_own(st, user_id, id).await?;
+    let p = clean_path(path)?;
+    put_file_data(st, id, &p, data).await
+}
+
+pub(crate) async fn delete_personal_file(st: &St, user_id: &str, id: &str, path: &str) -> ApiResult<()> {
+    find_own(st, user_id, id).await?;
+    let p = clean_path(path)?;
+    let (id2, p2) = (id.to_string(), p);
+    let n = st.db.call(move |c| c.execute("DELETE FROM skill_files WHERE skill_id = ?1 AND path = ?2", params![id2, p2])).await?;
+    ensure(n > 0, "没有这个附件")?;
     Ok(())
 }
 
@@ -330,32 +373,20 @@ async fn get_one(State(st): State<St>, a: Auth, Path(id): Path<String>) -> ApiRe
     Ok(Json(to_api(r, en, editable)))
 }
 
-async fn create(State(st): State<St>, a: Auth, Json(mut i): Json<SkillInput>) -> ApiResult<Json<Skill>> {
-    validate(&mut i)?;
-    i.all_users = false;
-    i.users.clear();
-    let uid = a.user.id.clone();
-    let n: i64 = st.db.call(move |c| c.query_row("SELECT COUNT(*) FROM skills WHERE scope = 'user' AND owner_id = ?1", params![uid], |r| r.get(0))).await?;
-    ensure(n < 200, "个人 Skill 最多 200 个")?;
-    let id = new_id();
-    save(&st, &id, "user", Some(&a.user.id), &i, true).await?;
-    let (r, en) = find_visible(&st, &a.user.id, &id).await?;
+async fn create(State(st): State<St>, a: Auth, Json(i): Json<SkillInput>) -> ApiResult<Json<Skill>> {
+    let r = create_personal(&st, &a.user.id, i).await?;
+    let (_, en) = find_visible(&st, &a.user.id, &r.id).await?;
     Ok(Json(to_api(r, en, true)))
 }
 
-async fn update(State(st): State<St>, a: Auth, Path(id): Path<String>, Json(mut i): Json<SkillInput>) -> ApiResult<Json<Skill>> {
-    find_own(&st, &a.user.id, &id).await?;
-    validate(&mut i)?;
-    i.all_users = false;
-    i.users.clear();
-    save(&st, &id, "user", Some(&a.user.id), &i, false).await?;
-    let (r, en) = find_visible(&st, &a.user.id, &id).await?;
+async fn update(State(st): State<St>, a: Auth, Path(id): Path<String>, Json(i): Json<SkillInput>) -> ApiResult<Json<Skill>> {
+    let r = update_personal(&st, &a.user.id, &id, i).await?;
+    let (_, en) = find_visible(&st, &a.user.id, &r.id).await?;
     Ok(Json(to_api(r, en, true)))
 }
 
 async fn remove(State(st): State<St>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    find_own(&st, &a.user.id, &id).await?;
-    st.db.call(move |c| c.execute("DELETE FROM skills WHERE id = ?1", params![id])).await?;
+    delete_personal(&st, &a.user.id, &id).await?;
     Ok(Json(json!({})))
 }
 

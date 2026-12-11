@@ -65,8 +65,24 @@ Limon 的 AI 平台能力。设计参考了 Claude Code（CLAUDE.md + 自动记�
 3. 文本附件用 `skill_read(name, path)` 读；脚本类用 `skill_install(name, worker)` 把整个 Skill 目录拷到那台 worker 的 `~/.limon/skills/<名字>/`，再用 `run_command` 执行。
 4. 用户在消息开头写 `/名字`：直接把这个 Skill 的正文附在这条消息里交给模型（相当于强制调用）。
 
+### 在对话里创建和修改
+
+普通会话里，模型还能用这些工具把刚做完的事收成 Skill（定时任务自己的执行里没有，避免无人值守时改掉 Skill）：
+
+| 工具 | 作用 |
+|---|---|
+| `skill_list` / `skill_get` | 列出、查看全文和附件 |
+| `skill_create` | 新建个人 Skill。弹确认卡片（`kind = skill`），确认后才保存 |
+| `skill_update` | 修改自己的 Skill（先 `skill_get`，再提交完整正文）。弹确认卡片 |
+| `skill_delete` | 删除自己的 Skill 和附件。弹确认卡片 |
+| `skill_file_write` / `skill_file_delete` | 增删自己 Skill 的文本附件。弹确认卡片 |
+
+系统 Skill 不能用这些工具改。个人 Skill 与系统 Skill 重名时，个人的优先。
+
+和定时任务一起用：用户做完一件事，可以让 AI 用 `skill_create` 把做法存下来，再用 `task_create` 定时去做。任务的 prompt 写明先 `use_skill`（写出名字），并带上用过的电脑；会随时间增减的清单不要写进 prompt，用 `task_data_put` 放进这个任务的数据表，不再需要的用 `task_data_delete` 删掉。任务执行时和普通对话一样能 `use_skill`，也能调用所引用电脑上的 MCP。
+
 - 系统 Skill：管理员建，可设「所有用户」或指定用户；用户可以在自己的列表里停用某个系统 Skill。
-- 个人 Skill：用户自己建。
+- 个人 Skill：用户自己建，也可以让 AI 在对话里建。
 - 导入：上传 Claude Code 格式的文件夹压缩包（zip，里面有 `SKILL.md`，frontmatter 有 `name`、`description`，其余文件作为附件）；导出为同样的格式。
 
 ## 3. 指令

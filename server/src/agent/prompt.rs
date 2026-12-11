@@ -32,6 +32,8 @@ pub struct PromptCtx<'a> {
     pub memory_auto: bool,
     /// （名字, 描述）
     pub skills: Vec<(String, String)>,
+    /// 普通会话：可以创建、修改 Skill（定时任务的执行里没有）
+    pub manage_skills: bool,
 }
 
 fn os_name(os: &str) -> &str {
@@ -86,10 +88,21 @@ pub fn build(c: &PromptCtx) -> String {
             p.push_str("\n（本会话不写入新记忆。）\n");
         }
     }
-    if !c.skills.is_empty() {
-        p.push_str("\n## 可用的 Skills\n判断某个 Skill 用得上时，先调用 use_skill 读完整说明再照做。用户消息以「/名字」开头时就是要用那个 Skill。\n");
-        for (n, d) in &c.skills {
-            p.push_str(&format!("- {n}：{}\n", d.replace('\n', " ")));
+    if !c.skills.is_empty() || c.manage_skills {
+        p.push_str("\n## Skills\n");
+        if c.skills.is_empty() {
+            p.push_str("还没有可用的 Skill。\n");
+        } else {
+            p.push_str("判断某个 Skill 用得上时，先调用 use_skill 读完整说明再照做。用户消息以「/名字」开头时就是要用那个 Skill。\n");
+            for (n, d) in &c.skills {
+                p.push_str(&format!("- {n}：{}\n", d.replace('\n', " ")));
+            }
+        }
+        if c.manage_skills {
+            p.push_str(
+                "用户让你把做过的事收成以后能复用的做法时，用 skill_create 写成个人 Skill。先 skill_list 看有没有同名的。名字只能用小写字母、数字和 -（例如 download-show），描述写做什么、什么时候用，正文按步骤写清：用哪台电脑、哪个插件的哪个工具、怎么判断、结果放哪、怎样避免重复。会弹卡片，用户确认后才保存。改之前先 skill_get，再用 skill_update 提交完整的新正文；删用 skill_delete；文本附件用 skill_file_write / skill_file_delete。系统 Skill 不能改。\n\
+定时任务里要用它：task_create 的 prompt 写明「先调用 use_skill，名字是 …」，workers 带上用过的电脑。会变的清单不要写进 prompt，建成后用 task_data_put 存进这个任务的数据表。用户以后说某一项不用了，用 task_data_delete 从那张表删掉，以后的执行就不再管它。\n",
+            );
         }
     }
     p

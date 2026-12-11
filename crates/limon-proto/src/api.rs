@@ -597,7 +597,7 @@ pub struct ConfirmInfo {
     /// kind = browser_secret：请用户填写登录信息（docs/worker-browser.md 3.4）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<SecretRequest>,
-    /// kind = task：逐项列出要写入的定时任务设置（docs/spec.md 8.1）
+    /// kind = task、skill 或 mcp：逐项列出要写入的定时任务 / Skill / worker MCP（docs/spec.md 8.1、5.5，docs/platform.md 2）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub details: Vec<ConfirmDetail>,
 }

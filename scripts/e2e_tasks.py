@@ -78,9 +78,9 @@ try:
     sid = req("POST", "/api/sessions", {"model": model, "permission": "confirm"}, token=a)["id"]
     tools = say(sid, a, "列工具")
     names = last_text(sid, a)
-    for t in ("task_create", "task_update", "task_delete", "task_run", "task_list", "task_data_put"):
+    for t in ("task_create", "task_update", "task_delete", "task_run", "task_list", "task_data_put", "task_data_query", "task_data_delete", "skill_create", "skill_update", "skill_delete", "skill_file_write"):
         assert t in names, f"普通会话要有 {t}：{names}"
-    print("✓ 普通会话有定时任务管理工具")
+    print("✓ 普通会话有定时任务和 Skill 管理工具")
 
     # 新建：先拒绝
     s = say(sid, a, "建任务测试", want=("waiting_confirm",))
@@ -162,6 +162,67 @@ try:
     wait(sid2, a)
     assert req("GET", "/api/tasks", token=a) == []
     print("✓ 删除弹卡片说明连带删掉的数据，确认后删掉")
+
+    # 做成 Skill，再建成定时任务，清单写进任务数据表；执行时能看到 Skill，不能改 Skill
+    sid3 = req("POST", "/api/sessions", {"model": model, "permission": "confirm"}, token=a)["id"]
+    s = say(sid3, a, "做成技能并建任务", want=("waiting_confirm",))
+    assert s["pending_confirm"]["kind"] == "skill" and "download-show" in s["pending_confirm"]["summary"], s["pending_confirm"]
+    req("POST", f"/api/sessions/{sid3}/confirm", {"confirm_id": s["pending_confirm"]["id"], "approve": False}, token=a)
+    wait(sid3, a)
+    assert not any(x["name"] == "download-show" for x in req("GET", "/api/skills", token=a))
+    print("✓ 保存 Skill 会弹卡片，拒绝后不写入")
+
+    s = say(sid3, a, "做成技能并建任务", want=("waiting_confirm",))
+    first = s["pending_confirm"]["id"]
+    labels = {d["label"]: d["value"] for d in s["pending_confirm"]["details"]}
+    assert labels["名字"] == "download-show" and "影视库" in labels["正文"] and "notes.md" in labels["附件"], labels
+    req("POST", f"/api/sessions/{sid3}/confirm", {"confirm_id": first, "approve": True}, token=a)
+    task_card = None
+    for _ in range(80):
+        cur = req("GET", f"/api/sessions/{sid3}", token=a)
+        c = cur.get("pending_confirm")
+        if c and c["id"] != first and c["kind"] == "task":
+            task_card = c
+            break
+        if cur["status"] in ("idle", "error") and not c:
+            raise SystemExit(f"确认 Skill 之后没有弹出定时任务卡片：{last_text(sid3, a)}")
+        time.sleep(0.25)
+    assert task_card["summary"].endswith("每日追更") or "每日追更" in task_card["summary"], task_card
+    td = {d["label"]: d["value"] for d in task_card["details"]}
+    assert td["档位"] == "完全信任" and "use_skill" in td["要求"] and "download-show" in td["要求"], td
+    req("POST", f"/api/sessions/{sid3}/confirm", {"confirm_id": task_card["id"], "approve": True}, token=a)
+    wait(sid3, a)
+    sks = [x for x in req("GET", "/api/skills", token=a) if x["name"] == "download-show"]
+    assert len(sks) == 1 and sks[0]["body"].startswith("第一步") and any(f["path"] == "notes.md" for f in sks[0]["files"]), sks
+    tasks = [t for t in req("GET", "/api/tasks", token=a) if t["name"] == "每日追更"]
+    assert len(tasks) == 1 and tasks[0]["permission"] == "full", tasks
+    show_id = tasks[0]["id"]
+    rows = req("GET", f"/api/tasks/{show_id}/data?table=%E5%89%A7%E9%9B%86", token=a)
+    assert rows["total"] == 1 and rows["rows"][0]["key"] == "三体" and rows["rows"][0]["data"]["状态"] == "连载中", rows
+    print("✓ 确认 Skill 后接着建成定时任务，剧集清单写进了任务数据表")
+
+    req("POST", f"/api/tasks/{show_id}/run", token=a)
+    runs = wait_run(show_id, a, 1)
+    assert runs[0]["status"] == "success", runs[0]
+    assert last_text(runs[0]["session_id"], a) == "RUNSKILL:有", last_text(runs[0]["session_id"], a)
+    print("✓ 定时任务执行时能 use_skill、能改数据表，不能新建 Skill")
+
+    s = say(sid3, a, "改技能测试", want=("waiting_confirm",))
+    d = {x["label"]: x for x in s["pending_confirm"]["details"]}
+    assert "连载结束" in d["什么时候用"]["value"] and d["什么时候用"].get("old"), d
+    req("POST", f"/api/sessions/{sid3}/confirm", {"confirm_id": s["pending_confirm"]["id"], "approve": True}, token=a)
+    wait(sid3, a)
+    assert "连载结束" in [x for x in req("GET", "/api/skills", token=a) if x["name"] == "download-show"][0]["description"]
+    print("✓ 修改 Skill 的卡片标出改前改后")
+
+    s = say(sid3, a, "删技能测试", want=("waiting_confirm",))
+    req("POST", f"/api/sessions/{sid3}/confirm", {"confirm_id": s["pending_confirm"]["id"], "approve": True}, token=a)
+    wait(sid3, a)
+    assert not any(x["name"] == "download-show" for x in req("GET", "/api/skills", token=a))
+    req("POST", f"/api/tasks/{show_id}/run", token=a)
+    runs = wait_run(show_id, a, 2)
+    assert last_text(runs[0]["session_id"], a) == "RUNSKILL:缺", last_text(runs[0]["session_id"], a)
+    print("✓ 删除 Skill 后，定时任务不再看到它")
     print("全部通过")
 finally:
     for pr in procs:

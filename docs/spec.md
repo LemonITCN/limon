@@ -125,13 +125,17 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 |---|---|---|---|
 | 服务器全局 MCP | 管理员在 Web 后台 | 服务器（stdio 在服务器机器上起进程；或 HTTP） | 「所有用户」或指定用户 |
 | 用户私有 MCP | 用户在客户端 | 服务器发起 HTTP 连接（只允许 HTTP，不能在服务器上起进程） | 只有自己 |
-| worker 的 MCP | worker 本机命令行 / 有头版、Web 后台、被分配了这台 worker 的用户在客户端 | worker（stdio 在 worker 机器上起进程；或从 worker 发 HTTP） | 能用这台 worker 的用户 |
+| worker 的 MCP | worker 本机命令行 / 有头版、Web 后台、被分配了这台 worker 的用户在客户端或在对话里让模型添加 | worker（stdio 在 worker 机器上起进程；或从 worker 发 HTTP） | 能用这台 worker 的用户 |
 
 - 传输：`stdio`（`command`、`args`、`env`、`cwd`）和 `http`（Streamable HTTP，兼容老的 SSE；`url`、`headers`）。
 - 配置里的 `env` 与 `headers` 可能含密钥，服务器加密存储，后台和客户端里只显示前 4 位。
 - worker 的 MCP 由服务器数据库保存（真源），改动下发给 worker；worker 连上后报告每个 MCP 的状态与工具列表。服务器的 MCP 由服务器自己连接维护。
 - **每个会话可以分别设置启用哪些 MCP**：服务器全局 / 私有 MCP 各自开关；引用的每台 worker 的每个 MCP 各自开关。默认全部启用，用户关掉的记在会话里（`disabled_mcp`）。
 - MCP 工具调用的风险档：只读档下一律拒绝，确认档下一律确认（除非该 MCP 勾选了「信任，不用确认」）。
+- **在对话里管理 worker 的 MCP**：用户在某台 worker 上启动了提供 MCP 的程序后，可以直接让模型接上。普通会话（智能体开了「电脑」能力）里有 `worker_mcp_list`、`worker_mcp_add`、`worker_mcp_update`、`worker_mcp_delete`，改的是和后台同一份配置。地址或命令不清楚时，模型先问用户或在那台电脑上用命令查。
+  - 写入前弹确认卡片（`kind = mcp`，逐项列出电脑、名字、方式、地址或命令、请求头 / 环境变量（只显示前 4 位）、是否信任、启用），确认了才保存；只读档（会话或电脑上限）下拒绝。「信任，不用确认」默认不勾，用户明确要求时模型才会勾。
+  - 添加或修改后最多等 30 秒 worker 回报连接结果，把状态和提供的工具交给模型；连上的话这一轮下一步就能调用（每一步都重读 MCP 列表）。
+  - 操作记审计日志（`worker_mcp_add` / `worker_mcp_update` / `worker_mcp_delete`）。定时任务自己的执行里没有这些工具。
 
 ## 6. 会话与 agent loop
 
@@ -180,6 +184,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 - 新建时：模型默认用当前会话的模型，档位默认用当前会话的档位，电脑写 worker 的名字；计划三种写法同上（一次性时间写服务器时区的本地时间）。
 - 任务记下「管理会话」：在哪个会话里建的就是哪个；它被删了以后，下次在别的会话里改这个任务，就换成那个会话。
 - 表单和聊天改的是同一份任务，两边随时都能改。
+- 和 Skill 一起用（docs/platform.md 2）：用户可以先让 AI 用 `skill_create` 把做法存成个人 Skill，再 `task_create`。prompt 里写「先调用 use_skill，名字是 …」，并带上用过的电脑。会随时间增减的清单（还在连载的剧之类）用 `task_data_put` 放进这个任务的数据表，不要写进 prompt；某一项不用了就 `task_data_delete`。执行时这轮 AI 看得到已启用的 Skill，也能调用任务所引用电脑上的 MCP。没人看着时要调用插件或写文件，档位用 `full`（确认卡片上能看到）。
 
 ### 8.2 任务笔记与数据表
 
@@ -190,7 +195,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 - 执行时的工具（只对本任务）：`task_notes_write`（整段改写笔记）、`task_data_query`（按表查，可按关键词过滤、分页）、`task_data_put`（按 key 新增或整行替换，一次最多 100 行）、`task_data_delete`（按 key 删）。系统提示词里列出有哪些表、各多少行。
 - 聊天里用同样的工具加 `task` 参数，能看、能改某个任务的笔记和数据（「后天那部剧不要了」），不弹卡片。
 - 任务页显示笔记和各表内容（只看）。删任务连带删掉笔记和数据。
-- 定时任务自己的会话里没有 `task_create` 这类管理工具，只有上面四个，防止任务改自己或别的任务。
+- 定时任务自己的会话里没有 `task_create` 这类管理工具，也没有 `skill_create` 这类改 Skill 的工具，防止任务改自己、改别的任务或改 Skill。执行时若系统提示里有用得上的 Skill，先 `use_skill` 再做；数据表中的行就是待处理清单，删掉的行以后不再处理。
 
 ### 8.3 结果发回管理会话
 

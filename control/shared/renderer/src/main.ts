@@ -502,8 +502,10 @@ function taskDetailsHtml(ds: ConfirmDetail[]) {
 
 function confirmHtml(c: { info: ConfirmInfo; resolved?: { approved: boolean; by: string } }) {
   const info = c.info
-  if (info.kind === 'task' && info.details && info.details.length) {
-    const head = `<div class="confirm-title">${icon('clock')}${esc(info.summary || '定时任务')}</div>${taskDetailsHtml(info.details)}`
+  if ((info.kind === 'task' || info.kind === 'skill' || info.kind === 'mcp') && info.details && info.details.length) {
+    const ic = info.kind === 'skill' ? 'sparkle' : info.kind === 'mcp' ? 'puzzle' : 'clock'
+    const fallback = info.kind === 'skill' ? 'Skill' : info.kind === 'mcp' ? 'MCP' : '定时任务'
+    const head = `<div class="confirm-title">${icon(ic)}${esc(info.summary || fallback)}</div>${taskDetailsHtml(info.details)}`
     if (c.resolved) {
       const ok = c.resolved.approved
       return `<div class="confirm resolved">${head}<div class="confirm-done ${ok ? 'ok' : 'no'}">${ok ? '已确认' : '没有写入'}${c.resolved.by ? ' · ' + esc(c.resolved.by) : ''}</div></div>`

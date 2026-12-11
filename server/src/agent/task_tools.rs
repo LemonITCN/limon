@@ -24,16 +24,16 @@ fn schedule_schema() -> Value {
 /// 新建 / 修改共用的字段。
 fn input_props(worker_labels: &[String]) -> serde_json::Map<String, Value> {
     let workers = if worker_labels.is_empty() {
-        json!({"type": "array", "items": {"type": "string"}, "description": "执行时引用的电脑（worker 名字），不需要电脑就不填"})
+        json!({"type": "array", "items": {"type": "string"}, "description": "执行时引用的电脑（worker 名字）。要用某台电脑上的 MCP 就必须带上它。新建时不填就用当前会话引用的电脑，不需要电脑就传 []"})
     } else {
-        json!({"type": "array", "items": {"type": "string", "enum": worker_labels}, "description": "执行时引用的电脑（worker 名字），不需要电脑就不填"})
+        json!({"type": "array", "items": {"type": "string", "enum": worker_labels}, "description": "执行时引用的电脑（worker 名字）。要用某台电脑上的 MCP 就必须带上它。新建时不填就用当前会话引用的电脑，不需要电脑就传 []"})
     };
     let v = json!({
         "name": {"type": "string", "description": "任务名字，简短说清做什么"},
-        "prompt": {"type": "string", "description": "每次执行时交给 AI 的完整要求：要做什么、去哪里找、怎么判断、结果存到哪、怎么避免重复（可以用任务笔记和数据表记跨次的状态）。写得让一个不了解这段对话的 AI 也能照着做"},
+        "prompt": {"type": "string", "description": "每次执行时交给 AI 的完整要求，要让一个不了解这段对话的 AI 也能照着做。已经做成 Skill 的，写明「先调用 use_skill，名字是 …」。会随时间增减的清单（还在追的剧、已完结要停的）不要写进这里，建成后用 task_data_put 存进数据表"},
         "schedule": schedule_schema(),
         "workers": workers,
-        "permission": {"type": "string", "enum": ["readonly", "confirm", "full"], "description": "执行时的档位：readonly 只读、confirm 危险操作要人确认（无人值守时会卡住等确认）、full 完全信任。默认用当前会话的档位"},
+        "permission": {"type": "string", "enum": ["readonly", "confirm", "full"], "description": "执行时的档位。没人看着时要调用 MCP、写文件或存网盘就填 full（确认卡片上会写明，用户点了才生效；电脑自身的上限更严时按更严的来）。confirm 会在插件调用和危险操作时停下来等人，无人值守会卡住。默认用当前会话的档位"},
         "missed": {"type": "string", "enum": ["catch_up", "skip"], "description": "到点时引用的电脑不在线：catch_up 等上线后补跑（默认）、skip 跳过"},
         "reuse_session": {"type": "boolean", "description": "每次都在同一个会话里执行（能看到上次的对话），默认每次新建会话"},
         "notify_on_success": {"type": "boolean", "description": "成功时发通知，默认 true"},
@@ -56,7 +56,7 @@ pub fn defs(manage: bool, in_task: bool, worker_labels: &[String]) -> Vec<(&'sta
         let mut p = input_props(worker_labels);
         out.push((
             "task_create",
-            "新建定时任务。先跟用户聊清楚要做什么、多久做一次、用哪台电脑、结果放哪里，再调用。调用后会弹卡片给用户确认，确认了才建成；不会自动试跑，用户要试再调 task_run。每次执行都是一轮完整的 AI 对话（能用 MCP、电脑上的工具、联网），结果会发回这个会话。",
+            "新建定时任务。先跟用户聊清楚要做什么、多久做一次、用哪台电脑、结果放哪里，再调用。调用后会弹卡片给用户确认，确认了才建成；不会自动试跑，用户要试再调 task_run。每次执行都是一轮完整的 AI：能 use_skill、能调用所引用电脑上的 MCP、能读写本任务的笔记和数据表，结果会发回这个会话。prompt 里写明要先 use_skill 的名字；会变化的清单不要写进 prompt，建成后用 task_data_put 写入。没人看着时要调用插件或写文件，permission 填 full。",
             json!({"type": "object", "properties": p.clone(), "required": ["name", "prompt", "schedule"]}),
         ));
         p.insert("task".into(), task_param());
@@ -306,7 +306,8 @@ fn apply(reg: &Registry, base: &mut TaskInput, args: &Value) -> Result<(), Strin
 
 // ---------------- 执行 ----------------
 
-async fn confirm_task(ctx: &ExecCtx<'_>, summary: String, details: Vec<ConfirmDetail>) -> Result<(), String> {
+/// 弹一张逐项确认卡片。`kind` 为 `task` 或 `skill`（客户端按这个画卡片）。
+pub(super) async fn confirm_card(ctx: &ExecCtx<'_>, kind: &str, tool: &str, summary: String, details: Vec<ConfirmDetail>) -> Result<(), String> {
     // 不认识 details 的老客户端只显示 reason：把逐项内容也写进去
     let reason = details
         .iter()
@@ -316,7 +317,7 @@ async fn confirm_task(ctx: &ExecCtx<'_>, summary: String, details: Vec<ConfirmDe
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let info = ConfirmInfo { kind: "task".into(), tool: "定时任务".into(), summary, reason, details, ..Default::default() };
+    let info = ConfirmInfo { kind: kind.into(), tool: tool.into(), summary, reason, details, ..Default::default() };
     let (ok, by) = crate::sessions::ask_confirm(ctx.st, ctx.session_id, ctx.run_id, info, ctx.cancel).await;
     if ok {
         Ok(())
@@ -327,6 +328,10 @@ async fn confirm_task(ctx: &ExecCtx<'_>, summary: String, details: Vec<ConfirmDe
     } else {
         Err("用户拒绝了，没有写入。问问用户哪里要改".into())
     }
+}
+
+async fn confirm_task(ctx: &ExecCtx<'_>, summary: String, details: Vec<ConfirmDetail>) -> Result<(), String> {
+    confirm_card(ctx, "task", "定时任务", summary, details).await
 }
 
 async fn find(ctx: &ExecCtx<'_>, args: &Value) -> Result<TaskRow, String> {
@@ -357,14 +362,14 @@ async fn adopt_origin(ctx: &ExecCtx<'_>, t: &TaskRow) {
     }
 }
 
-pub async fn execute(ctx: &ExecCtx<'_>, reg: &Registry, name: &str, args: &Value) -> Outcome {
-    match run(ctx, reg, name, args).await {
+pub async fn execute(ctx: &ExecCtx<'_>, reg: &Registry, referenced: &[String], name: &str, args: &Value) -> Outcome {
+    match run(ctx, reg, referenced, name, args).await {
         Ok(o) => o,
         Err(e) => Outcome::err(e),
     }
 }
 
-async fn run(ctx: &ExecCtx<'_>, reg: &Registry, name: &str, args: &Value) -> Result<Outcome, String> {
+async fn run(ctx: &ExecCtx<'_>, reg: &Registry, referenced: &[String], name: &str, args: &Value) -> Result<Outcome, String> {
     let st = ctx.st;
     let e = |x: crate::error::ApiErr| x.message;
     match name {
@@ -424,7 +429,7 @@ async fn run(ctx: &ExecCtx<'_>, reg: &Registry, name: &str, args: &Value) -> Res
         "task_create" => {
             let mut input = TaskInput {
                 name: String::new(),
-                workers: vec![],
+                workers: referenced.iter().filter(|id| reg.labels.contains_key(*id)).cloned().collect(),
                 model: ctx.model.clone(),
                 prompt: String::new(),
                 permission: ctx.permission,
@@ -572,6 +577,8 @@ pub async fn run_prompt(st: &crate::state::St, task_id: &str) -> Option<String> 
     let tables = tasks::data_tables(st, task_id).await.unwrap_or_default();
     let mut s = format!("\n\n## 定时任务「{}」\n这是定时任务的一次自动执行，没有人在旁边看着，不要等用户回复；做完后最后一条回复写清这次做了什么、结果如何（会发给用户）。\n", t.input.name);
     s.push_str("本任务有自己的笔记和数据表，跨次保存：开始时先看笔记和需要的表，避免重复做过的事；结束前把新的进度、发现、用户要求的变化写回去（task_notes_write 整段改写笔记，task_data_put / task_data_delete 改表）。\n");
+    s.push_str("系统提示里列出的 Skill，用得上就先 use_skill，再照说明调用本任务引用的电脑上的 MCP。\n");
+    s.push_str("数据表里的行就是这次要处理的清单：表里没有的不要做；做完用 task_data_put 更新进度；已经结束、不用再处理的用 task_data_delete 删掉，以后的执行就不再管。\n");
     s.push_str(&format!("### 任务笔记\n{}\n", if t.notes.is_empty() { "（空）".to_string() } else { t.notes.clone() }));
     s.push_str("### 数据表\n");
     if tables.is_empty() {
