@@ -25,7 +25,11 @@ class LDialog extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(title, style: TextStyle(fontSize: c.title, fontWeight: FontWeight.w600, color: c.text)),
-            if (content != null) ...[const SizedBox(height: 10), DefaultTextStyle.merge(style: TextStyle(color: c.text2, fontSize: c.body), child: content!)],
+            // 内容可滚动：键盘弹出后可用高度变小，长内容（带输入框的表单）在标题和按钮之间滚动，不会溢出
+            if (content != null) ...[
+              const SizedBox(height: 10),
+              Flexible(child: SingleChildScrollView(child: DefaultTextStyle.merge(style: TextStyle(color: c.text2, fontSize: c.body), child: content!))),
+            ],
             const SizedBox(height: 18),
             Row(mainAxisAlignment: MainAxisAlignment.end, children: [
               for (var i = 0; i < actions.length; i++) ...[if (i > 0) const SizedBox(width: 8), actions[i]],

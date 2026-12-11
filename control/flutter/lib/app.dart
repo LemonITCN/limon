@@ -11,6 +11,7 @@ import 'state/app_state.dart';
 import 'state/scope.dart';
 import 'state/storage.dart';
 import 'ui/adaptive_shell.dart';
+import 'ui/keyboard_inset.dart';
 import 'ui/theme.dart';
 import 'ui/widgets/feedback.dart';
 
@@ -90,7 +91,7 @@ class _LimonAppState extends State<LimonApp> {
             builder: (context, child) {
               final c = child ?? const SizedBox.shrink();
               // 内置浏览器的 WebView 常驻在页面之上（测试直接给页面时不放）
-              return ToastHost(controller: app.toast, child: widget.home == null ? BrowserHost(app: app, child: c) : c);
+              return KeyboardInset(child: ToastHost(controller: app.toast, child: widget.home == null ? BrowserHost(app: app, child: c) : c));
             },
             home: widget.home ?? const _Root(),
           );
