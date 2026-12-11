@@ -71,7 +71,17 @@ class UiBlock extends ChatBlock {
   String get key => 'ui:${m.id}';
 }
 
-List<ChatBlock> buildBlocks(List<Message> msgs) {
+/// 处理过的确认卡片：画在出现时最后一条消息之后（[buildBlocks] 的 anchors）
+class ConfirmBlock<T> extends ChatBlock {
+  final String id;
+  final T entry;
+  const ConfirmBlock(this.id, this.entry);
+  @override
+  String get key => 'cf:$id';
+}
+
+/// [anchors]：消息 ID → 要画在它后面的确认卡片（ID 与条目）；找不到锚点的放在最后。
+List<ChatBlock> buildBlocks<T>(List<Message> msgs, {Map<String?, List<(String, T)>> anchors = const {}}) {
   final results = <String, Message>{};
   for (final m in msgs) {
     if (m.role == MsgRole.tool) results[m.toolCallId] = m;
@@ -116,6 +126,21 @@ List<ChatBlock> buildBlocks(List<Message> msgs) {
         out.add(CompactionBlock(m));
       case MsgRole.unknown:
         break;
+    }
+    final at = anchors[m.id];
+    if (at != null) {
+      cur = null;
+      for (final (id, e) in at) {
+        out.add(ConfirmBlock<T>(id, e));
+      }
+    }
+  }
+  final ids = {for (final m in msgs) m.id};
+  for (final MapEntry(:key, :value) in anchors.entries) {
+    if (key == null || !ids.contains(key)) {
+      for (final (id, e) in value) {
+        out.add(ConfirmBlock<T>(id, e));
+      }
     }
   }
   return out;

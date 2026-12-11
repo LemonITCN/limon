@@ -7,6 +7,7 @@ import InfoTip from '@/components/InfoTip.vue'
 import { AGENT_COLORS, AGENT_ICON_NAMES, AGENT_ICONS } from '@/utils/agent'
 import { confirm, toast } from '@/utils/feedback'
 import { bytes, dateTime, PERMISSIONS, permissionLabel } from '@/utils/format'
+import { stripMarkdown } from '@/utils/markdown'
 
 const rows = ref<api.AgentDef[]>([])
 const users = ref<api.AdminUser[]>([])
@@ -175,7 +176,7 @@ async function remove(a: api.AgentDef) {
               <AgentBadge :icon="record.icon" :color="record.color" />
               <div class="min">
                 <div class="aname">{{ record.name }}</div>
-                <div v-if="record.description" class="muted small ellipsis">{{ record.description }}</div>
+                <div v-if="record.description" class="muted small ellipsis">{{ stripMarkdown(record.description) }}</div>
               </div>
             </div>
           </template>

@@ -27,6 +27,10 @@ onMounted(() => load())
 const ACTIONS: Record<string, string> = {
   admin_login: '登录后台',
   login: '客户端登录',
+  login_qr: '扫码确认登录',
+  worker_qr_join: '扫码加入 worker',
+  task_notes_edit: '修改任务笔记',
+  task_data_edit: '修改任务数据',
   change_password: '修改密码',
   totp_enable: '开启两步验证',
   totp_disable: '关闭两步验证',

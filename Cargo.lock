@@ -2746,6 +2746,7 @@ dependencies = [
  "limon-tools",
  "limon-update",
  "parking_lot 0.12.5",
+ "qrcodegen",
  "reqwest",
  "rustls",
  "serde",

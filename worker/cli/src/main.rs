@@ -4,6 +4,7 @@ mod browser;
 mod config;
 mod conn;
 mod control;
+mod qr_join;
 mod service;
 mod update;
 
@@ -23,9 +24,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// 用管理后台生成的注册码加入服务器
+    /// 加入服务器：带注册码（管理后台生成）直接加入；不带注册码或加 --qr 时显示二维码，用手机 Limon 扫码确认加入
     Join {
-        code: String,
+        /// 注册码（limon-join: 开头）；加 --qr 时这里写服务器地址（可带 #sha256- 证书指纹），不写会提示输入
+        code: Option<String>,
+        /// 扫码加入：用手机 Limon 首页右上角 + → 扫一扫
+        #[arg(long)]
+        qr: bool,
         /// 这台电脑在 Limon 里显示的名字（默认主机名）
         #[arg(long)]
         name: Option<String>,
@@ -210,7 +215,18 @@ fn real_main() -> Result<()> {
             println!("limon-worker {}", limon_proto::version());
             Ok(())
         }
-        Some(Cmd::Join { code, name }) => rt()?.block_on(join(&dir, &code, name)),
+        Some(Cmd::Join { code, qr, name }) => match code.filter(|c| !c.trim().is_empty()) {
+            Some(c) if !qr => rt()?.block_on(join(&dir, &c, name)),
+            addr => {
+                confirm_rejoin(&dir)?;
+                let server = match addr {
+                    Some(a) => a,
+                    None => ask_server()?,
+                };
+                let (server, token) = rt()?.block_on(qr_join::run(&server, name.as_deref()))?;
+                rt()?.block_on(enroll(&dir, &server, token, None))
+            }
+        },
         Some(Cmd::Leave) => {
             let _ = service::uninstall();
             let _ = std::fs::remove_file(Config::path(&dir));
@@ -339,8 +355,8 @@ async fn run(dir: std::path::PathBuf) -> Result<()> {
     Ok(())
 }
 
-async fn join(dir: &std::path::Path, code: &str, name: Option<String>) -> Result<()> {
-    let (server, token) = config::parse_join_code(code)?;
+/// 已经加入过时先确认要不要换成新身份。
+fn confirm_rejoin(dir: &std::path::Path) -> Result<()> {
     if let Some(old) = Config::load(dir).filter(|c| c.joined()) {
         println!("这台电脑已经加入了 {}，在 Limon 里叫「{}」。", old.server.split('#').next().unwrap_or(&old.server), old.name);
         println!("重新加入会换成新的身份（注册码只能用一次，原来那台 worker 要在管理后台删掉）。");
@@ -348,7 +364,34 @@ async fn join(dir: &std::path::Path, code: &str, name: Option<String>) -> Result
             bail!("没有重新加入");
         }
     }
-    let addr = limon_net::ServerAddr::parse(&server)?;
+    Ok(())
+}
+
+/// 交互式问服务器地址（扫码加入用）。
+fn ask_server() -> Result<String> {
+    if !std::io::stdin().is_terminal() {
+        bail!("请写上服务器地址：limon-worker join --qr <服务器地址>");
+    }
+    print!("服务器地址（例如 limon.example.com:8443，自签证书可带 #sha256- 指纹）：");
+    std::io::stdout().flush()?;
+    let mut s = String::new();
+    std::io::stdin().lock().read_line(&mut s)?;
+    let s = s.trim().to_string();
+    if s.is_empty() {
+        bail!("没有填服务器地址");
+    }
+    Ok(s)
+}
+
+async fn join(dir: &std::path::Path, code: &str, name: Option<String>) -> Result<()> {
+    let (server, token) = config::parse_join_code(code)?;
+    confirm_rejoin(dir)?;
+    enroll(dir, &server, token, name).await
+}
+
+/// 用一次性注册令牌加入服务器，保存凭据并重启服务。
+async fn enroll(dir: &std::path::Path, server: &str, token: String, name: Option<String>) -> Result<()> {
+    let addr = limon_net::ServerAddr::parse(server)?;
     let key = limon_crypto::SignKey::generate();
     let hostname = hostname::get().map(|h| h.to_string_lossy().to_string()).unwrap_or_default();
     let req = limon_proto::worker::EnrollReq {
@@ -418,7 +461,7 @@ fn status_value(dir: &std::path::Path) -> Value {
 fn print_status(v: &Value) {
     println!("Limon Worker {}", v["version"].as_str().unwrap_or(""));
     if !v["joined"].as_bool().unwrap_or(false) {
-        println!("  还没有加入服务器：运行 limon-worker join <注册码>");
+        println!("  还没有加入服务器：运行 limon-worker join <注册码>，或 limon-worker join --qr 用手机扫码加入");
     } else {
         println!("  名字：{}", v["name"].as_str().unwrap_or(""));
         println!("  服务器：{}", v["server"].as_str().unwrap_or(""));
@@ -706,6 +749,7 @@ fn menu(dir: &std::path::Path) -> Result<()> {
         let mut items: Vec<(&str, &str)> = Vec::new();
         if !joined {
             items.push(("join", "加入服务器（粘贴注册码）"));
+            items.push(("qr-join", "扫码加入（用手机 Limon 扫一扫）"));
         }
         match svc {
             None => {
@@ -774,6 +818,9 @@ fn menu(dir: &std::path::Path) -> Result<()> {
                     continue;
                 }
                 call(&["join", c.trim()], system);
+            }
+            "qr-join" => {
+                call(&["join", "--qr"], system);
             }
             "install" => {
                 call(&["install-service"], false);

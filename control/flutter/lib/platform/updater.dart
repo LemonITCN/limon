@@ -13,6 +13,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../chat/message_text.dart' show MessageText;
+import '../chat/message_widgets.dart' show Mascot;
 import '../core/client.dart';
 import '../pages/settings_page.dart' show SettingsHooks;
 import '../state/app_state.dart';
@@ -20,6 +22,9 @@ import '../ui/widgets.dart';
 import 'ohos.dart';
 import 'update_core.dart';
 import 'update_install.dart';
+import 'update_status.dart';
+
+export 'update_status.dart';
 
 class Updater {
   static Updater? _instance;
@@ -44,6 +49,8 @@ class Updater {
     if (kIsWeb || _instance != null) return;
     final u = _instance = Updater._(app);
     SettingsHooks.checkUpdate = (context) => u.check(manual: true, context: context);
+    SettingsHooks.updateAction = u.act;
+    SettingsHooks.updateStatus = status;
     app.addListener(u._onApp);
     u._timer = Timer.periodic(const Duration(minutes: 30), (_) => u._auto());
     if (isMobileOs) {
@@ -64,6 +71,7 @@ class Updater {
     u._life?.dispose();
     _instance = null;
     SettingsHooks.checkUpdate = null;
+    SettingsHooks.updateAction = null;
   }
 
   void _onApp() {
@@ -86,23 +94,45 @@ class Updater {
     unawaited(check(manual: false));
   }
 
+  /// 当前状态（设置「关于 → 软件更新」、对话框、小红点都看它）
+  static final UpdateStatus status = UpdateStatus();
+
+  UpdateLatest? _latest;
+  UpdateFile? _file;
+  PackageKind? _kind;
+  Uint8List? _ready;
+  bool _cancel = false;
+
+  /// 对话框开着（下载完直接装）；点了「后台下载」后为 false，下载完提示一次
+  bool _dialogOpen = false;
+
   /// 检查更新。[manual] 为用户点的「检查更新」：结果都提示；自动检查只在有新版本时弹出。
   Future<void> check({required bool manual, BuildContext? context}) async {
     final client = app.client;
     if (client == null) return;
+    // 已经在下载、已下载好：直接打开对话框看进度 / 安装
+    if (status.phase == UpdatePhase.downloading || status.phase == UpdatePhase.ready || status.phase == UpdatePhase.installing) {
+      if (manual) await _showDialog(context);
+      return;
+    }
     if (_busy) {
       if (manual) app.showToast('正在检查更新…');
       return;
     }
     _busy = true;
+    final prev = status.phase;
+    status.set(phase: UpdatePhase.checking);
     UpdateLatest latest;
     try {
       latest = UpdateLatest.fromJson(Map<String, dynamic>.from(await client.get(latestQuery()) as Map));
       await app.storage.setString(_kLastCheck, '${DateTime.now().millisecondsSinceEpoch}');
+      status.set(lastCheck: DateTime.now());
     } on LimonError catch (e) {
+      status.set(phase: prev == UpdatePhase.checking ? UpdatePhase.idle : prev);
       if (manual) app.showToast(e.message);
       return;
     } catch (e) {
+      status.set(phase: prev == UpdatePhase.checking ? UpdatePhase.idle : prev);
       if (manual) app.showToast('检查更新失败：$e');
       return;
     } finally {
@@ -110,60 +140,86 @@ class Updater {
     }
     final v = latest.version;
     if (v.isEmpty || !versionNewer(v, app.appVersion)) {
+      status.set(phase: UpdatePhase.idle, version: '', notes: '', size: 0);
       if (manual) app.showToast('已是最新版本（${app.appVersion}）');
       return;
     }
     final kind = currentPackageKind();
+    final file = kind == null ? null : pickAsset(latest.files, v, kind, arch: Platform.isLinux ? linuxArch() : 'x86_64');
+    _latest = latest;
+    _kind = kind;
+    _file = file;
+    status.set(phase: UpdatePhase.available, version: v, notes: latest.notes, size: file?.size ?? 0, error: '', done: 0, total: 0, installable: file != null);
     if (kind == null) {
       // iOS、鸿蒙：没有应用内升级，只提示
       if (manual || _toldVersion != v) app.showToast('Limon 有新版本 $v');
       _toldVersion = v;
       return;
     }
-    final file = pickAsset(latest.files, v, kind, arch: Platform.isLinux ? linuxArch() : 'x86_64');
     if (file == null) {
       if (manual) app.showToast('服务器上没有这个平台的 Limon $v 安装包');
       return;
     }
     if (!manual && app.storage.getString(_kSkipped) == v) return;
+    await _showDialog(context != null && context.mounted ? context : null);
+  }
+
+  /// 打开「发现新版本」对话框（按当前状态显示：说明 / 下载进度 / 安装中 / 失败）
+  Future<void> _showDialog(BuildContext? context) async {
     var ctx = _rootContext();
     if (context != null && context.mounted) ctx = context;
-    if (ctx == null || !ctx.mounted) return;
+    if (ctx == null || !ctx.mounted || _dialogOpen) return;
+    _dialogOpen = true;
     final choice = await showDialog<UpdateChoice>(
       context: ctx,
       useRootNavigator: true,
-      builder: (_) => UpdateDialog(version: v, current: app.appVersion, notes: latest.notes),
+      barrierDismissible: false,
+      builder: (_) => UpdateDialog(version: status.version, current: app.appVersion, notes: status.notes, status: status, onAction: _onDialogAction),
     );
-    switch (choice) {
-      case UpdateChoice.skip:
-        await app.storage.setString(_kSkipped, v);
+    _dialogOpen = false;
+    if (choice == UpdateChoice.skip) await app.storage.setString(_kSkipped, status.version);
+  }
+
+  /// 对话框里的按钮（下载、立即更新、重试）；关对话框由对话框自己做
+  void _onDialogAction(UpdateChoice c) {
+    switch (c) {
       case UpdateChoice.install:
-        final c2 = (ctx.mounted ? ctx : _rootContext());
-        if (c2 != null && c2.mounted) await _install(c2, latest, file, kind);
-      case UpdateChoice.later || null:
+        if (status.phase == UpdatePhase.ready) {
+          unawaited(_installReady());
+        } else {
+          unawaited(download());
+        }
+      case UpdateChoice.background:
+        _dialogOpen = false;
+      case UpdateChoice.skip || UpdateChoice.later:
         break;
     }
   }
 
-  Future<void> _install(BuildContext context, UpdateLatest latest, UpdateFile file, PackageKind kind) async {
-    final client = app.client;
-    if (client == null || _busy) return;
-    _busy = true;
-    final nav = Navigator.of(context, rootNavigator: true);
-    var progressOpen = true;
-    unawaited(showDialog<void>(
-      context: context,
-      useRootNavigator: true,
-      barrierDismissible: false,
-      builder: (_) => PopScope(canPop: false, child: _ProgressDialog(text: '正在下载 Limon ${latest.version}…')),
-    ).then((_) => progressOpen = false));
-    void closeProgress() {
-      if (progressOpen && nav.mounted) nav.pop();
-      progressOpen = false;
+  /// 设置里的「立即更新」「下载」按钮
+  Future<void> act(BuildContext context) async {
+    switch (status.phase) {
+      case UpdatePhase.ready:
+        await _installReady();
+      case UpdatePhase.available || UpdatePhase.failed:
+        unawaited(download());
+        await _showDialog(context);
+      case UpdatePhase.downloading || UpdatePhase.installing:
+        await _showDialog(context);
+      case UpdatePhase.idle || UpdatePhase.checking:
+        await check(manual: true, context: context);
     }
+  }
 
+  /// 下载、验签、核对；手机直接交给系统安装器，桌面开着对话框时直接安装，否则等「立即更新」
+  Future<void> download() async {
+    final client = app.client, latest = _latest, file = _file, kind = _kind;
+    if (client == null || latest == null || file == null || kind == null) return;
+    if (status.phase == UpdatePhase.downloading || status.phase == UpdatePhase.installing) return;
+    _cancel = false;
+    status.set(phase: UpdatePhase.downloading, done: 0, total: file.size, error: '');
     String? error;
-    InstallResult? result;
+    Uint8List? data;
     try {
       final sums = await client.download(latest.sumsUrl);
       final sig = String.fromCharCodes(await client.download(latest.sigUrl));
@@ -171,35 +227,62 @@ class Updater {
       if (!await verifySums(sums, sig)) {
         error = '发布签名不对，已拒绝这个更新';
       } else {
-        final data = await client.download(file.url);
+        data = await client.downloadWithProgress(file.url, (d, t) => status.set(done: d, total: t), sizeHint: file.size, cancelled: () => _cancel);
         error = await verifyPackage(sums: sums, signature: sig, fileName: file.name, version: latest.version, file: data);
-        if (error == null) result = await installPackage(kind, file.name, data);
       }
     } on LimonError catch (e) {
       error = e.message;
+    } catch (e) {
+      error = '下载失败：$e';
+    }
+    if (error != null || data == null) {
+      status.set(phase: UpdatePhase.failed, error: error ?? '下载失败');
+      if (!_dialogOpen) app.showToast('Limon ${latest.version} 没有下载成功：${error ?? ''}');
+      return;
+    }
+    _ready = data;
+    status.set(phase: UpdatePhase.ready);
+    if (kind == PackageKind.androidApk || _dialogOpen) {
+      await _installReady();
+    } else {
+      // 后台下载完：提示一次
+      await _showDialog(null);
+    }
+  }
+
+  Future<void> _installReady() async {
+    final data = _ready, file = _file, kind = _kind;
+    if (data == null || file == null || kind == null || status.phase == UpdatePhase.installing) return;
+    status.set(phase: UpdatePhase.installing, step: kind == PackageKind.androidApk ? '正在打开系统安装器…' : '正在替换应用，完成后会自动重新打开…');
+    InstallResult? result;
+    String? error;
+    try {
+      result = await installPackage(kind, file.name, data);
     } on InstallError catch (e) {
       error = e.message;
     } catch (e) {
       error = '更新失败：$e';
-    } finally {
-      _busy = false;
-      closeProgress();
     }
     if (error != null) {
-      if (context.mounted) await _info(context, '无法更新', error);
+      status.set(phase: UpdatePhase.failed, error: error);
       return;
     }
     switch (result) {
       case InstallRestart():
         exit(0);
       case InstallManual(:final message):
-        if (context.mounted) await _info(context, '请手动更新', message);
+        status.set(phase: UpdatePhase.ready);
+        final ctx = _rootContext();
+        if (ctx != null && ctx.mounted) await _info(ctx, '请手动更新', message);
       case InstallHandedOff(:final message):
+        // 安卓交给系统安装器：安装包留着，装失败了还能再点「安装」
+        status.set(phase: UpdatePhase.ready);
         if (message != null) app.showToast(message);
       case InstallCancelled():
+        status.set(phase: UpdatePhase.ready);
         app.showToast('已取消安装');
       case null:
-        break;
+        status.set(phase: UpdatePhase.ready);
     }
   }
 
@@ -228,54 +311,142 @@ class Updater {
   }
 }
 
-enum UpdateChoice { skip, later, install }
+enum UpdateChoice { skip, later, install, background }
 
-/// 「有新版本」对话框
+/// 「发现新版本」对话框：说明 → 下载进度 → 安装中；失败可重试。[status] 为空时只显示说明（golden 测试）。
 class UpdateDialog extends StatelessWidget {
   final String version;
   final String current;
   final String notes;
-  const UpdateDialog({super.key, required this.version, required this.current, this.notes = ''});
+  final UpdateStatus? status;
+  final void Function(UpdateChoice)? onAction;
+  const UpdateDialog({super.key, required this.version, required this.current, this.notes = '', this.status, this.onAction});
 
   @override
   Widget build(BuildContext context) {
+    final s = status;
+    if (s == null) return _build(context, UpdatePhase.available, null);
+    return ListenableBuilder(listenable: s, builder: (context, _) => _build(context, s.phase, s));
+  }
+
+  Widget _build(BuildContext context, UpdatePhase phase, UpdateStatus? s) {
     final c = context.lc;
-    return LDialog(
-      title: '有新版本',
-      width: 460,
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Limon $version 可以更新了（当前 $current）。', style: TextStyle(color: c.text, fontSize: c.body)),
-        if (notes.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: SingleChildScrollView(child: SelectableText(notes, style: TextStyle(color: c.text2, fontSize: c.small, height: 1.5))),
+    final size = s?.size ?? 0;
+    void pick(UpdateChoice ch, {bool close = false}) {
+      onAction?.call(ch);
+      if (close) Navigator.pop(context, ch);
+    }
+
+    final busy = phase == UpdatePhase.downloading || phase == UpdatePhase.installing;
+    final actions = <Widget>[
+      switch (phase) {
+        UpdatePhase.downloading => LButton('后台下载', onPressed: () => pick(UpdateChoice.background, close: true)),
+        UpdatePhase.installing => const SizedBox.shrink(),
+        UpdatePhase.failed => LButton('关闭', onPressed: () => pick(UpdateChoice.later, close: true)),
+        UpdatePhase.ready => LButton('稍后', onPressed: () => pick(UpdateChoice.later, close: true)),
+        _ => LButton('跳过这个版本', kind: LButtonKind.ghost, onPressed: () => pick(UpdateChoice.skip, close: true)),
+      },
+      if (phase == UpdatePhase.available || phase == UpdatePhase.idle || phase == UpdatePhase.checking) LButton('稍后', onPressed: () => pick(UpdateChoice.later, close: true)),
+      switch (phase) {
+        UpdatePhase.downloading || UpdatePhase.installing => const SizedBox.shrink(),
+        UpdatePhase.failed => LButton.primary('重试', onPressed: () => pick(UpdateChoice.install)),
+        UpdatePhase.ready => LButton.primary(isMobileOs ? '安装' : '立即更新', onPressed: () => pick(UpdateChoice.install)),
+        _ => LButton.primary('下载并安装', onPressed: () => pick(UpdateChoice.install)),
+      },
+    ];
+    return PopScope(
+      canPop: !busy,
+      child: LDialog(
+        width: 460,
+        title: '发现新版本',
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Mascot(size: 44),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Limon $version', style: TextStyle(color: c.text, fontSize: c.body + 1, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text('当前 $current${size > 0 ? ' · ${fmtBytes(size)}' : ''}', style: TextStyle(color: c.text2, fontSize: c.small)),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 14),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: switch (phase) {
+              UpdatePhase.downloading => _Progress(s!),
+              UpdatePhase.installing => Row(children: [
+                  LSpinner(size: 16, color: c.text2),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(s!.step, style: TextStyle(color: c.text, fontSize: c.body - 1))),
+                ]),
+              UpdatePhase.failed => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(LIcons.alert, size: 16, color: c.danger),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(s!.error, style: TextStyle(color: c.danger, fontSize: c.body - 1))),
+                ]),
+              UpdatePhase.ready when !isMobileOs => Row(children: [
+                  Icon(LIcons.check, size: 16, color: c.success),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('已下载好，立即更新会关闭并重新打开 Limon', style: TextStyle(color: c.text, fontSize: c.body - 1))),
+                ]),
+              _ => _Notes(notes),
+            },
           ),
-        ],
-      ]),
-      actions: [
-        LButton('跳过这个版本', kind: LButtonKind.ghost, onPressed: () => Navigator.pop(context, UpdateChoice.skip)),
-        LButton('稍后', onPressed: () => Navigator.pop(context, UpdateChoice.later)),
-        LButton.primary('下载并安装', onPressed: () => Navigator.pop(context, UpdateChoice.install)),
-      ],
+        ]),
+        actions: actions,
+      ),
     );
   }
 }
 
-class _ProgressDialog extends StatelessWidget {
-  final String text;
-  const _ProgressDialog({required this.text});
+class _Notes extends StatelessWidget {
+  final String notes;
+  const _Notes(this.notes);
 
   @override
   Widget build(BuildContext context) {
     final c = context.lc;
-    return LDialog(
-      title: '更新',
-      content: Row(children: [
-        LSpinner(size: 16, color: c.text2),
-        const SizedBox(width: 10),
-        Expanded(child: Text(text)),
-      ]),
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(maxHeight: 240),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(color: c.dark ? c.bg : c.bg2, borderRadius: BorderRadius.circular(10), border: Border.all(color: c.divider)),
+      child: notes.isEmpty
+          ? Text('这个版本没有填写更新说明', style: TextStyle(color: c.text2, fontSize: c.small + 0.5))
+          : SingleChildScrollView(child: MessageText(notes, style: TextStyle(color: c.text, fontSize: c.body - 1, height: 1.5))),
     );
+  }
+}
+
+class _Progress extends StatelessWidget {
+  final UpdateStatus s;
+  const _Progress(this.s);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.lc;
+    final f = s.fraction;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ClipRRect(
+        borderRadius: BorderRadius.circular(3),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: f ?? 0),
+          duration: const Duration(milliseconds: 200),
+          builder: (context, v, _) => LinearProgressIndicator(value: f == null ? null : v, minHeight: 6, color: c.primary, backgroundColor: c.divider),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Row(children: [
+        Text(s.total > 0 ? '已下载 ${fmtBytes(s.done)} / ${fmtBytes(s.total)}' : '已下载 ${fmtBytes(s.done)}', style: TextStyle(color: c.text2, fontSize: c.small + 0.5)),
+        const Spacer(),
+        if (f != null) Text('${(f * 100).floor()}%', style: TextStyle(color: c.text2, fontSize: c.small + 0.5, fontFeatures: const [FontFeature.tabularFigures()])),
+      ]),
+      const SizedBox(height: 6),
+      Text(isMobileOs ? '可以切走，下载在后台继续，下载完会打开系统安装器' : '可以点「后台下载」继续使用，下载完会提示更新', style: TextStyle(color: c.text2, fontSize: c.small)),
+    ]);
   }
 }

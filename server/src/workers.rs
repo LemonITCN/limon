@@ -16,7 +16,116 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
 pub fn routes() -> Router<St> {
-    Router::new().route("/worker/enroll", post(enroll)).route("/worker/ws", get(ws_handler)).route("/worker/download/{token}", get(download))
+    Router::new()
+        .route("/worker/enroll", post(enroll))
+        .route("/worker/qr-join", post(qr_join_create))
+        .route("/worker/qr-join/scan", post(qr_join_scan))
+        .route("/worker/qr-join/approve", post(qr_join_approve))
+        .route("/worker/qr-join/{id}", get(qr_join_poll))
+        .route("/worker/ws", get(ws_handler))
+        .route("/worker/download/{token}", get(download))
+}
+
+// ---------------- 扫码加入（docs/api.md 4.3） ----------------
+
+const QR_JOIN_TTL: Duration = Duration::from_secs(300);
+/// 扫码确认后签发的一次性注册令牌有效期
+const QR_ENROLL_TTL_MS: i64 = 10 * 60_000;
+
+#[derive(serde::Deserialize)]
+struct QrJoinReq {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    platform: String,
+    #[serde(default)]
+    hostname: String,
+}
+
+async fn qr_join_create(State(st): State<St>, ConnectInfo(PeerAddr(addr)): ConnectInfo<PeerAddr>, Json(req): Json<QrJoinReq>) -> ApiResult<Json<serde_json::Value>> {
+    let ip = crate::auth::ip_string(addr.ip());
+    if !st.rate.check(&format!("qr-join:{ip}"), 10, Duration::from_secs(60)) {
+        return Err(ApiErr::rate_limited());
+    }
+    let meta = serde_json::json!({"name": crate::auth::clip(&req.name, 60), "platform": crate::auth::clip(&req.platform, 40), "hostname": crate::auth::clip(&req.hostname, 100)});
+    let c = crate::qr::create(crate::qr::Kind::Worker, QR_JOIN_TTL, &ip, meta)?;
+    Ok(Json(serde_json::json!({"id": c.id, "code": c.code, "poll_key": c.poll_key, "expires_at": c.expires_at})))
+}
+
+#[derive(serde::Deserialize)]
+struct PollQ {
+    #[serde(default)]
+    key: String,
+}
+
+async fn qr_join_poll(
+    State(st): State<St>,
+    ConnectInfo(PeerAddr(addr)): ConnectInfo<PeerAddr>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    axum::extract::Query(q): axum::extract::Query<PollQ>,
+) -> ApiResult<Json<serde_json::Value>> {
+    use crate::qr::Status;
+    let ip = crate::auth::ip_string(addr.ip());
+    if !st.rate.check(&format!("qr-poll:{ip}"), 240, Duration::from_secs(60)) {
+        return Err(ApiErr::rate_limited());
+    }
+    let Some(r) = crate::qr::poll(crate::qr::Kind::Worker, &id, &q.key) else { return Ok(Json(serde_json::json!({"status": "expired"}))) };
+    Ok(Json(match r.status {
+        Status::Pending | Status::Denied => serde_json::json!({"status": r.status.as_str()}),
+        Status::Scanned => serde_json::json!({"status": "scanned", "user": crate::auth::qr_user_brief(&st, r.user_id.as_deref()).await}),
+        Status::Approved => serde_json::json!({"status": "approved", "enroll_token": r.result["enroll_token"]}),
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct QrScanReq {
+    id: String,
+    code: String,
+}
+
+async fn qr_join_scan(State(st): State<St>, a: crate::auth::Auth, Json(req): Json<QrScanReq>) -> ApiResult<Json<serde_json::Value>> {
+    if !st.rate.check(&format!("qr-scan:{}", a.user.id), 30, Duration::from_secs(60)) {
+        return Err(ApiErr::rate_limited());
+    }
+    let r = crate::qr::scan(crate::qr::Kind::Worker, req.id.trim(), req.code.trim(), &a.user.id)?;
+    Ok(Json(serde_json::json!({"name": r.meta["name"], "platform": r.meta["platform"], "hostname": r.meta["hostname"], "ip": r.ip, "kind": "worker"})))
+}
+
+#[derive(serde::Deserialize)]
+struct QrApproveReq {
+    id: String,
+    code: String,
+    approve: bool,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn qr_join_approve(State(st): State<St>, a: crate::auth::Auth, Json(req): Json<QrApproveReq>) -> ApiResult<Json<serde_json::Value>> {
+    if !st.rate.check(&format!("qr-scan:{}", a.user.id), 30, Duration::from_secs(60)) {
+        return Err(ApiErr::rate_limited());
+    }
+    let (id, code) = (req.id.trim(), req.code.trim());
+    let r = crate::qr::check(crate::qr::Kind::Worker, id, code, &a.user.id)?;
+    if !req.approve {
+        crate::qr::finish(crate::qr::Kind::Worker, id, code, &a.user.id, false, serde_json::Value::Null)?;
+        return Ok(Json(serde_json::json!({"ok": true})));
+    }
+    // 为扫码确认的用户新建一次性注册令牌：只分配给这个用户，10 分钟有效
+    let name = req.name.as_deref().map(|n| crate::auth::clip(n, 60)).filter(|n| !n.is_empty()).unwrap_or_else(|| r.meta["name"].as_str().unwrap_or("").to_string());
+    let token = limon_crypto::random_token(24);
+    let eid = new_id();
+    let now = now_ms();
+    let (eid2, h, n2, users, by) = (eid.clone(), limon_crypto::sha256_hex(token.as_bytes()), name.clone(), serde_json::to_string(&vec![a.user.id.clone()]).unwrap_or_default(), a.user.username.clone());
+    st.db
+        .call(move |c| c.execute("INSERT INTO enrollments(id, token_hash, name, users, created_by, created_at, expires_at) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![eid2, h, n2, users, by, now, now + QR_ENROLL_TTL_MS]))
+        .await?;
+    if let Err(e) = crate::qr::finish(crate::qr::Kind::Worker, id, code, &a.user.id, true, serde_json::json!({"enroll_token": token})) {
+        let eid2 = eid.clone();
+        let _ = st.db.call(move |c| c.execute("DELETE FROM enrollments WHERE id = ?1", params![eid2])).await;
+        return Err(e);
+    }
+    crate::audit::log(&st, &a.user.username, "worker_qr_join", &eid, &name, r.ip.clone()).await;
+    Ok(Json(serde_json::json!({"ok": true})))
 }
 
 /// 让 worker 来取的文件。

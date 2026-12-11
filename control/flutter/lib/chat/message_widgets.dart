@@ -648,7 +648,8 @@ class TaskReportCard extends StatelessWidget {
       'cancelled' => ('已取消', c.text2, LIcons.close),
       _ => ('执行失败', c.danger, LIcons.alert),
     };
-    final body = r.status == 'success' ? r.summary : (r.error.isNotEmpty ? r.error : r.summary);
+    // 摘要常带 markdown（## 标题、**加粗**）：卡片里只显示去掉标记的纯文本，保留换行
+    final body = stripMarkdown(r.status == 'success' ? r.summary : (r.error.isNotEmpty ? r.error : r.summary));
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
       padding: const EdgeInsets.all(12),

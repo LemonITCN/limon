@@ -55,6 +55,7 @@ abstract final class LIcons {
   static const steps = LucideIcons.listChecks;
   static const shield = LucideIcons.shieldCheck;
   static const zap = LucideIcons.zap;
+  static const zapOff = LucideIcons.zapOff;
   static const eye = LucideIcons.eye;
   static const globe = LucideIcons.globe;
   static const refresh = LucideIcons.refreshCw;
@@ -63,6 +64,8 @@ abstract final class LIcons {
   static const cpu = LucideIcons.cpu;
   static const puzzle = LucideIcons.puzzle;
   static const link = LucideIcons.link;
+  static const scan = LucideIcons.scanLine;
+  static const qr = LucideIcons.qrCode;
 
   /// 工具调用卡片的图标（与旧渲染器 TOOL_ICONS 一致）
   static IconData tool(String name) => switch (name) {

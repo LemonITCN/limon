@@ -31,6 +31,7 @@ mod skills;
 mod state;
 mod tasks;
 mod proxy;
+mod qr;
 mod tls;
 mod totp;
 mod tui;

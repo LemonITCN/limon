@@ -4,6 +4,7 @@
 /// 鸿蒙没有这个插件的实现，走 packages/limon_ohos（NotificationKit，点通知带会话 ID 拉起 App）。
 library;
 
+import '../ui/format.dart' show stripMarkdown;
 import 'dart:async';
 import 'dart:io' show Platform;
 
@@ -108,9 +109,12 @@ class SystemNotifier {
   Future<void> show(LimonNotification n) async {
     if (!_ready) return;
     final thread = n.sessionId ?? 'limon';
+    // 系统通知不认 markdown：去掉标记，保留换行
+    final title = stripMarkdown(n.title).replaceAll('\n', ' ');
+    final body = stripMarkdown(n.body);
     if (LimonOhos.isOhos) {
       try {
-        await LimonOhos.notify(id: notificationIntId(n.id), title: n.title, body: n.body, sessionId: n.sessionId);
+        await LimonOhos.notify(id: notificationIntId(n.id), title: title, body: body, sessionId: n.sessionId);
       } catch (e) {
         debugPrint('弹系统通知失败：$e');
       }
@@ -119,8 +123,8 @@ class SystemNotifier {
     try {
       await _p.show(
         id: notificationIntId(n.id),
-        title: n.title,
-        body: n.body,
+        title: title,
+        body: body,
         payload: n.sessionId ?? '',
         notificationDetails: NotificationDetails(
           android: const AndroidNotificationDetails(_channelId, _channelName, importance: Importance.high, priority: Priority.high, icon: 'ic_notification'),

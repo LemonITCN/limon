@@ -106,7 +106,12 @@ class _MessageListState extends State<MessageList> {
     } else if (ctl.hasMore) {
       out.add(Center(child: LLink('加载更早的消息', onTap: ctl.loadMore)));
     }
-    final blocks = buildBlocks(ctl.messages);
+    // 处理过的确认卡片留在消息流里原来的位置；没处理的画在尾部（等用户点）
+    final anchors = <String?, List<(String, ConfirmEntry)>>{};
+    for (final e in ctl.confirms.where((e) => e.resolved)) {
+      (anchors[e.anchor] ??= []).add((e.info.id, e));
+    }
+    final blocks = buildBlocks<ConfirmEntry>(ctl.messages, anchors: anchors);
     final lastSteps = blocks.whereType<StepsBlock>().lastOrNull;
     var needHead = true;
     for (final b in blocks) {
@@ -135,6 +140,7 @@ class _MessageListState extends State<MessageList> {
         NoticeBlock(:final m) => m.taskReport == null ? NoticeLine(m.text) : TaskReportCard(m.taskReport!),
         CompactionBlock() => const NoticeLine('较早的内容已压缩为摘要'),
         UiBlock(:final m) => UiComponentView(ui: m.ui!, ctl: ctl, scope: m.id),
+        ConfirmBlock(:final entry) => ConfirmCard(entry as ConfirmEntry, ctl),
       };
 }
 
@@ -151,7 +157,7 @@ class _Tail extends StatelessWidget {
       if (needHead) children.add(const TurnHead());
       children.add(LiveText(live));
     }
-    for (final e in ctl.confirms) {
+    for (final e in ctl.confirms.where((e) => !e.resolved)) {
       children.add(ConfirmCard(e, ctl, key: ValueKey('cf:${e.info.id}')));
     }
     final waiting = ctl.confirms.any((e) => !e.resolved);

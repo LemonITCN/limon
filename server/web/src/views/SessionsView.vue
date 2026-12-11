@@ -4,7 +4,7 @@ import { ChevronRight, Download, File, Folder, RefreshCw, Wrench } from 'lucide-
 import * as api from '@/api'
 import InfoTip from '@/components/InfoTip.vue'
 import { dateTime, permissionLabel } from '@/utils/format'
-import { renderMarkdown } from '@/utils/markdown'
+import { renderMarkdown, stripMarkdown } from '@/utils/markdown'
 
 const PAGE = 50
 const rows = ref<api.Session[]>([])
@@ -101,7 +101,7 @@ const customRow = (r: api.Session) => ({ onClick: () => open(r), style: 'cursor:
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'title'">
             <div class="title">{{ record.title || '（无标题）' }}</div>
-            <div v-if="record.last_message_preview" class="preview muted">{{ record.last_message_preview }}</div>
+            <div v-if="record.last_message_preview" class="preview muted">{{ stripMarkdown(record.last_message_preview) }}</div>
           </template>
           <template v-else-if="column.key === 'user'">{{ record.username ?? '—' }}</template>
           <template v-else-if="column.key === 'model'"><span class="mono secondary">{{ record.model.model_id }}</span></template>

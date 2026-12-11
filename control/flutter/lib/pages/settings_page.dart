@@ -13,6 +13,7 @@ import 'package:qr/qr.dart';
 
 import '../chat/message_widgets.dart' show Mascot;
 import '../models/models.dart';
+import '../platform/update_status.dart';
 import '../state/app_state.dart';
 import '../state/scope.dart';
 import '../state/storage.dart';
@@ -37,6 +38,12 @@ abstract final class SettingsHooks {
 
   /// 检查更新（桌面、安卓）
   static Future<void> Function(BuildContext context)? checkUpdate;
+
+  /// 「软件更新」里的主按钮：下载 / 立即更新 / 看进度
+  static Future<void> Function(BuildContext context)? updateAction;
+
+  /// 更新状态（没接上时为空：不显示软件更新的状态）
+  static UpdateStatus? updateStatus;
 
   /// 清除内置浏览器数据（Cookie、缓存、登录状态）
   static Future<void> Function()? clearBrowserData;
@@ -134,7 +141,7 @@ class _SettingsHomeState extends State<SettingsHome> {
   }
 
   static Widget sectionPage(SettingsSection s) => switch (s) {
-        SettingsSection.account => const SubPage(title: '账号与安全', children: [AccountGroup(), SecurityGroup()]),
+        SettingsSection.account => const SubPage(title: '账号与安全', children: [AccountGroup(), SecurityGroup(), LogoutGroup()]),
         SettingsSection.agents => const AgentsView(),
         SettingsSection.skills => const SkillsView(),
         SettingsSection.memory => const MemoriesView(),
@@ -143,7 +150,7 @@ class _SettingsHomeState extends State<SettingsHome> {
         SettingsSection.browser => const SubPage(title: '浏览器与位置', children: [BrowserGroup(), CredentialsGroup(), LocationGroup()]),
         SettingsSection.notify => const SubPage(title: '通知', children: [NotifyGroup()]),
         SettingsSection.appearance => const SubPage(title: '外观', children: [AppearanceGroup()]),
-        SettingsSection.about => const SubPage(title: '关于', children: [AboutGroup(), LogoutGroup()]),
+        SettingsSection.about => const SubPage(title: '关于', children: [AboutGroup()]),
       };
 }
 
@@ -175,32 +182,108 @@ class _SectionRow extends StatelessWidget {
   }
 }
 
-/// 手机：一列分组
+/// 手机：顶部账号卡片 + 分组入口，每个入口进二级页（同 LemonGalaxy 设置首页）
 class _PhoneSettings extends StatelessWidget {
   const _PhoneSettings();
 
   @override
   Widget build(BuildContext context) {
+    final app = Scope.of<AppState>(context);
+    void open(SettingsSection s) => pushSub(context, (_) => _SettingsHomeState.sectionPage(s));
+    final online = app.workers.where((w) => w.online).length;
+    final upd = SettingsHooks.updateStatus;
     return SubPage(title: '设置', children: [
-      const AccountGroup(),
-      const SecurityGroup(),
-      LGroup(title: '智能体与记忆', children: [
-        LRow(icon: LIcons.bot, title: '智能体', subtitle: '选一个开新会话，或自己定制', chevron: true, onTap: () => pushSub(context, (_) => const AgentsView())),
-        LRow(icon: LIcons.sparkles, title: 'Skills', subtitle: '可复用的做事说明', chevron: true, onTap: () => pushSub(context, (_) => const SkillsView())),
-        LRow(icon: LIcons.brain, title: '记忆', chevron: true, onTap: () => pushSub(context, (_) => const MemoriesView())),
-        LRow(icon: LIcons.fileText, title: '指令', subtitle: '每次对话都会带上', chevron: true, onTap: () => pushSub(context, (_) => const InstructionsView())),
+      _AccountCard(onTap: () => open(SettingsSection.account)),
+      LGroup(children: [
+        LRow(icon: LIcons.bot, tile: const Color(0xFF5B5BD6), title: '智能体', chevron: true, onTap: () => open(SettingsSection.agents)),
+        LRow(icon: LIcons.sparkles, tile: const Color(0xFFE0A800), title: 'Skills', chevron: true, onTap: () => open(SettingsSection.skills)),
+        LRow(icon: LIcons.brain, tile: const Color(0xFFE5488A), title: '记忆', chevron: true, onTap: () => open(SettingsSection.memory)),
+        LRow(icon: LIcons.fileText, tile: const Color(0xFF14A3A3), title: '指令', chevron: true, onTap: () => open(SettingsSection.instructions)),
       ]),
-      LGroup(title: 'MCP 插件', children: [
-        LRow(icon: LIcons.puzzle, title: 'MCP 插件', subtitle: '服务器提供的与我的', chevron: true, onTap: () => pushSub(context, (_) => const MyMcpView())),
+      LGroup(children: [
+        LRow(
+          icon: LIcons.worker,
+          tile: const Color(0xFF2A62D6),
+          title: 'Worker',
+          value: app.workers.isEmpty ? null : '$online / ${app.workers.length} 在线',
+          chevron: true,
+          onTap: () => pushSub(context, (_) => const WorkerListView()),
+        ),
+        LRow(icon: LIcons.puzzle, tile: const Color(0xFF9B51E0), title: 'MCP 插件', chevron: true, onTap: () => open(SettingsSection.mcp)),
+        LRow(icon: LIcons.globe, tile: const Color(0xFF3DB83A), title: '浏览器与位置', chevron: true, onTap: () => open(SettingsSection.browser)),
       ]),
-      const BrowserGroup(),
-      const CredentialsGroup(),
-      const LocationGroup(),
-      const NotifyGroup(),
-      const AppearanceGroup(),
-      const AboutGroup(),
-      const LogoutGroup(),
+      LGroup(children: [
+        LRow(icon: LIcons.bell, tile: const Color(0xFFE5484D), title: '通知', chevron: true, onTap: () => open(SettingsSection.notify)),
+        LRow(icon: LIcons.system, tile: const Color(0xFF6B7280), title: '外观', value: app.theme.label, chevron: true, onTap: () => open(SettingsSection.appearance)),
+      ]),
+      LGroup(children: [
+        upd == null
+            ? LRow(icon: LIcons.info, tile: const Color(0xFF8A9099), title: '关于 Limon', value: app.appVersion, chevron: true, onTap: () => open(SettingsSection.about))
+            : ListenableBuilder(
+                listenable: upd,
+                builder: (context, _) => LRow(
+                  icon: LIcons.info,
+                  tile: const Color(0xFF8A9099),
+                  title: '关于 Limon',
+                  value: app.appVersion,
+                  dot: upd.hasUpdate,
+                  chevron: true,
+                  onTap: () => open(SettingsSection.about),
+                ),
+              ),
+      ]),
     ]);
+  }
+}
+
+/// 设置首页顶部的账号卡片：头像（首字）、显示名、用户名与服务器
+class _AccountCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _AccountCard({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = Scope.of<AppState>(context);
+    final c = context.lc;
+    final u = app.me?.user;
+    final name = u?.name ?? '';
+    final server = app.client?.addr.display ?? '';
+    final initial = name.isEmpty ? '?' : String.fromCharCodes(name.runes.take(1)).toUpperCase();
+    return Pressable(
+      onTap: onTap,
+      builder: (context, hovered, pressed) => AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+        decoration: BoxDecoration(
+          color: pressed || hovered ? c.hover : (c.dark ? c.bg2 : c.bg),
+          borderRadius: BorderRadius.circular(LimonRadius.card),
+          border: Border.all(color: c.divider),
+        ),
+        child: Row(children: [
+          Container(
+            width: 56,
+            height: 56,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFFFE73C), Color(0xFFF5A524)]),
+            ),
+            child: Text(initial, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: Color(0xFF1F2328))),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.body + 2, fontWeight: FontWeight.w600, color: c.text)),
+              const SizedBox(height: 3),
+              Text(u?.username ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.small + 0.5, color: c.text2)),
+              if (server.isNotEmpty)
+                Text(server, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.small, color: c.text2, fontFamily: monoFont, fontFamilyFallback: c.monoFallback)),
+            ]),
+          ),
+          Icon(LIcons.chevronRight, size: 16, color: c.text2),
+        ]),
+      ),
+    );
   }
 }
 
@@ -1029,22 +1112,97 @@ class AboutGroup extends StatelessWidget {
         ]),
       ),
       LRow(icon: LIcons.server, title: '服务器', subtitle: [server, if (sv.isNotEmpty) '版本 $sv'].where((e) => e.isNotEmpty).join(' · ')),
-      if (_canUpdate)
-        LRow(
-          icon: LIcons.refresh,
-          title: '检查更新',
-          chevron: true,
-          onTap: () {
-            final f = SettingsHooks.checkUpdate;
-            if (f == null) {
-              app.showToast('这个版本还不能在应用里检查更新');
-            } else {
-              f(context);
-            }
-          },
-        ),
+      if (_canUpdate) const _UpdateRow(),
       LRow(icon: LIcons.fileText, title: '开源许可', chevron: true, onTap: () => pushSub(context, (_) => const LicensesView())),
     ]);
+  }
+}
+
+/// 「软件更新」：状态、进度与主按钮（检查更新 / 下载 / 立即更新 / 重试）
+class _UpdateRow extends StatelessWidget {
+  const _UpdateRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final s = SettingsHooks.updateStatus;
+    if (s == null) {
+      return LRow(
+        icon: LIcons.refresh,
+        title: '检查更新',
+        chevron: true,
+        onTap: () {
+          final f = SettingsHooks.checkUpdate;
+          if (f == null) {
+            Scope.read<AppState>(context).showToast('这个版本还不能在应用里检查更新');
+          } else {
+            f(context);
+          }
+        },
+      );
+    }
+    return ListenableBuilder(listenable: s, builder: (context, _) => _build(context, s));
+  }
+
+  Widget _build(BuildContext context, UpdateStatus s) {
+    final c = context.lc;
+    final mobile = !isDesktopPlatform;
+    final pct = s.fraction == null ? '' : '（${(s.fraction! * 100).floor()}%）';
+    final last = s.lastCheck == null ? '' : '上次检查 ${fmtMsgTime(s.lastCheck!.millisecondsSinceEpoch)}';
+    final (String sub, Color? subColor) = switch (s.phase) {
+      UpdatePhase.idle => (last.isEmpty ? '已是最新版本' : '已是最新版本 · $last', null),
+      UpdatePhase.checking => ('正在检查…', null),
+      UpdatePhase.available => ('有新版本 ${s.version}${s.size > 0 ? ' · ${fmtBytes(s.size)}' : ''}', null),
+      UpdatePhase.downloading => ('正在下载 ${s.version}$pct', null),
+      UpdatePhase.ready => (mobile ? '${s.version} 已下载好，点安装' : '${s.version} 已下载好，可以立即更新', null),
+      UpdatePhase.installing => (s.step, null),
+      UpdatePhase.failed => (s.error, c.danger),
+    };
+    Future<void> act() async => SettingsHooks.updateAction?.call(context);
+    final Widget trailing = switch (s.phase) {
+      UpdatePhase.idle => LButton('检查更新', onPressed: () => SettingsHooks.checkUpdate?.call(context)),
+      UpdatePhase.checking || UpdatePhase.installing => LSpinner(size: 16, color: c.text2),
+      UpdatePhase.available => LButton.primary(s.installable ? '下载并安装' : '查看', onPressed: act),
+      UpdatePhase.downloading => LButton('查看', onPressed: act),
+      UpdatePhase.ready => LButton.primary(mobile ? '安装' : '立即更新', onPressed: act),
+      UpdatePhase.failed => LButton('重试', onPressed: act),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          Icon(LIcons.refresh, size: c.desktop ? 16 : 19, color: c.text2),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                Text('软件更新', style: TextStyle(fontSize: c.body, color: c.text)),
+                if (s.hasUpdate) ...[const SizedBox(width: 6), Container(width: 7, height: 7, decoration: BoxDecoration(color: c.danger, shape: BoxShape.circle))],
+              ]),
+              const SizedBox(height: 1),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                child: Text(sub, key: ValueKey(sub), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.small, color: subColor ?? c.text2)),
+              ),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          trailing,
+        ]),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          child: s.phase == UpdatePhase.downloading
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 10, left: 31),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(value: s.fraction, minHeight: 4, color: c.primary, backgroundColor: c.divider),
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ]),
+    );
   }
 }
 

@@ -14,13 +14,13 @@ import 'dart:io' show Platform;
 
 import 'package:biometric_signature/biometric_signature.dart' as bs;
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:limon_biometric/limon_biometric.dart';
 
 import '../core/client.dart';
 import '../models/json.dart';
 import '../state/app_state.dart';
 import 'ohos.dart';
+import '../state/secret_store.dart';
 import '../state/storage.dart' show SecureStoreProbe;
 
 /// 设备上的生物识别
@@ -261,16 +261,12 @@ abstract class BioKeyStore {
 
 class SecureBioKeyStore implements BioKeyStore {
   static const _key = 'limon.biometric';
-  static const _s = FlutterSecureStorage(
-    mOptions: MacOsOptions(usesDataProtectionKeychain: false),
-    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock_this_device),
-  );
 
   @override
   Future<BioKeyRecord?> load() async {
     try {
       if (!await SecureStoreProbe.available()) return null;
-      final s = await _s.read(key: _key);
+      final s = await SecretStore.read(_key);
       if (s == null || s.isEmpty) return null;
       final r = BioKeyRecord.fromJson(jMap(jsonDecode(s)));
       return r.keyId.isEmpty ? null : r;
@@ -284,9 +280,9 @@ class SecureBioKeyStore implements BioKeyStore {
     try {
       if (!await SecureStoreProbe.available()) return;
       if (r == null) {
-        await _s.delete(key: _key);
+        await SecretStore.delete(_key);
       } else {
-        await _s.write(key: _key, value: jsonEncode(r.toJson()));
+        await SecretStore.write(_key, jsonEncode(r.toJson()));
       }
     } catch (_) {}
   }

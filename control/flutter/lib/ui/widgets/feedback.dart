@@ -165,7 +165,7 @@ Future<T?> showAnchored<T>(BuildContext context, {required WidgetBuilder builder
     barrierDismissible: true,
     barrierLabel: '关闭',
     barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 120),
+    transitionDuration: const Duration(milliseconds: 170),
     pageBuilder: (ctx, a1, a2) {
       final screen = MediaQuery.sizeOf(ctx);
       final c = ctx.lc;
@@ -183,25 +183,30 @@ Future<T?> showAnchored<T>(BuildContext context, {required WidgetBuilder builder
           top: goAbove ? null : rect.bottom + 4,
           bottom: goAbove ? screen.height - rect.top + 4 : null,
           width: w,
-          child: Material(
-            color: c.dark ? c.bg2 : c.bg,
-            elevation: 0,
-            borderRadius: BorderRadius.circular(LimonRadius.control),
-            child: Container(
-              constraints: BoxConstraints(maxHeight: mh),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(LimonRadius.control),
-                border: Border.all(color: c.divider),
-                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: c.dark ? 0.4 : 0.12), blurRadius: 24, offset: const Offset(0, 8))],
+          // 从锚点方向轻微放大出现
+          child: ScaleTransition(
+            scale: Tween(begin: 0.94, end: 1.0).animate(CurvedAnimation(parent: a1, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic)),
+            alignment: Alignment(((rect.center.dx - left) / w * 2 - 1).clamp(-1.0, 1.0), goAbove ? 1 : -1),
+            child: Material(
+              color: c.dark ? c.bg2 : c.bg,
+              elevation: 0,
+              borderRadius: BorderRadius.circular(LimonRadius.control),
+              child: Container(
+                constraints: BoxConstraints(maxHeight: mh),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(LimonRadius.control),
+                  border: Border.all(color: c.divider),
+                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: c.dark ? 0.4 : 0.12), blurRadius: 24, offset: const Offset(0, 8))],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: builder(ctx),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: builder(ctx),
             ),
           ),
         ),
       ]);
     },
-    transitionBuilder: (ctx, a, _, child) => FadeTransition(opacity: a, child: child),
+    transitionBuilder: (ctx, a, _, child) => FadeTransition(opacity: CurvedAnimation(parent: a, curve: Curves.easeOut), child: child),
   );
 }
 

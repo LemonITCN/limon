@@ -124,22 +124,37 @@ class _SessionPageState extends State<SessionPage> {
                   ]),
                 ),
               ),
-              if (wide && _panel) ...[
-                VerticalDivider(width: 1, color: c.divider),
-                SizedBox(
-                  width: 300,
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-                      child: Row(children: [
-                        Expanded(child: Text('会话设置', style: TextStyle(fontSize: c.body + 1, fontWeight: FontWeight.w600, color: c.text))),
-                        LIconButton(LIcons.close, tooltip: '关闭', onPressed: () => setState(() => _panel = false)),
+              // 会话设置面板：从右侧展开 / 收起
+              if (wide)
+                TweenAnimationBuilder<double>(
+                  tween: Tween(end: _panel ? 1 : 0),
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, t, child) => t == 0
+                      ? const SizedBox.shrink()
+                      : ClipRect(
+                          child: SizedBox(
+                            width: 301 * t,
+                            child: OverflowBox(alignment: Alignment.centerLeft, minWidth: 301, maxWidth: 301, child: Opacity(opacity: t, child: child)),
+                          ),
+                        ),
+                  child: Row(children: [
+                    VerticalDivider(width: 1, color: c.divider),
+                    SizedBox(
+                      width: 300,
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                          child: Row(children: [
+                            Expanded(child: Text('会话设置', style: TextStyle(fontSize: c.body + 1, fontWeight: FontWeight.w600, color: c.text))),
+                            LIconButton(LIcons.close, tooltip: '关闭', onPressed: () => setState(() => _panel = false)),
+                          ]),
+                        ),
+                        Expanded(child: SessionSettingsPanel(ctl: ctl)),
                       ]),
                     ),
-                    Expanded(child: SessionSettingsPanel(ctl: ctl)),
                   ]),
                 ),
-              ],
               if (!shell.phone) BrowserSidePanel(total: shell.width),
             ]),
           ),

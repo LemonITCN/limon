@@ -19,7 +19,10 @@ pub fn routes() -> Router<St> {
         .route("/tasks/{id}", get(get_one).put(update).delete(remove))
         .route("/tasks/{id}/run", post(run_now))
         .route("/tasks/{id}/runs", get(runs))
-        .route("/tasks/{id}/data", get(data_get))
+        .route("/tasks/{id}/data", get(data_get).put(data_put_api))
+        .route("/tasks/{id}/notes", axum::routing::put(notes_put_api))
+        .route("/tasks/{id}/data/delete", post(data_delete_api))
+        .route("/tasks/{id}/data/rename", post(data_rename_api))
 }
 
 fn server_tz() -> String {
@@ -421,24 +424,131 @@ pub async fn data_delete(st: &St, task_id: &str, table: &str, keys: Vec<String>)
         .await?)
 }
 
+/// 删掉整张表。
+pub async fn data_drop_table(st: &St, task_id: &str, table: &str) -> ApiResult<usize> {
+    let (tid, t) = (task_id.to_string(), table.to_string());
+    Ok(st.db.call(move |c| c.execute("DELETE FROM task_data WHERE task_id = ?1 AND tbl = ?2", params![tid, t])).await?)
+}
+
+/// 表改名（目标表名已存在时报错）。
+pub async fn data_rename(st: &St, task_id: &str, from: &str, to: &str) -> ApiResult<()> {
+    let to = to.trim().to_string();
+    check_name("表名", &to, 40)?;
+    ensure(from != to, "新表名和原来一样")?;
+    let (tid, f, t2) = (task_id.to_string(), from.to_string(), to.clone());
+    let r: Result<(), String> = st
+        .db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            let src: i64 = tx.query_row("SELECT COUNT(*) FROM task_data WHERE task_id = ?1 AND tbl = ?2", params![tid, f], |r| r.get(0))?;
+            if src == 0 {
+                return Ok(Err("没有这张表".to_string()));
+            }
+            let dst: i64 = tx.query_row("SELECT COUNT(*) FROM task_data WHERE task_id = ?1 AND tbl = ?2", params![tid, t2], |r| r.get(0))?;
+            if dst > 0 {
+                return Ok(Err(format!("已经有名为「{t2}」的表")));
+            }
+            tx.execute("UPDATE task_data SET tbl = ?1 WHERE task_id = ?2 AND tbl = ?3", params![t2, tid, f])?;
+            tx.commit()?;
+            Ok(Ok(()))
+        })
+        .await?;
+    r.map_err(ApiErr::invalid)
+}
+
+// ---------------- 手动编辑笔记与数据（用户端与管理后台共用） ----------------
+
 #[derive(Deserialize)]
-struct DataQ {
-    table: Option<String>,
-    q: Option<String>,
-    limit: Option<i64>,
-    offset: Option<i64>,
+pub struct NotesReq {
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Deserialize)]
+pub struct PutRow {
+    pub key: String,
+    #[serde(default)]
+    pub data: Value,
+}
+
+#[derive(Deserialize)]
+pub struct DataPutReq {
+    pub table: String,
+    #[serde(default)]
+    pub rows: Vec<PutRow>,
+}
+
+#[derive(Deserialize)]
+pub struct DataDeleteReq {
+    pub table: String,
+    #[serde(default)]
+    pub keys: Vec<String>,
+    #[serde(default)]
+    pub all: bool,
+}
+
+#[derive(Deserialize)]
+pub struct DataRenameReq {
+    pub table: String,
+    pub to: String,
+}
+
+pub async fn apply_data_put(st: &St, task_id: &str, req: DataPutReq) -> ApiResult<Value> {
+    let rows = req.rows.into_iter().map(|r| (r.key.trim().to_string(), r.data)).collect();
+    let n = data_put(st, task_id, req.table.trim(), rows).await?;
+    Ok(json!({"written": n}))
+}
+
+pub async fn apply_data_delete(st: &St, task_id: &str, req: DataDeleteReq) -> ApiResult<Value> {
+    let n = if req.all { data_drop_table(st, task_id, &req.table).await? } else { data_delete(st, task_id, &req.table, req.keys).await? };
+    Ok(json!({"deleted": n}))
+}
+
+/// 不带 table 时返回表的概况，带 table 时返回这一页的行。
+pub async fn data_view(st: &St, task_id: &str, table: Option<String>, q: Option<String>, limit: Option<i64>, offset: Option<i64>) -> ApiResult<Value> {
+    match table.filter(|t| !t.is_empty()) {
+        None => Ok(json!({"tables": data_tables(st, task_id).await?})),
+        Some(t) => {
+            let (rows, total) = data_query(st, task_id, &t, q.as_deref().unwrap_or(""), limit.unwrap_or(100), offset.unwrap_or(0)).await?;
+            Ok(json!({"rows": rows, "total": total}))
+        }
+    }
+}
+
+async fn notes_put_api(State(st): State<St>, a: Auth, Path(id): Path<String>, Json(req): Json<NotesReq>) -> ApiResult<Json<Value>> {
+    owned(&st, &a, &id).await?;
+    set_notes(&st, &id, &req.notes).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn data_put_api(State(st): State<St>, a: Auth, Path(id): Path<String>, Json(req): Json<DataPutReq>) -> ApiResult<Json<Value>> {
+    owned(&st, &a, &id).await?;
+    Ok(Json(apply_data_put(&st, &id, req).await?))
+}
+
+async fn data_delete_api(State(st): State<St>, a: Auth, Path(id): Path<String>, Json(req): Json<DataDeleteReq>) -> ApiResult<Json<Value>> {
+    owned(&st, &a, &id).await?;
+    Ok(Json(apply_data_delete(&st, &id, req).await?))
+}
+
+async fn data_rename_api(State(st): State<St>, a: Auth, Path(id): Path<String>, Json(req): Json<DataRenameReq>) -> ApiResult<Json<Value>> {
+    owned(&st, &a, &id).await?;
+    data_rename(&st, &id, &req.table, &req.to).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+pub struct DataQ {
+    pub table: Option<String>,
+    pub q: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 /// 任务页看数据：不带 table 时返回表的概况，带 table 时返回这一页的行。
 async fn data_get(State(st): State<St>, a: Auth, Path(id): Path<String>, Query(q): Query<DataQ>) -> ApiResult<Json<Value>> {
     owned(&st, &a, &id).await?;
-    match q.table.filter(|t| !t.is_empty()) {
-        None => Ok(Json(json!({"tables": data_tables(&st, &id).await?}))),
-        Some(t) => {
-            let (rows, total) = data_query(&st, &id, &t, q.q.as_deref().unwrap_or(""), q.limit.unwrap_or(100), q.offset.unwrap_or(0)).await?;
-            Ok(Json(json!({"rows": rows, "total": total})))
-        }
-    }
+    Ok(Json(data_view(&st, &id, q.table, q.q, q.limit, q.offset).await?))
 }
 
 async fn record_run(st: &St, task_id: &str, status: &str, error: &str) {

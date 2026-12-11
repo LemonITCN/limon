@@ -199,6 +199,7 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
         </button>
       </div>
 
+      <div v-if="s.files.length || s.refs.length" class="top-area">
       <div v-if="s.files.length || s.refs.length" class="chips">
         <div v-for="f in s.files" :key="f.key" class="chip file" :class="{ failed: f.state === 'failed' }" :title="f.state === 'failed' ? f.error : f.name">
           <img v-if="f.preview" :src="f.preview" class="thumb" alt="" />
@@ -235,24 +236,27 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
         <span v-else class="dname">{{ workerName(ctl.deliverTargets.value[0]) }}</span>
         <InfoTip text="发送时先把这条消息的全部附件（原文件）存到那台电脑的「下载/Limon」文件夹。" />
       </div>
+      </div>
 
-      <div class="row">
+      <div class="input-row">
         <a-dropdown :trigger="['click']" :menu="plusMenu" placement="topLeft">
           <button type="button" class="round plus" aria-label="添加文件"><Plus :size="18" /></button>
         </a-dropdown>
-        <a-textarea
-          ref="ta"
-          v-model:value="s.text"
-          :placeholder="placeholder"
-          :auto-size="{ minRows: 1, maxRows: 8 }"
-          variant="borderless"
-          class="input"
-          @keydown="onKeydown"
-          @keyup="syncCaret"
-          @click="syncCaret"
-          @input="syncCaret"
-          @paste="onPaste"
-        />
+        <div class="field">
+          <a-textarea
+            ref="ta"
+            v-model:value="s.text"
+            :placeholder="placeholder"
+            :auto-size="{ minRows: 1, maxRows: 8 }"
+            variant="borderless"
+            class="input"
+            @keydown="onKeydown"
+            @keyup="syncCaret"
+            @click="syncCaret"
+            @input="syncCaret"
+            @paste="onPaste"
+          />
+        </div>
         <a-tooltip v-if="s.busy && !s.text.trim() && !s.files.length && !s.refs.length" title="停止">
           <button type="button" class="round send stop" aria-label="停止" @click="ctl.stop()"><Square :size="13" fill="currentColor" /></button>
         </a-tooltip>
@@ -278,35 +282,66 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
   padding: 0 6px 6px;
 }
 .box {
+  /* 输入区比外框略深一点，和上方的附件、引用区分开 */
+  --field-bg: rgba(31, 35, 40, 0.035);
+  --field-bg-focus: rgba(31, 35, 40, 0.02);
+  --field-line: rgba(31, 35, 40, 0.06);
   position: relative;
   border: 1px solid var(--lm-border);
-  border-radius: 20px;
+  border-radius: 22px;
   background: var(--ch-input);
-  padding: 8px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
-  transition: border-color 0.15s;
+  padding: 6px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 6px 20px -8px rgba(0, 0, 0, 0.08);
+  transition: border-color 0.18s ease-out, box-shadow 0.18s ease-out;
+}
+:global([data-theme='dark']) .box {
+  --field-bg: rgba(255, 255, 255, 0.035);
+  --field-bg-focus: rgba(255, 255, 255, 0.05);
+  --field-line: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -10px rgba(0, 0, 0, 0.5);
 }
 .box:focus-within {
-  border-color: color-mix(in srgb, var(--lm-accent) 60%, var(--lm-border));
+  border-color: color-mix(in srgb, var(--lm-accent) 55%, var(--lm-border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lm-accent) 12%, transparent), 0 6px 20px -8px rgba(0, 0, 0, 0.08);
 }
-.row {
+.top-area {
+  padding: 4px 4px 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--field-line);
+}
+.top-area > :last-child {
+  padding-bottom: 2px;
+}
+.input-row {
   display: flex;
   align-items: flex-end;
   gap: 6px;
 }
+.field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  border-radius: 16px;
+  background: var(--field-bg);
+  box-shadow: inset 0 0 0 1px var(--field-line);
+  transition: background 0.18s ease-out;
+}
+.box:focus-within .field {
+  background: var(--field-bg-focus);
+}
 .input {
   flex: 1;
   min-width: 0;
-  padding: 7px 4px !important;
+  padding: 7px 12px !important;
   font-size: 15px;
   line-height: 1.5;
   resize: none;
   background: transparent !important;
   box-shadow: none !important;
 }
-.row :deep(textarea),
-.row :deep(textarea:hover),
-.row :deep(textarea:focus) {
+.input-row :deep(textarea),
+.input-row :deep(textarea:hover),
+.input-row :deep(textarea:focus) {
   border-color: transparent !important;
   box-shadow: none !important;
   background: transparent !important;
@@ -314,6 +349,7 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
 }
 .round {
   flex: none;
+  transition: background 0.15s ease-out, color 0.15s ease-out, transform 0.15s ease-out;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -335,6 +371,9 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
   background: var(--lm-text);
   color: var(--ch-main);
 }
+.send:not(:disabled):active {
+  transform: scale(0.94);
+}
 .send:disabled {
   background: var(--lm-border);
   color: var(--lm-text-3);
@@ -347,7 +386,7 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 2px 2px 8px;
+  padding: 0 0 6px;
 }
 .chip {
   position: relative;
@@ -444,7 +483,7 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 4px 8px;
+  padding: 2px 2px 4px;
   font-size: 13px;
   color: var(--lm-text-2);
 }
@@ -471,6 +510,23 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
   background: var(--lm-surface);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12);
   padding: 6px;
+  transform-origin: bottom center;
+  animation: pop-up 0.16s ease-out;
+}
+@keyframes pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slash,
+  .round,
+  .box,
+  .field {
+    animation: none;
+    transition: none;
+  }
 }
 .slash-head {
   font-size: 11.5px;

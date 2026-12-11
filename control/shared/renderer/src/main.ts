@@ -38,6 +38,7 @@ interface ConfirmInfo { id: string; kind: string; tool: string; worker_id?: stri
 /** 填写登录信息卡片里正在填的内容（重绘时保留） */
 interface SecretForm { account: string; username: string; password: string; save: boolean; values: Record<string, string>; sent?: boolean }
 const secretForms: Record<string, SecretForm> = {}
+interface ConfirmItem { info: ConfirmInfo; anchor: string; resolved?: { approved: boolean; by: string } }
 type SessionEvent =
   | { kind: 'run_started'; run_id: string }
   | { kind: 'text_delta'; run_id: string; text: string }
@@ -164,6 +165,8 @@ function enhance(root: HTMLElement) {
     el.querySelector('.html-out')!.appendChild(f)
   })
   root.querySelectorAll<HTMLImageElement>('img[data-att]:not([src])').forEach(img => needImage(img.dataset.att!, img.dataset.thumb === '1'))
+  // 定时任务结果摘要超出高度时底部渐隐
+  root.querySelectorAll<HTMLElement>('.task-report-body').forEach(el => el.classList.toggle('clip', el.scrollHeight > el.clientHeight + 2))
   markViewable(root)
 }
 
@@ -185,7 +188,8 @@ const state = {
   busy: false,
   run: null as null | { id: string; text: string; reasoning: string },
   running: new Map<string, 'running' | 'ok' | 'fail'>(),
-  confirms: [] as { info: ConfirmInfo; resolved?: { approved: boolean; by: string } }[],
+  /** 确认卡片。anchor：收到确认时最后一条消息的 id（没有消息为空）；处理过的卡片画进消息流、放在这条消息之后 */
+  confirms: [] as ConfirmItem[],
   images: new Map<string, string>(),
   requested: new Set<string>(),
   error: '',
@@ -276,22 +280,45 @@ type Block =
   | { t: 'compaction'; m: Message }
   | { t: 'images'; m: Message }
   | { t: 'ui'; m: Message; ui: UiBlock }
+  | { t: 'confirm'; c: ConfirmItem }
 
 const SHOW_UI = 'show_ui'
 
-function buildBlocks(msgs: Message[]): Block[] {
+function buildBlocks(msgs: Message[], confirms: ConfirmItem[]): Block[] {
   const results = new Map<string, Message>()
   for (const m of msgs) if (m.role === 'tool') results.set(m.tool_call_id, m)
   const out: Block[] = []
   let cur: Extract<Block, { t: 'steps' }> | null = null
+  // 已处理的确认卡片按锚点消息归位；锚点为空（确认时还没有消息）放最前，锚点找不到放最后
+  const byAnchor = new Map<string, ConfirmItem[]>()
+  for (const c of confirms) {
+    const k = c.anchor || ''
+    if (!byAnchor.has(k)) byAnchor.set(k, [])
+    byAnchor.get(k)!.push(c)
+  }
+  const flush = (k: string) => {
+    const cs = byAnchor.get(k)
+    if (!cs) return
+    byAnchor.delete(k)
+    for (const c of cs) out.push({ t: 'confirm', c })
+    cur = null
+  }
+  flush('')
   for (const m of msgs) {
+    addBlocks(m)
+    flush(m.id)
+  }
+  for (const k of [...byAnchor.keys()]) flush(k)
+  return out
+
+  function addBlocks(m: Message) {
     if (m.role === 'tool') {
       // 组件画在这条工具结果的位置；不带 ui 的 show_ui 结果（更新、校验失败）不显示
       if (m.tool_name === SHOW_UI && m.ui && m.ui.id && m.ui.component) {
         cur = null
         out.push({ t: 'ui', m, ui: m.ui })
       }
-      continue
+      return
     }
     if (m.role === 'assistant') {
       if (m.reasoning || m.text) {
@@ -309,14 +336,13 @@ function buildBlocks(msgs: Message[]): Block[] {
         }
         for (const c of calls) cur.steps.push({ call: c, result: results.get(c.id) })
       }
-      continue
+      return
     }
     cur = null
     if (m.role === 'user') out.push({ t: 'user', m })
     else if (m.role === 'notice') out.push({ t: 'notice', m })
     else if (m.role === 'compaction') out.push({ t: 'compaction', m })
   }
-  return out
 }
 
 function stepHtml(s: Step, open: boolean) {
@@ -376,6 +402,8 @@ function blockHtml(b: Block, isLastSteps: boolean): string {
       return b.m.task_report ? taskReportHtml(b.m.task_report) : `<div class="notice">${esc(b.m.text)}</div>`
     case 'compaction':
       return `<div class="notice">较早的内容已压缩为摘要</div>`
+    case 'confirm':
+      return confirmHtml(b.c)
   }
 }
 
@@ -413,7 +441,7 @@ function render() {
       $list.innerHTML = ''
       state.tailNeedsHead = true
     } else {
-      const blocks = buildBlocks(state.messages)
+      const blocks = buildBlocks(state.messages, state.confirms.filter(c => c.resolved))
       const lastSteps = [...blocks].reverse().find(b => b.t === 'steps')
       let needHead = true
       const focus = beforeListRender()
@@ -445,7 +473,7 @@ function renderTail() {
     if (head) h += turnHead()
     h += `<div class="msg assistant live">${r.reasoning ? `<details class="reasoning"${r.text ? '' : ' open'}><summary>${icon('sparkle')}思考过程</summary><div class="md">${renderMd(r.reasoning)}</div></details>` : ''}<div class="md">${renderMd(r.text)}<span class="cursor"></span></div></div>`
   }
-  for (const c of state.confirms) h += confirmHtml(c)
+  for (const c of state.confirms) if (!c.resolved) h += confirmHtml(c)
   if (state.busy && !(r && r.text) && !state.confirms.some(c => !c.resolved)) {
     h += head && !(r && r.reasoning) ? turnHead(true) : `<div class="thinking"><span></span><span></span><span></span></div>`
   }
@@ -484,7 +512,7 @@ function taskReportHtml(r: TaskReport) {
   const [word, cls, ic] = r.status === 'success' ? ['执行完成', 'ok', 'check'] : r.status === 'cancelled' ? ['已取消', 'muted', 'x'] : ['执行失败', 'bad', 'alert']
   const body = r.status === 'success' ? r.summary : r.error || r.summary
   return `<div class="task-report"><div class="task-report-head">${icon('clock')}<span class="task-report-name">${esc(r.task_name)}</span><span class="task-report-status ${cls}">${icon(ic)}${word}</span><span class="task-report-time">${esc(fmtStamp(r.started_at))}</span></div>${
-    body ? `<div class="task-report-body">${esc(body)}</div>` : ''
+    body ? `<div class="task-report-body md">${renderMd(body)}</div>` : ''
   }${r.session_id ? `<button class="link" data-act="open-session" data-id="${esc(r.session_id)}">查看这次执行</button>` : ''}</div>`
 }
 
@@ -500,7 +528,7 @@ function taskDetailsHtml(ds: ConfirmDetail[]) {
     .join('')}</div>`
 }
 
-function confirmHtml(c: { info: ConfirmInfo; resolved?: { approved: boolean; by: string } }) {
+function confirmHtml(c: ConfirmItem) {
   const info = c.info
   if ((info.kind === 'task' || info.kind === 'skill' || info.kind === 'mcp') && info.details && info.details.length) {
     const ic = info.kind === 'skill' ? 'sparkle' : info.kind === 'mcp' ? 'puzzle' : 'clock'
@@ -791,7 +819,9 @@ const api = {
     state.hasMore = !!hasMore
     state.run = null
     state.error = ''
-    state.confirms = state.confirms.filter(c => !c.resolved)
+    // 未处理的留在列表尾；处理过的只留锚点消息还在的（换会话时自然清掉）
+    const ids = new Set(state.messages.map(m => m.id))
+    state.confirms = state.confirms.filter(c => !c.resolved || (c.anchor ? ids.has(c.anchor) : state.messages.length > 0))
     render()
     requestAnimationFrame(() => requestAnimationFrame(scrollToBottom))
   },
@@ -846,7 +876,7 @@ const api = {
         api.upsertMessage(e.message)
         return
       case 'confirm':
-        state.confirms.push({ info: e.confirm })
+        addConfirm(e.confirm)
         break
       case 'confirm_resolved': {
         const c = state.confirms.find(x => x.info.id === e.confirm_id)
@@ -858,7 +888,7 @@ const api = {
         state.busy = false
         state.run = null
         state.running.clear()
-        state.confirms = []
+        state.confirms = state.confirms.filter(c => c.resolved)
         if (e.status === 'error' && e.error) state.error = e.error
         break
     }
@@ -881,7 +911,8 @@ const api = {
     mediaFailed(id, reason)
   },
   setPendingConfirm(c: ConfirmInfo | null) {
-    state.confirms = c ? [{ info: c }] : []
+    state.confirms = state.confirms.filter(x => x.resolved && (!c || x.info.id !== c.id))
+    if (c) addConfirm(c)
     render()
   },
   setBusy(b: boolean) {
@@ -909,6 +940,17 @@ const api = {
     state.hasMore = false
     render()
   },
+}
+
+/** 记下确认卡片；同一个确认再次送来时只更新内容、保留原锚点 */
+function addConfirm(info: ConfirmInfo) {
+  const had = state.confirms.find(x => x.info.id === info.id)
+  if (had) {
+    had.info = info
+    return
+  }
+  const last = state.messages[state.messages.length - 1]
+  state.confirms.push({ info, anchor: last ? last.id : '' })
 }
 
 let tailQueued = false

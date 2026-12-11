@@ -63,6 +63,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 
 1. 管理员在后台「Worker → 添加」生成一次性注册码（默认 24 小时有效，可设名字、预先分配的用户），形如 `limon-join:<base64url>`，内含服务器地址（带指纹）与一次性令牌。
 2. Worker 端：`limon-worker join <注册码> [--name 名字]`，或有头版界面粘贴注册码。worker 生成 Ed25519 身份密钥，连同主机名、系统、架构报给服务器，得到 `worker_id`。
+   也可以扫码加入（不用管理员先建注册码）：`limon-worker join --qr [服务器地址]`（不带注册码运行 `limon-worker join` 也一样；没写地址会提示输入，格式同注册码里的地址，可带 `#sha256-` 证书指纹），终端显示二维码，用手机 Limon 首页右上角 + → 扫一扫，在手机上确认（可改名字）后，服务器为扫码人签发 10 分钟有效的一次性注册令牌，worker 自动用它加入，这台 worker 分配给扫码人。二维码 5 分钟过期，过期自动刷新，最多 3 次（docs/api.md 9.1）。交互菜单里有「扫码加入」。
 3. 之后 worker 用身份密钥签名服务器给的挑战登录（`/api/worker/ws`），断线自动重连（1 s 起指数退避到 30 s）。
 4. 管理员可在后台删除（吊销）worker；吊销后服务器拒绝它的签名，worker 清掉本地凭据回到未加入状态。
 
@@ -70,7 +71,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 
 - 有头（默认）：在用户登录的图形会话里运行，才能截屏、操作鼠标键盘、打开应用。macOS 是 LaunchAgent（程序在 Limon Worker.app 内，系统授权跟着 App 走），Windows 是登录时启动的计划任务（只在当前用户登录时触发、普通权限运行，不用管理员权限就能设置；`--system` 是开机时以 SYSTEM 运行），Linux 桌面是 `systemd --user` 服务（没有 systemd 用 XDG 自启动）。
 - 无头（`--system`）：Linux 服务器上的 systemd 系统服务（root），Windows 服务（SYSTEM），macOS LaunchDaemon。没有图形界面的工具（截屏、鼠标键盘）会如实报「本机没有图形会话」。
-- 命令：`join`、`leave`、`run`、`status [--json]`、`install-service [--system]`、`uninstall-service`、`start-service` / `stop-service` / `restart-service`、`mcp list|add|edit|rm|enable|disable [--json]`、`permission <full|confirm|readonly>`、`logs`、`self-update`、`version`。无参数在终端里运行进交互菜单。
+- 命令：`join [注册码] [--qr] [--name 名字]`、`leave`、`run`、`status [--json]`、`install-service [--system]`、`uninstall-service`、`start-service` / `stop-service` / `restart-service`、`mcp list|add|edit|rm|enable|disable [--json]`、`permission <full|confirm|readonly>`、`logs`、`self-update`、`version`。无参数在终端里运行进交互菜单。
 - 本机控制接口：服务运行时在本机回环地址上开控制接口（端口随机，地址和令牌写进数据目录 `control.json`，只有本机同一用户 / root 可读），命令行和有头版界面经它查询状态、改 MCP、改权限；服务没运行时命令行直接改本地配置（下次连上服务器时同步）。
 
 ### 5.3 权限档位
@@ -194,7 +195,7 @@ Limon（control）──HTTPS + WSS──┐                     ┌──HTTPS�
 - **数据表**：像数据库表一样存结构化数据。一个任务最多 50 张表，共 1 万行；每行有一个 `key`（同表内唯一，用来更新同一行）和一个 JSON 对象，单行不超过 16 KB。比如「剧集」表存每部剧的名字、状态、已存到第几集、网盘路径。
 - 执行时的工具（只对本任务）：`task_notes_write`（整段改写笔记）、`task_data_query`（按表查，可按关键词过滤、分页）、`task_data_put`（按 key 新增或整行替换，一次最多 100 行）、`task_data_delete`（按 key 删）。系统提示词里列出有哪些表、各多少行。
 - 聊天里用同样的工具加 `task` 参数，能看、能改某个任务的笔记和数据（「后天那部剧不要了」），不弹卡片。
-- 任务页显示笔记和各表内容（只看）。删任务连带删掉笔记和数据。
+- 任务页显示笔记和各表内容，主人也能手动编辑：改笔记，按表新增、编辑（内容必须是 JSON 对象）、删除行，删除整表，重命名表（docs/api.md 5）。管理员在管理后台对任意用户的任务同样可以查看和编辑（记审计）。删任务连带删掉笔记和数据。
 - 定时任务自己的会话里没有 `task_create` 这类管理工具，也没有 `skill_create` 这类改 Skill 的工具，防止任务改自己、改别的任务或改 Skill。执行时若系统提示里有用得上的 Skill，先 `use_skill` 再做；数据表中的行就是待处理清单，删掉的行以后不再处理。
 
 ### 8.3 结果发回管理会话

@@ -77,10 +77,12 @@ void main() {
     c.handle(const ConfirmEvent('r1', ConfirmInfo(id: 'cf')));
     c.handle(const ConfirmResolved('cf', true, 'alice'));
     expect(c.confirms.single.approved, isTrue);
+    expect(c.confirms.single.anchor, 'm1', reason: '卡片挂在出现时最后一条消息之后');
+    c.handle(const ConfirmEvent('r1', ConfirmInfo(id: 'cf2')));
     c.handle(const RunFinished('r1', 'error', '模型出错'));
     expect(c.busy, isFalse);
     expect(c.error, '模型出错');
-    expect(c.confirms, isEmpty);
+    expect(c.confirms.map((e) => e.info.id), ['cf'], reason: '处理过的卡片留在消息流里，没处理的随这一轮结束清掉');
     c.dispose();
   });
 

@@ -11,6 +11,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
+import 'secret_store.dart';
 
 /// 登录凭证（服务器地址 + 令牌）
 class Credentials {
@@ -113,9 +114,8 @@ class SecureStoreProbe {
 class PlatformStorage implements Storage {
   static const _secureKey = 'limon.credentials';
   final SharedPreferences _prefs;
-  final FlutterSecureStorage _secure;
 
-  PlatformStorage._(this._prefs, this._secure, this._secureOk);
+  PlatformStorage._(this._prefs, this._secureOk);
 
   /// 系统安全存储不可用时（见 [SecureStoreProbe]），令牌只放内存
   final bool _secureOk;
@@ -123,20 +123,13 @@ class PlatformStorage implements Storage {
 
   static Future<PlatformStorage> open() async {
     final prefs = await SharedPreferences.getInstance();
-    const secure = FlutterSecureStorage(
-      // 不用数据保护钥匙串：那个要求带团队 ID 的签名与 keychain-access-groups 权限，开发版用不了
-      mOptions: MacOsOptions(usesDataProtectionKeychain: false),
-      iOptions: IOSOptions(
-        accessibility: KeychainAccessibility.first_unlock_this_device,
-      ),
-    );
-    return PlatformStorage._(prefs, secure, await SecureStoreProbe.available());
+    return PlatformStorage._(prefs, await SecureStoreProbe.available());
   }
 
   @override
   Future<Credentials?> loadCredentials() async {
     try {
-      final s = _secureOk ? await _secure.read(key: _secureKey) : _memCreds;
+      final s = _secureOk ? await SecretStore.read(_secureKey) : _memCreds;
       if (s == null || s.isEmpty) return await _migrateLegacy();
       final c = Credentials.fromJson(jMap(jsonDecode(s)));
       return c.token.isEmpty ? null : c;
@@ -150,6 +143,10 @@ class PlatformStorage implements Storage {
   /// 接过来，用户不用重新登录；接过来后删掉旧条目。
   Future<Credentials?> _migrateLegacy() async {
     if (!_secureOk || !(Platform.isMacOS || Platform.isIOS)) return null;
+    // 只试一次：读钥匙串里别的程序留下的条目会弹授权框，没登录时不能每次启动都去读
+    const tried = 'legacy_keychain_checked';
+    if (_prefs.getBool(tried) ?? false) return null;
+    await _prefs.setBool(tried, true);
     try {
       const legacy = FlutterSecureStorage(
         mOptions: MacOsOptions(accountName: 'cn.lemonit.limon', usesDataProtectionKeychain: false),
@@ -174,9 +171,9 @@ class PlatformStorage implements Storage {
       if (!_secureOk) {
         _memCreds = c == null ? null : jsonEncode(c.toJson());
       } else if (c == null) {
-        await _secure.delete(key: _secureKey);
+        await SecretStore.delete(_secureKey);
       } else {
-        await _secure.write(key: _secureKey, value: jsonEncode(c.toJson()));
+        await SecretStore.write(_secureKey, jsonEncode(c.toJson()));
       }
     } catch (_) {}
   }

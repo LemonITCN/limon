@@ -154,15 +154,20 @@ class NotificationRow extends StatelessWidget {
       'session_error' => (LIcons.alert, c.danger),
       _ => (LIcons.bell, c.text2),
     };
+    // 标题与正文可能是 Markdown（任务结果摘要），列表里只显示纯文本
+    final title = stripMarkdown(n.title).replaceAll('\n', ' ');
+    final body = stripMarkdown(n.body);
     return Pressable(
       onTap: onTap,
-      builder: (context, hovered, pressed) => Container(
-        color: hovered || pressed ? c.hover : Colors.transparent,
+      builder: (context, hovered, pressed) => AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        curve: Curves.easeOutCubic,
+        color: hovered || pressed ? c.hover : c.bg.withValues(alpha: 0),
         child: IntrinsicHeight(
           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Container(width: 3, color: n.read ? Colors.transparent : c.primary),
+            AnimatedContainer(duration: const Duration(milliseconds: 200), curve: Curves.easeOutCubic, width: 3, color: n.read ? c.primary.withValues(alpha: 0) : c.primary),
             const SizedBox(width: 13),
-            Padding(padding: const EdgeInsets.only(top: 12), child: Icon(icon, size: 18, color: color)),
+            Padding(padding: const EdgeInsets.only(top: 12), child: Align(alignment: Alignment.topCenter, child: Icon(icon, size: 18, color: color))),
             const SizedBox(width: 12),
             Expanded(
               child: Padding(
@@ -170,15 +175,15 @@ class NotificationRow extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
                     Expanded(
-                      child: Text(n.title,
+                      child: Text(title,
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.body, color: c.text, fontWeight: n.read ? FontWeight.w400 : FontWeight.w600)),
                     ),
                     const SizedBox(width: 8),
                     Text(fmtTime(n.createdAt), style: TextStyle(fontSize: c.small, color: c.text2)),
                   ]),
-                  if (n.body.isNotEmpty) ...[
+                  if (body.isNotEmpty) ...[
                     const SizedBox(height: 2),
-                    Text(n.body, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.small + 1, color: c.text2)),
+                    Text(body, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.small + 1, color: c.text2, height: 1.4)),
                   ],
                 ]),
               ),

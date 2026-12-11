@@ -7,6 +7,7 @@ import Mascot from '../components/Mascot.vue'
 import * as api from '../api'
 import { chat, onNotification } from '../store'
 import { timeLabel } from '../util'
+import { stripMarkdown } from '@/utils/markdown'
 
 // 通知（docs/ui.md 3.8）：未读加粗 + 左侧主色竖条；点进入对应会话并标为已读
 const router = useRouter()
@@ -74,7 +75,7 @@ async function readAll() {
               <span class="title">{{ n.title }}</span>
               <span class="time">{{ timeLabel(n.created_at) }}</span>
             </span>
-            <span v-if="n.body" class="body">{{ n.body }}</span>
+            <span v-if="n.body" class="body">{{ stripMarkdown(n.body) }}</span>
           </span>
         </button>
         <div v-if="more" class="more"><a-button :loading="loading" @click="load(false)">加载更多</a-button></div>

@@ -86,7 +86,18 @@ async function logout() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 12px;  animation: unlock-rise 0.22s cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+@keyframes unlock-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .box {
+    animation: none;
+  }
 }
 .who {
   font-size: 18px;

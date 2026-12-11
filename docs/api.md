@@ -45,6 +45,17 @@
 
 `LoginResult`：`{token, user: User, must_change_password}` 或 `{need_totp: true, ticket}`。
 
+### 2.1 扫码登录（电脑端客户端、网页聊天；管理后台不用）
+
+二维码只存在服务器内存里，服务器重启后旧二维码失效，电脑端刷新即可。
+
+| 方法 | 路径 | 请求 → 响应 |
+|---|---|---|
+| POST | `/api/auth/qr` | 免登录，按 IP 限流（每分钟 10 次）。`{device_name, platform}` → `{id, code, poll_key, expires_at}`，有效期 2 分钟。二维码内容 `limon://login?id=<id>&c=<code>` |
+| GET | `/api/auth/qr/{id}?key=<poll_key>` | 电脑端每 1.5 秒轮询 → `{status}`：`pending` 还没人扫；`scanned` 已扫码等手机确认，附 `user: {username, display_name}`；`denied` 手机上取消了；`expired` 过期或不存在；`approved` 已确认，同时带上与 `POST /api/auth/login` 完全相同的字段（没开两步验证时 `{token, user, must_change_password}`，网页带 `X-Limon-Web: 1` 时令牌放 Cookie、只回 `csrf`；开了两步验证时 `{need_totp: true, ticket}`，接着走 `POST /api/auth/login/totp`）。`approved` / `denied` 只能取一次，取过后再查是 `expired` |
+| POST | `/api/auth/qr/scan` | 手机端（已登录）：`{id, code}` → `{device_name, platform, ip, kind: "login"}`，状态改成 `scanned`。id、code 不对或过期：400「二维码已过期，请在电脑上刷新」；已被别人扫过：400 |
+| POST | `/api/auth/qr/approve` | 手机端（已登录，须是扫码的同一个人）：`{id, code, approve}` → `{ok: true}`。`approve: true` 时为扫码者本人签发登录，设备名、平台取电脑端提交的值，审计记 `login_qr` |
+
 `Me`：`{user: User, security: {totp_enabled, twofa_mode, launch_method, lock_after_s, biometric_keys: [...]}, locked, must_change_password, token_id, max_upload_mb, web_search_available, browser}`（`browser`：当前令牌记的内置浏览器开关）。
 
 ## 3. 模型、worker、MCP
@@ -101,6 +112,10 @@
 | POST | `/api/tasks/{id}/run` | 立即执行一次 → `{session_id}` |
 | GET | `/api/tasks/{id}/runs?limit=50` | 执行记录 |
 | GET | `/api/tasks/{id}/data[?table=&q=&limit=&offset=]` | 任务数据表（docs/spec.md 8.2）：不带 table 返回 `{tables:[{name,rows}]}`；带 table 返回 `{rows:[{key,data,updated_at}],total}`，按更新时间倒序，q 过滤 key 或内容 |
+| PUT | `/api/tasks/{id}/notes` | `{notes}` → `{ok: true}`：手动改任务笔记（最多 2 万字，规则同 AI 写笔记） |
+| PUT | `/api/tasks/{id}/data` | `{table, rows: [{key, data}]}` → `{written}`：按 key 新增或整行替换。`data` 必须是 JSON 对象；表名最长 40 字、单行 ≤ 16 KB、一次 ≤ 100 行、表数与总行数上限同 AI 的 `task_data_put` |
+| POST | `/api/tasks/{id}/data/delete` | `{table, keys?: [..], all?: bool}` → `{deleted}`：按 key 删行；`all: true` 删掉整张表 |
+| POST | `/api/tasks/{id}/data/rename` | `{table, to}` → `{ok: true}`：表改名，目标表名已存在时报错 |
 
 `TaskInput`：`{name, workers: [id], model: {provider_id, model_id}, prompt, permission, disabled_mcp: [id], schedule: {kind: "cron", expr, tz} | {kind: "interval", minutes} | {kind: "once", at}, missed: "catch_up"|"skip", reuse_session, notify: {on_success, on_failure}, enabled}`。
 
@@ -173,6 +188,18 @@ worker 访问时用请求头 `X-Limon-Worker: <worker_id>.<毫秒时间>.<对 "l
 
 注册：`POST /api/worker/enroll {token, name, hostname, os, arch, sign_pub}` → `{worker_id, name}`。
 
+### 9.1 扫码加入（不需要两步验证）
+
+worker（未加入，命令行 `limon-worker join --qr [服务器地址]`）：
+
+- `POST /api/worker/qr-join {name, platform, hostname}`：免登录，按 IP 限流（每分钟 10 次）→ `{id, code, poll_key, expires_at}`，有效期 5 分钟。二维码内容 `limon://worker?id=<id>&c=<code>`。
+- `GET /api/worker/qr-join/{id}?key=<poll_key>` 轮询 → `{status}`：`pending` / `scanned`（附 `user: {username, display_name}`）/ `denied` / `expired` / `approved`。`approved` 时带 `enroll_token`：一次性注册令牌（与管理员注册码里的令牌同一种，只分配给扫码确认的用户，10 分钟内有效），worker 拿它走 `POST /api/worker/enroll`（`name` 留空，用手机上确认的名字）。`approved` / `denied` 只能取一次。
+
+手机端（已登录）：
+
+- `POST /api/worker/qr-join/scan {id, code}` → `{name, platform, hostname, ip, kind: "worker"}`，状态改成 `scanned`。
+- `POST /api/worker/qr-join/approve {id, code, approve, name?}` → `{ok: true}`：`name` 可改 worker 名字。确认时为扫码人新建一次性注册令牌（`created_by` 记扫码人用户名），审计记 `worker_qr_join`。
+
 ## 10. 管理后台 `/api/admin/*`
 
 Cookie 会话 + `X-Limon-CSRF`。
@@ -184,7 +211,8 @@ Cookie 会话 + `X-Limon-CSRF`。
 - 服务器 MCP：`GET/POST /api/admin/mcp`，`PUT/DELETE /api/admin/mcp/{id}`（`McpServerInput` 加 `{all_users, users: [id]}`）；`GET /api/admin/mcp?scope=user` 查看用户私有的。
 - 供应商：`GET/POST /api/admin/providers`（`{name, kind: "opencode_go", api_key}`），`PUT/DELETE /api/admin/providers/{id}`，`POST /api/admin/providers/{id}/refresh`，`PUT /api/admin/providers/{id}/models/{model_id} {enabled}`。
 - 联网搜索服务：`GET /api/admin/search` → `{providers: [{id, name, kind, kind_label, key_hint, base_url, enabled, sort, last_ok_at, last_error, last_error_at}], kinds: [{kind, label}]}`；`POST /api/admin/search {kind: "volc_custom"|"volc_global"|"bocha"|"searxng", name?, api_key, base_url?}`（`searxng` 是自建的 SearXNG：`base_url` 必填、`api_key` 选填，填了就以 `Authorization: Bearer <Key>` 发给它，一般由它前面的反向代理校验；实例要在 settings.yml 的 `search.formats` 加 `json`）；`PUT /api/admin/search/{id} {name?, api_key?, enabled?, base_url?}`；`DELETE /api/admin/search/{id}`；`PUT /api/admin/search/order {ids}`（按顺序主备）；`POST /api/admin/search/{id}/test {query}` → `{ok, ms, results | error}`。
-- 审计与统计：`GET /api/admin/sessions?user_id=`，`GET /api/admin/sessions/{id}/messages`，`GET /api/admin/tasks`，`GET /api/admin/usage?group=user|model|day&from=&to=`，`GET /api/admin/audit?before=&limit=`。
+- 定时任务：`GET /api/admin/tasks`（全部用户的任务）；`GET /api/admin/tasks/{id}`（同用户端 `GET /api/tasks/{id}`，含 `notes`）；`GET /api/admin/tasks/{id}/data`、`PUT /api/admin/tasks/{id}/notes`、`PUT /api/admin/tasks/{id}/data`、`POST /api/admin/tasks/{id}/data/delete`、`POST /api/admin/tasks/{id}/data/rename` 同第 5 节，对任意用户的任务可用；改动记审计 `task_notes_edit` / `task_data_edit`。
+- 审计与统计：`GET /api/admin/sessions?user_id=`，`GET /api/admin/sessions/{id}/messages`，`GET /api/admin/usage?group=user|model|day&from=&to=`，`GET /api/admin/audit?before=&limit=`。
 - 设置：`GET/PUT /api/admin/settings {public_host, smtp: {host, port, security: "starttls"|"tls"|"none", username, password, from}}`，`POST /api/admin/settings/smtp-test {to}`。
 - 服务器：`GET /api/admin/server`（版本、证书指纹、客户端地址、数据目录、最新版本），`POST /api/admin/server/update`，`POST /api/admin/me/recovery-codes`（重新生成）。
 
@@ -214,7 +242,12 @@ Cookie 会话 + `X-Limon-CSRF`。
 - `SkillInput`：`{name, title, description, body, all_users, users}`；`Skill` 另有 `{id, scope, files: [{path, size}], enabled, editable}`。
 - `MemoryInput`：`{type: user|feedback|project|reference, title, content, agent_id?, pinned}`；`Memory` 另有 `{id, source: user|model|background|manual, session_id, created_at, updated_at, last_used_at}`。
 - 新建会话 `POST /api/sessions` 可带 `agent_id`（创建这个智能体的实例，套用它的默认 worker、档位与能力）、`use_memory`、`contribute_memory`；`PATCH` 可改后两个。
-- 管理后台：`/api/admin/agents`、`/api/admin/skills`（含 `/import`、`/{id}/files/{路径}`）同上，多了 `all_users` 与 `users`；设置里多了 `global_instructions`、`memory: {enabled, background, idle_minutes, model}`、`max_upload_mb`。
+- 管理后台：`/api/admin/agents`、`/api/admin/skills`（含 `/import`、`/{id}/files/{路径}`）同上，多了 `all_users` 与 `users`。Skill 分全局与个人两类，都能增删改查：
+  - `GET /api/admin/skills?scope=global`（默认）列全局 Skill；`?scope=user` 列所有用户的个人 Skill，每项多 `owner: {id, username, display_name}`；
+  - `POST /api/admin/skills` 请求体加 `scope: "user", owner_id` 时为该用户建个人 Skill（`all_users`、`users` 忽略）；
+  - `GET/PUT/DELETE /api/admin/skills/{id}`、`/export`、`/files/{路径}` 对个人 Skill 同样可用（个人 Skill 的 `GET` 多 `owner`）；
+  - `POST /api/admin/skills/import?owner_id=<uid>` 导入为该用户的个人 Skill，不带 `owner_id` 导入为全局 Skill。
+- 管理后台设置里多了 `global_instructions`、`memory: {enabled, background, idle_minutes, model}`、`max_upload_mb`。
 
 ## 12. 引用 worker 上的文件、附件转发
 

@@ -11,6 +11,8 @@ import {
 } from '@ohos/flutter_ohos';
 import { AbilityConstant, common, Want } from '@kit.AbilityKit';
 import { userAuth } from '@kit.UserAuthenticationKit';
+import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { BioError, bioState, biometricSign, createBiometricKey, deleteBiometricKey, errMsg, SecureStore } from './Secure';
 import { locate, LocateError, reverseGeocode } from './Location';
 import {
@@ -174,6 +176,26 @@ export default class LimonOhosPlugin implements FlutterPlugin, AbilityAware, New
         const lat: ESObject = call.argument('latitude');
         const lon: ESObject = call.argument('longitude');
         reverseGeocode(lat as number, lon as number).then((m: Map<string, Object> | null) => result.success(m));
+        return;
+      }
+      case 'scanQr': {
+        // 系统扫码界面（ScanKit 默认界面，不需要应用自己申请相机权限）；用户取消时返回 null
+        const ctx = this.uiContext();
+        if (ctx === null) {
+          result.error('unavailable', '暂时打不开扫码', null);
+          return;
+        }
+        const opts: scanBarcode.ScanOptions = { scanTypes: [scanCore.ScanType.QR_CODE], enableMultiMode: false, enableAlbum: true };
+        scanBarcode.startScanForResult(ctx, opts)
+          .then((r: scanBarcode.ScanResult) => result.success(r.originalValue))
+          .catch((e: Object) => {
+            // 1000500002：用户取消
+            if ((e as BusinessError).code === 1000500002) {
+              result.success(null);
+            } else {
+              this.fail(result, e);
+            }
+          });
         return;
       }
       case 'takeLaunchSession': {

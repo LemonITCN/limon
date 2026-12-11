@@ -2,7 +2,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +13,8 @@ import '../ui/adaptive_shell.dart';
 import '../ui/widgets.dart';
 import 'kit.dart';
 import 'schedule.dart';
+import 'task_data.dart';
+import 'task_text.dart';
 
 class TasksPage extends StatelessWidget {
   const TasksPage({super.key});
@@ -221,6 +222,9 @@ class TaskEditView extends StatefulWidget {
   final List<McpChoice>? initialMcp;
   const TaskEditView({super.key, this.task, this.initialRuns, this.initialMcp});
 
+  /// 编辑页里最多直接列出的执行记录条数，更多的进「全部执行记录」
+  static const runsShown = 5;
+
   @override
   State<TaskEditView> createState() => _TaskEditViewState();
 }
@@ -234,6 +238,8 @@ class _TaskEditViewState extends State<TaskEditView> {
   late final _cron = TextEditingController(text: _plan.cron);
   late List<TaskRun> _runs = widget.initialRuns ?? [];
   late List<McpChoice> _mcp = widget.initialMcp ?? [];
+  late String _notes = task?.notes ?? '';
+  late List<TaskTable> _tables = task?.tables ?? [];
   bool _busy = false;
   String? _error;
 
@@ -341,6 +347,40 @@ class _TaskEditViewState extends State<TaskEditView> {
     }
   }
 
+  Future<void> _editPrompt() async {
+    final v = await openTaskTextEditor(context, title: '提示词', initial: _prompt.text, placeholder: '每次执行时发给模型的内容');
+    if (v != null && mounted) setState(() => _prompt.text = v);
+  }
+
+  /// 笔记单独保存（不随任务的「保存」）：编辑页里点保存就写到服务器
+  Future<void> _editNotes() async {
+    final id = task!.id;
+    final v = await openTaskTextEditor(
+      context,
+      title: '任务笔记',
+      initial: _notes,
+      placeholder: '还没有笔记',
+      maxLength: 20000,
+      onSave: (text) => app.client!.put('/api/tasks/$id/notes', {'notes': text}),
+    );
+    if (v != null && mounted) setState(() => _notes = v);
+  }
+
+  Future<void> _openData() async {
+    final base = '/api/tasks/${task!.id}';
+    await openEditor<void>(context, (_) => TaskDataStoreView(base: base), width: 680);
+    if (!mounted) return;
+    try {
+      final l = await TaskDataApi(app, base).tables();
+      if (mounted) setState(() => _tables = l);
+    } catch (_) {}
+  }
+
+  Future<void> _openRuns() async {
+    final r = await openEditor<String>(context, (_) => TaskRunsView(runs: _runs), width: 600);
+    if (r != null && mounted) Navigator.pop(context, r);
+  }
+
   void _toggleWorker(String id) {
     setState(() => _in.workers.contains(id) ? _in.workers.remove(id) : _in.workers.add(id));
     unawaited(_loadMcp());
@@ -386,7 +426,7 @@ class _TaskEditViewState extends State<TaskEditView> {
                   ),
                 ),
             ])),
-        Field('提示词', child: BigEditor(controller: _prompt, minLines: 5, placeholder: '每次执行时发给模型的内容')),
+        TaskLongTextField('提示词', text: _prompt.text, placeholder: '每次执行时发给模型的内容', onEdit: _editPrompt),
         Field('权限档位',
             child: Align(
               alignment: Alignment.centerLeft,
@@ -407,26 +447,19 @@ class _TaskEditViewState extends State<TaskEditView> {
         ]),
         if (_error != null) ErrorBar(_error!),
         if (task != null) ...[
+          // 任务笔记与数据存储（AI 执行时读写，docs/spec.md 8.2）：这里也能看能改
+          TaskLongTextField('任务笔记', info: 'AI 每次执行时读取，并按需更新。', text: _notes, markdown: true, placeholder: '还没有笔记', onEdit: _editNotes),
+          LGroup(children: [
+            LRow(icon: LucideIcons.database, title: '数据存储', value: describeTables(_tables), chevron: true, onTap: _openData),
+          ]),
           Wrap(spacing: 10, runSpacing: 8, children: [
             LButton('立即执行一次', icon: LucideIcons.play, onPressed: _runNow),
             LButton('删除', icon: LIcons.delete, kind: LButtonKind.danger, onPressed: _delete),
           ]),
           if (_runs.isNotEmpty)
             LGroup(title: '执行记录', children: [
-              for (final r in _runs) _RunRow(r: r),
-            ]),
-          // 任务笔记与数据表（AI 执行时读写，docs/spec.md 8.2）：这里只看
-          if (task!.notes.isNotEmpty)
-            LGroup(title: '任务笔记', children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: SelectableText(task!.notes, style: TextStyle(fontSize: c.body, color: c.text, height: 1.5)),
-              ),
-            ]),
-          if (task!.tables.isNotEmpty)
-            LGroup(title: '任务数据', children: [
-              for (final (name, rows) in task!.tables)
-                LRow(title: name, value: '$rows 行', chevron: true, onTap: () => openEditor<void>(context, (_) => TaskDataView(taskId: task!.id, table: name))),
+              for (final r in _runs.take(TaskEditView.runsShown)) _RunRow(r: r),
+              if (_runs.length > TaskEditView.runsShown) LRow(title: '全部执行记录', value: '${_runs.length} 条', chevron: true, onTap: _openRuns),
             ]),
         ],
       ],
@@ -532,13 +565,16 @@ class _RunRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.lc;
-    final sum = r.error.isNotEmpty ? r.error : r.summary;
+    // 摘要可能是 Markdown，列表里只显示纯文本
+    final sum = stripMarkdown(r.error.isNotEmpty ? r.error : r.summary);
     final sid = r.sessionId;
     return Pressable(
       onTap: sid == null ? null : () => Navigator.pop(context, 'open:$sid'),
       focusable: sid != null,
-      builder: (context, hovered, pressed) => Container(
-        color: sid != null && (hovered || pressed) ? c.hover : Colors.transparent,
+      builder: (context, hovered, pressed) => AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        curve: taskCurve,
+        color: sid != null && (hovered || pressed) ? c.hover : c.bg.withValues(alpha: 0),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(width: 18, child: Padding(padding: const EdgeInsets.only(top: 3), child: RunStatusIcon(r.status))),
@@ -557,76 +593,23 @@ class _RunRow extends StatelessWidget {
   }
 }
 
-
-/// 看一张任务数据表（只读，按更新时间倒序）
-class TaskDataView extends StatefulWidget {
-  final String taskId;
-  final String table;
-  const TaskDataView({super.key, required this.taskId, required this.table});
-
-  @override
-  State<TaskDataView> createState() => _TaskDataViewState();
-}
-
-class _TaskDataViewState extends State<TaskDataView> {
-  final List<(String, String, int)> _rows = [];
-  int _total = 0;
-  bool _loading = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _more();
-  }
-
-  Future<void> _more() async {
-    if (_loading) return;
-    setState(() => _loading = true);
-    try {
-      final app = Scope.read<AppState>(context);
-      final raw = await app.client?.get('/api/tasks/${widget.taskId}/data?table=${Uri.encodeQueryComponent(widget.table)}&limit=100&offset=${_rows.length}');
-      final m = raw is Map ? raw.cast<String, dynamic>() : const <String, dynamic>{};
-      final list = m['rows'] is List ? m['rows'] as List : const [];
-      setState(() {
-        _total = jInt(m['total']);
-        for (final r in list) {
-          if (r is Map) _rows.add((jStr(r['key']), _fmt(r['data']), jInt(r['updated_at'])));
-        }
-      });
-    } catch (e) {
-      setState(() => _error = '$e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  /// 一行的内容：对象按「字段：值」逐项列出
-  static String _fmt(Object? d) {
-    if (d is Map) return [for (final e in d.entries) '${e.key}：${e.value is String ? e.value : jsonEncode(e.value)}'].join('\n');
-    return d == null ? '' : jsonEncode(d);
-  }
+/// 全部执行记录；点一条关闭并把「open:会话 id」交给编辑页
+class TaskRunsView extends StatelessWidget {
+  final List<TaskRun> runs;
+  const TaskRunsView({super.key, required this.runs});
 
   @override
   Widget build(BuildContext context) {
     final c = context.lc;
-    return EditorFrame(title: widget.table, cancelLabel: '关闭', children: [
-      if (_error != null) ErrorBar(_error!),
-      LGroup(title: '共 $_total 行', children: [
-        if (_rows.isEmpty && !_loading) const MutedRow('没有数据'),
-        for (final (key, body, at) in _rows)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(child: Text(key, style: TextStyle(fontSize: c.body, fontWeight: FontWeight.w600, color: c.text))),
-                Text(fmtDateTime(at), style: TextStyle(fontSize: c.small, color: c.text2)),
-              ]),
-              if (body.isNotEmpty) ...[const SizedBox(height: 4), SelectableText(body, style: TextStyle(fontSize: c.small + 0.5, color: c.text2, height: 1.5))],
-            ]),
-          ),
-      ]),
-      if (_rows.length < _total) Center(child: LButton(_loading ? '加载中…' : '加载更多', onPressed: _loading ? null : _more)),
-    ]);
+    return TaskPageFrame(
+      title: '执行记录',
+      leading: [frameBack(context)],
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(c.desktop ? 20 : 16, 16, c.desktop ? 20 : 16, 32),
+        children: [
+          LGroup(children: [for (final r in runs) _RunRow(r: r)]),
+        ],
+      ),
+    );
   }
 }

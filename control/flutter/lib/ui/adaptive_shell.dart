@@ -1,5 +1,6 @@
 /// 自适应外壳（docs/ui.md 2）：
-/// - 宽度 < 600：手机布局，底部五个标签（对话、Worker、任务、通知、设置），会话页压栈打开；
+/// - 宽度 < 600：手机布局，底部三个标签（对话、任务、设置），会话页压栈打开；Worker 在设置里，
+///   通知是对话首页右上角的铃铛（带未读角标），旁边「+」菜单有新会话与扫一扫；
 /// - 600–1000：侧边栏默认收起，顶栏按钮展开为浮层；
 /// - ≥ 1000：侧边栏 280 常驻（可收起）+ 主区；
 /// - ≥ 1200：会话页可开右侧「会话设置」面板（会话页自己处理）。
@@ -8,9 +9,13 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../pages/notifications_page.dart' show NotificationListView;
 import '../pages/other_pages.dart';
+import '../pages/scan_login.dart' show openScanner;
+import '../pages/settings_page.dart' show SettingsHooks;
 import '../pages/session_list.dart';
 import '../pages/session_page.dart';
+import '../platform/ohos.dart' show isMobileOs;
 import '../platform/window.dart';
 import '../state/app_state.dart';
 import '../state/scope.dart';
@@ -109,26 +114,30 @@ class _PhoneShell extends StatelessWidget {
   final double width;
   const _PhoneShell({required this.width});
 
+  static const _tabs = [
+    (Destination.chat, LIcons.chat, '对话'),
+    (Destination.tasks, LIcons.task, '任务'),
+    (Destination.settings, LIcons.settings, '设置'),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final app = Scope.of<AppState>(context);
     final c = context.lc;
-    final tabs = [
-      (Destination.chat, LIcons.chat, '对话'),
-      (Destination.workers, LIcons.worker, 'Worker'),
-      (Destination.tasks, LIcons.task, '任务'),
-      (Destination.notifications, LIcons.bell, '通知'),
-      (Destination.settings, LIcons.settings, '设置'),
-    ];
+    // Worker 在设置里，通知从对话首页的铃铛进：从宽屏切回手机时落到对应标签
+    final index = switch (app.destination) {
+      Destination.chat || Destination.notifications => 0,
+      Destination.tasks => 1,
+      Destination.settings || Destination.workers => 2,
+    };
+    final upd = SettingsHooks.updateStatus;
     return ShellScope(
       info: ShellInfo(width: width, phone: true),
       child: Column(children: [
         Expanded(
-          child: IndexedStack(index: app.destination.index, children: const [
+          child: IndexedStack(index: index, children: const [
             _ChatTab(),
-            WorkersPage(),
             TasksPage(),
-            NotificationsPage(),
             SettingsPage(),
           ]),
         ),
@@ -137,22 +146,40 @@ class _PhoneShell extends StatelessWidget {
           padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
           height: 54 + MediaQuery.paddingOf(context).bottom,
           child: Row(children: [
-            for (final t in tabs)
+            for (final (i, t) in _tabs.indexed)
               Expanded(
                 child: Pressable(
                   onTap: () => app.go(t.$1),
                   semanticLabel: t.$3,
                   builder: (context, hovered, pressed) {
-                    final sel = app.destination == t.$1;
+                    final sel = index == i;
                     final fg = sel ? c.text : c.text2;
-                    return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Stack(clipBehavior: Clip.none, children: [
-                        Icon(t.$2, size: 22, color: fg),
-                        if (t.$1 == Destination.notifications && app.unread > 0) Positioned(right: -10, top: -5, child: Badge0(app.unread)),
+                    return AnimatedScale(
+                      scale: pressed ? 0.92 : 1,
+                      duration: const Duration(milliseconds: 120),
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Stack(clipBehavior: Clip.none, children: [
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 160),
+                            child: Icon(t.$2, key: ValueKey(sel), size: 22, color: fg),
+                          ),
+                          if (t.$1 == Destination.settings && upd != null)
+                            ListenableBuilder(
+                              listenable: upd,
+                              builder: (context, _) => upd.hasUpdate
+                                  ? Positioned(right: -3, top: -2, child: Container(width: 8, height: 8, decoration: BoxDecoration(color: c.danger, shape: BoxShape.circle, border: Border.all(color: c.bg, width: 1.5))))
+                                  : const SizedBox.shrink(),
+                            ),
+                        ]),
+                        const SizedBox(height: 3),
+                        AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 160),
+                          // 在继承的样式上改：直接给 TextStyle 会丢掉主题里的字体与中文回退
+                          style: DefaultTextStyle.of(context).style.merge(TextStyle(fontSize: 10.5, color: fg, fontWeight: sel ? FontWeight.w600 : FontWeight.w400)),
+                          child: Text(t.$3),
+                        ),
                       ]),
-                      const SizedBox(height: 3),
-                      Text(t.$3, style: TextStyle(fontSize: 10.5, color: fg, fontWeight: sel ? FontWeight.w600 : FontWeight.w400)),
-                    ]);
+                    );
                   },
                 ),
               ),
@@ -168,10 +195,37 @@ class _ChatTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final app = Scope.of<AppState>(context);
     return Column(children: [
       LTopBar(
         titleText: '对话',
-        actions: [LIconButton(LIcons.newChat, tooltip: '新会话', onPressed: () => newSessionUi(context))],
+        actions: [
+          Stack(clipBehavior: Clip.none, children: [
+            LIconButton(
+              LIcons.bell,
+              tooltip: '通知',
+              onPressed: () => Navigator.of(context, rootNavigator: true).push(phoneRoute((_) => const NotificationListView())),
+            ),
+            if (app.unread > 0) Positioned(right: 2, top: 2, child: IgnorePointer(child: Badge0(app.unread))),
+          ]),
+          Builder(
+            builder: (ctx) => LIconButton(
+              LIcons.plus,
+              tooltip: '更多',
+              size: 22,
+              onPressed: () async {
+                final v = await showMenuBelow<String>(ctx, [
+                  const LMenuItem('new', '创建新会话', icon: LIcons.newChat),
+                  // 扫一扫只在手机上（电脑窗口拉窄时也是手机布局，但没有相机）
+                  if (isMobileOs) const LMenuItem('scan', '扫一扫', icon: LIcons.scan),
+                ]);
+                if (!context.mounted) return;
+                if (v == 'new') newSessionUi(context);
+                if (v == 'scan') openScanner(context);
+              },
+            ),
+          ),
+        ],
       ),
       Expanded(child: SessionList(onOpen: (id) => openSessionUi(context, id))),
     ]);
@@ -239,18 +293,41 @@ class _WideShellState extends State<_WideShell> {
       info: ShellInfo(width: widget.width, phone: false, sidebarDocked: docked, toggleSidebar: _toggle),
       child: Stack(children: [
         Row(children: [
-          if (docked) ...[
-            SizedBox(width: sidebarWidth, child: sidebar),
-            VerticalDivider(width: 1, color: c.divider),
-          ],
+          // 常驻侧边栏收起 / 展开：宽度动画
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: docked ? 1 : 0),
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            builder: (context, t, child) => t == 0
+                ? const SizedBox.shrink()
+                : ClipRect(
+                    child: SizedBox(
+                      width: (sidebarWidth + 1) * t,
+                      child: OverflowBox(alignment: Alignment.centerRight, minWidth: sidebarWidth + 1, maxWidth: sidebarWidth + 1, child: child),
+                    ),
+                  ),
+            child: Row(children: [
+              SizedBox(width: sidebarWidth, child: sidebar),
+              VerticalDivider(width: 1, color: c.divider),
+            ]),
+          ),
           Expanded(child: Material(color: c.bg, child: main)),
         ]),
-        if (!_dockable && _overlay) ...[
+        if (!_dockable) ...[
           Positioned.fill(
-            child: GestureDetector(onTap: _toggle, child: ColoredBox(color: Colors.black.withValues(alpha: 0.25))),
+            child: IgnorePointer(
+              ignoring: !_overlay,
+              child: AnimatedOpacity(
+                opacity: _overlay ? 1 : 0,
+                duration: const Duration(milliseconds: 200),
+                child: GestureDetector(onTap: _toggle, child: ColoredBox(color: Colors.black.withValues(alpha: 0.25))),
+              ),
+            ),
           ),
-          Positioned(
-            left: 0,
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 240),
+            curve: _overlay ? Curves.easeOutCubic : Curves.easeInCubic,
+            left: _overlay ? 0 : -sidebarWidth - 32,
             top: 0,
             bottom: 0,
             width: sidebarWidth,

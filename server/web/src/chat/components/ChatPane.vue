@@ -504,6 +504,18 @@ function onDrop(e: DragEvent) {
   background: color-mix(in srgb, var(--lm-accent) 8%, var(--ch-main));
   font-size: 15px;
   pointer-events: none;
+  animation: drop-in 0.16s ease-out;
+}
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.99);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drop {
+    animation: none;
+  }
 }
 @media (max-width: 600px) {
   .top {

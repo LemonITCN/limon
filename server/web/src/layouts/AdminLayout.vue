@@ -200,7 +200,9 @@ const initial = computed(() => (name.value || '?').slice(0, 1).toUpperCase())
       </header>
       <a-layout-content class="content">
         <router-view v-slot="{ Component }">
-          <component :is="Component" :key="route.path" />
+          <transition name="page" mode="out-in">
+            <component :is="Component" :key="route.path" />
+          </transition>
         </router-view>
       </a-layout-content>
     </a-layout>
@@ -300,6 +302,7 @@ const initial = computed(() => (name.value || '?').slice(0, 1).toUpperCase())
   background: transparent;
   color: var(--lm-sider-text);
   cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 .sider-btn:hover {
   background: rgba(255, 255, 255, 0.07);
@@ -340,6 +343,7 @@ const initial = computed(() => (name.value || '?').slice(0, 1).toUpperCase())
   background: transparent;
   color: var(--lm-text-2);
   cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 .icon-btn:hover {
   background: var(--lm-hover);
@@ -358,6 +362,7 @@ const initial = computed(() => (name.value || '?').slice(0, 1).toUpperCase())
   color: var(--lm-text);
   font-size: 13.5px;
   font-weight: 550;
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 .account:hover {
   background: var(--lm-hover);
@@ -376,6 +381,33 @@ const initial = computed(() => (name.value || '?').slice(0, 1).toUpperCase())
 }
 .content {
   min-width: 0;
+}
+/* 切换页面：淡入并轻微上移 */
+.page-enter-active,
+.page-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.page-leave-to {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active,
+  .page-leave-active {
+    transition: none;
+  }
+}
+.brand-text {
+  animation: brand-in 0.2s ease;
+}
+@keyframes brand-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
 }
 @media (max-width: 600px) {
   .who {

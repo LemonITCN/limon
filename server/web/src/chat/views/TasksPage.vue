@@ -2,15 +2,18 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import dayjs, { type Dayjs } from 'dayjs'
-import { CalendarClock, CircleCheck, CircleX, Clock, MinusCircle, Monitor, Play, Plus } from 'lucide-vue-next'
+import { CalendarClock, CircleCheck, CircleX, Clock, MinusCircle, Monitor, Pencil, Play, Plus } from 'lucide-vue-next'
 import InfoTip from '@/components/InfoTip.vue'
 import PageHeader from '../components/PageHeader.vue'
+import FoldText from '../components/FoldText.vue'
+import TaskData from '../components/TaskData.vue'
 import * as api from '../api'
 import { chat, workerName } from '../store'
 import { cronNext, defaultPlan, describeSchedule, planToSchedule, scheduleToPlan, timeFull, timeLabel, WEEKDAYS, type Plan, type PlanKind } from '../util'
 import { ui } from '../ui'
 import { confirm, toast } from '@/utils/feedback'
 import { PERMISSIONS } from '@/utils/format'
+import { stripMarkdown } from '@/utils/markdown'
 
 // 定时任务（docs/ui.md 3.7）
 const router = useRouter()
@@ -29,11 +32,27 @@ async function load() {
 }
 onMounted(load)
 
+/** 任务里属于「设置」的那部分（提交更新时只带这些） */
+function inputOf(t: api.Task): api.TaskInput {
+  const c = JSON.parse(JSON.stringify(t)) as api.Task
+  return {
+    name: c.name,
+    workers: c.workers,
+    model: c.model,
+    prompt: c.prompt,
+    permission: c.permission,
+    disabled_mcp: c.disabled_mcp,
+    schedule: c.schedule,
+    missed: c.missed,
+    reuse_session: c.reuse_session,
+    notify: c.notify,
+    enabled: c.enabled,
+  }
+}
+
 async function toggleEnabled(t: api.Task, v: boolean) {
-  const { id: _i, next_run_at: _n, last_run: _l, created_at: _c, ...rest } = JSON.parse(JSON.stringify(t)) as api.Task & { user_id?: string }
-  delete (rest as { user_id?: string }).user_id
   try {
-    await api.updateTask(t.id, { ...rest, enabled: v })
+    await api.updateTask(t.id, { ...inputOf(t), enabled: v })
     load()
   } catch {
     /* 已统一提示 */
@@ -68,6 +87,34 @@ function blank(): api.TaskInput {
 }
 
 const ed = reactive({ open: false, task: null as api.Task | null, busy: false, running: false })
+const notes = ref('')
+
+// 提示词、笔记的单独编辑界面（二级抽屉）
+const txt = reactive({ open: false, kind: 'prompt' as 'prompt' | 'notes', value: '', busy: false })
+function openText(kind: 'prompt' | 'notes') {
+  Object.assign(txt, { open: true, kind, value: kind === 'prompt' ? form.value.prompt : notes.value, busy: false })
+}
+async function doneText() {
+  if (txt.kind === 'prompt') {
+    if (!txt.value.trim()) return
+    form.value.prompt = txt.value
+    txt.open = false
+    return
+  }
+  if (!ed.task) return
+  txt.busy = true
+  try {
+    await api.putTaskNotes(ed.task.id, txt.value)
+    notes.value = txt.value
+    ed.task.notes = txt.value
+    txt.open = false
+    toast.success('笔记已保存')
+  } catch {
+    /* 已统一提示 */
+  } finally {
+    txt.busy = false
+  }
+}
 const form = ref<api.TaskInput>(blank())
 const plan = ref<Plan>(defaultPlan())
 const runs = ref<api.TaskRun[]>([])
@@ -83,9 +130,8 @@ function openCreate() {
 
 async function openEdit(t: api.Task) {
   ed.task = t
-  const { id: _i, next_run_at: _n, last_run: _l, created_at: _c, ...rest } = JSON.parse(JSON.stringify(t)) as api.Task & { user_id?: string }
-  delete (rest as { user_id?: string }).user_id
-  form.value = { ...blank(), ...rest }
+  form.value = { ...blank(), ...inputOf(t) }
+  notes.value = t.notes ?? ''
   plan.value = scheduleToPlan(t.schedule)
   runs.value = []
   ed.open = true
@@ -256,9 +302,16 @@ function toggleDay(d: number) {
         <a-form-item label="名字" required>
           <a-input v-model:value="form.name" :maxlength="60" placeholder="例如 每日巡检" />
         </a-form-item>
-        <a-form-item label="提示词" required>
+        <a-form-item v-if="!ed.task" label="提示词" required>
           <a-textarea v-model:value="form.prompt" :auto-size="{ minRows: 3, maxRows: 10 }" placeholder="到点时发给模型的话" />
         </a-form-item>
+        <div v-else class="sec">
+          <div class="sec-head">
+            <span class="sec-t">提示词</span>
+            <a-button size="small" type="text" class="sec-btn" @click="openText('prompt')"><Pencil :size="13" /><span>编辑</span></a-button>
+          </div>
+          <FoldText :text="form.prompt" />
+        </div>
         <a-form-item label="计划">
           <a-segmented v-model:value="plan.kind" :options="KINDS" block class="seg" />
           <div class="plan">
@@ -342,16 +395,54 @@ function toggleDay(d: number) {
           </div>
         </a-form-item>
 
+        <template v-if="ed.task">
+          <div class="sec sec-top">
+            <div class="sec-head">
+              <span class="sec-t">任务笔记 <InfoTip text="每次执行时 AI 会读到这里，也会把需要记住的东西写进来。" /></span>
+              <a-button size="small" type="text" class="sec-btn" @click="openText('notes')"><Pencil :size="13" /><span>编辑</span></a-button>
+            </div>
+            <FoldText :text="notes" empty="还没有笔记" />
+          </div>
+          <div class="sec sec-top">
+            <div class="sec-head">
+              <span class="sec-t">数据存储 <InfoTip text="任务执行时 AI 按表保存的结构化数据。" /></span>
+            </div>
+            <TaskData :task-id="ed.task.id" :tables="ed.task.tables" />
+          </div>
+        </template>
+
         <div v-if="ed.task" class="runs">
           <div class="runs-t">执行记录</div>
           <div v-if="!runs.length" class="muted">还没有执行过</div>
           <button v-for="r in runs" :key="r.id" type="button" class="run" :disabled="!r.session_id" @click="r.session_id && ((ed.open = false), router.push('/c/' + r.session_id))">
             <span class="r-st" :class="r.status">{{ STATUS[r.status] ?? r.status }}</span>
             <span class="r-time">{{ timeFull(r.started_at) }}</span>
-            <span class="r-sum">{{ r.error || r.summary }}</span>
+            <span class="r-sum">{{ stripMarkdown(r.error || r.summary).replace(/\s*\n+\s*/g, ' ') }}</span>
           </button>
         </div>
       </a-form>
+      <a-drawer
+        v-model:open="txt.open"
+        :title="txt.kind === 'prompt' ? '编辑提示词' : '编辑任务笔记'"
+        :size="ui.compact ? '100%' : 620"
+        destroy-on-hidden
+      >
+        <a-textarea
+          v-model:value="txt.value"
+          class="txt-area"
+          :maxlength="txt.kind === 'notes' ? 20000 : undefined"
+          :show-count="txt.kind === 'notes'"
+          :placeholder="txt.kind === 'prompt' ? '到点时发给模型的话' : '写给这个任务的长期笔记'"
+          autofocus
+        />
+        <template #footer>
+          <div class="foot">
+            <div class="sp" />
+            <a-button @click="txt.open = false">取消</a-button>
+            <a-button type="primary" :loading="txt.busy" :disabled="txt.kind === 'prompt' && !txt.value.trim()" @click="doneText">{{ txt.kind === 'prompt' ? '完成' : '保存' }}</a-button>
+          </div>
+        </template>
+      </a-drawer>
       <template #footer>
         <div class="foot">
           <template v-if="ed.task">
@@ -516,6 +607,52 @@ function toggleDay(d: number) {
 .runs {
   border-top: 1px solid var(--lm-border);
   padding-top: 14px;
+  margin-top: 22px;
+}
+.sec {
+  margin-bottom: 24px;
+}
+.sec-top {
+  border-top: 1px solid var(--lm-border);
+  padding-top: 14px;
+  margin-bottom: 0;
+}
+.sec-top + .sec-top {
+  margin-top: 22px;
+}
+.sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+.sec-t {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+.sec > .sec-head .sec-t {
+  font-weight: 400;
+}
+.sec-top > .sec-head .sec-t {
+  font-weight: 600;
+}
+.sec-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--lm-text-2);
+}
+.txt-area {
+  height: 100%;
+}
+.txt-area :deep(textarea) {
+  min-height: calc(100vh - 220px) !important;
+  font-size: 13.5px;
+  line-height: 1.65;
+  resize: none;
 }
 .runs-t {
   font-weight: 600;

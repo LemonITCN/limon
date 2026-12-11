@@ -231,6 +231,21 @@ export interface Task extends TaskInput {
   next_run_at: number | null
   last_run: TaskRun | null
   created_at: number
+  /** 任务笔记（AI 每次执行可读写，用户也可以手动改） */
+  notes?: string
+  /** 数据存储的表概况 */
+  tables?: TaskTable[]
+}
+
+export interface TaskTable {
+  name: string
+  rows: number
+}
+
+export interface TaskDataRow {
+  key: string
+  data: unknown
+  updated_at: number
 }
 
 export interface Capabilities {
@@ -324,6 +339,16 @@ export const setupState = () => get<{ needs_setup: boolean; fingerprint: string;
 
 export const login = (username: string, password: string, device_name: string) =>
   request<LoginResult>('POST', '/auth/login', { body: { username, password, device_name, platform: 'web' }, headers: WEB, ...quiet })
+// 扫码登录：电脑端申请二维码，手机扫码确认后轮询拿到与 login 相同的结果
+export interface QrLogin {
+  id: string
+  code: string
+  poll_key: string
+  expires_at: number
+}
+export type QrPoll = LoginResult & { status: 'pending' | 'scanned' | 'denied' | 'expired' | 'approved'; user?: User | { username: string; display_name: string } }
+export const qrLogin = (device_name: string) => request<QrLogin>('POST', '/auth/qr', { body: { device_name, platform: 'web' }, headers: WEB, ...quiet })
+export const qrPoll = (id: string, key: string) => request<QrPoll>('GET', `/auth/qr/${encodeURIComponent(id)}`, { query: { key }, headers: WEB, ...quiet })
 export const loginTotp = (ticket: string, code: string) => request<LoginResult>('POST', '/auth/login/totp', { body: { ticket, code }, headers: WEB, ...quiet })
 export const logout = () => post('/auth/logout', {}, quiet)
 export const lock = () => post('/auth/lock', {}, quiet)
@@ -443,6 +468,18 @@ export const updateTask = (id: string, t: TaskInput) => put<Task>('/tasks/' + id
 export const deleteTask = (id: string) => del('/tasks/' + id)
 export const runTask = (id: string) => post<{ session_id: string }>(`/tasks/${id}/run`)
 export const taskRuns = (id: string) => get<TaskRun[]>(`/tasks/${id}/runs`, { limit: 50 })
+export const putTaskNotes = (id: string, notes: string) => put<{ ok: boolean }>(`/tasks/${id}/notes`, { notes })
+/** 数据存储：表的概况 */
+export const taskTables = (id: string) => get<{ tables: TaskTable[] }>(`/tasks/${id}/data`)
+/** 数据存储：一张表的一页行（按更新时间倒序，q 过滤 key 或内容） */
+export const taskRows = (id: string, table: string, q: { q?: string; limit?: number; offset?: number } = {}) =>
+  get<{ rows: TaskDataRow[]; total: number }>(`/tasks/${id}/data`, { table, ...q })
+/** 按 key 新增或整行替换；data 必须是 JSON 对象 */
+export const putTaskRows = (id: string, table: string, rows: { key: string; data: Record<string, unknown> }[]) =>
+  put<{ written: number }>(`/tasks/${id}/data`, { table, rows })
+/** 删行（keys）或删整张表（all） */
+export const deleteTaskRows = (id: string, b: { table: string; keys?: string[]; all?: boolean }) => post<{ deleted: number }>(`/tasks/${id}/data/delete`, b)
+export const renameTaskTable = (id: string, table: string, to: string) => post<{ ok: boolean }>(`/tasks/${id}/data/rename`, { table, to })
 
 export const notifications = (before?: number) => get<{ items: Notification[]; unread: number }>('/notifications', { before, limit: 50 })
 export const readNotifications = (b: { ids?: string[]; all?: boolean }) => post('/notifications/read', b)

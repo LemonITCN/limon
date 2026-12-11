@@ -465,46 +465,149 @@ async fn del_file(State(st): State<St>, a: Auth, Path((id, path)): Path<(String,
 }
 
 // ---------------- 管理后台 ----------------
+// 全局 Skill 与个人 Skill 都在这里管理；个人 Skill 落在指定用户名下。
 
 async fn admin_find(st: &St, id: &str) -> ApiResult<Row> {
-    load(st, "scope = 'global' AND id = ?1", id.to_string()).await?.into_iter().next().ok_or_else(|| ApiErr::not_found("Skill"))
+    load(st, "id = ?1", id.to_string()).await?.into_iter().next().ok_or_else(|| ApiErr::not_found("Skill"))
 }
 
-async fn admin_list(State(st): State<St>, _a: Admin) -> ApiResult<Json<Vec<Skill>>> {
-    Ok(Json(load(&st, "scope = 'global' AND ?1 = ?1", String::new()).await?.into_iter().map(|r| to_api(r, true, true)).collect()))
+#[derive(Deserialize)]
+struct AdminScopeQ {
+    scope: Option<String>,
 }
 
-async fn admin_get(State(st): State<St>, _a: Admin, Path(id): Path<String>) -> ApiResult<Json<Skill>> {
-    Ok(Json(to_api(admin_find(&st, &id).await?, true, true)))
+/// 个人 Skill 的主人：（id, 用户名, 显示名）。
+async fn owners(st: &St) -> ApiResult<std::collections::HashMap<String, (String, String)>> {
+    Ok(st
+        .db
+        .call(|c| {
+            let mut q = c.prepare("SELECT id, username, display_name FROM users WHERE id IN (SELECT owner_id FROM skills WHERE scope = 'user')")?;
+            let v = q.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?))))?.collect::<Result<std::collections::HashMap<_, _>, _>>()?;
+            Ok(v)
+        })
+        .await?)
 }
 
-async fn admin_create(State(st): State<St>, a: Admin, Json(mut i): Json<SkillInput>) -> ApiResult<Json<Value>> {
+fn owner_json(owners: &std::collections::HashMap<String, (String, String)>, id: &str) -> Value {
+    match owners.get(id) {
+        Some((u, d)) => json!({"id": id, "username": u, "display_name": if d.is_empty() { u } else { d }}),
+        None => json!({"id": id, "username": "", "display_name": ""}),
+    }
+}
+
+async fn admin_skill_value(st: &St, r: Row) -> ApiResult<Value> {
+    let owner = r.owner_id.clone();
+    let mut v = serde_json::to_value(to_api(r, true, true)).map_err(ApiErr::internal)?;
+    if let Some(o) = owner {
+        v["owner"] = owner_json(&owners(st).await?, &o);
+    }
+    Ok(v)
+}
+
+async fn admin_list(State(st): State<St>, _a: Admin, axum::extract::Query(q): axum::extract::Query<AdminScopeQ>) -> ApiResult<Json<Vec<Value>>> {
+    if q.scope.as_deref() == Some("user") {
+        let rows = load(&st, "scope = 'user' AND ?1 = ?1", String::new()).await?;
+        let owners = owners(&st).await?;
+        let mut out = Vec::new();
+        for r in rows {
+            let o = r.owner_id.clone().unwrap_or_default();
+            let mut v = serde_json::to_value(to_api(r, true, true)).map_err(ApiErr::internal)?;
+            v["owner"] = owner_json(&owners, &o);
+            out.push(v);
+        }
+        return Ok(Json(out));
+    }
+    let rows = load(&st, "scope = 'global' AND ?1 = ?1", String::new()).await?;
+    Ok(Json(rows.into_iter().map(|r| serde_json::to_value(to_api(r, true, true)).unwrap_or(json!({}))).collect()))
+}
+
+async fn admin_get(State(st): State<St>, _a: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    Ok(Json(admin_skill_value(&st, admin_find(&st, &id).await?).await?))
+}
+
+/// 确认用户存在，返回用户名。
+async fn owner_name(st: &St, uid: &str) -> ApiResult<String> {
+    let u = uid.to_string();
+    let n: Option<String> = st.db.call(move |c| c.query_row("SELECT username FROM users WHERE id = ?1", params![u], |r| r.get(0)).optional()).await?;
+    n.ok_or_else(|| ApiErr::not_found("用户"))
+}
+
+async fn personal_count_ok(st: &St, uid: &str) -> ApiResult<()> {
+    let u = uid.to_string();
+    let n: i64 = st.db.call(move |c| c.query_row("SELECT COUNT(*) FROM skills WHERE scope = 'user' AND owner_id = ?1", params![u], |r| r.get(0))).await?;
+    ensure(n < 200, "每个用户的个人 Skill 最多 200 个")
+}
+
+#[derive(Deserialize)]
+struct AdminSkillInput {
+    #[serde(flatten)]
+    input: SkillInput,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    owner_id: Option<String>,
+}
+
+async fn admin_create(State(st): State<St>, a: Admin, Json(req): Json<AdminSkillInput>) -> ApiResult<Json<Value>> {
+    let mut i = req.input;
     validate(&mut i)?;
     let id = new_id();
-    save(&st, &id, "global", None, &i, true).await?;
-    crate::audit::log(&st, &a.user.username, "skill_create", &id, &i.name, String::new()).await;
+    if req.scope.as_deref() == Some("user") {
+        let uid = req.owner_id.filter(|s| !s.is_empty()).ok_or_else(|| ApiErr::invalid("请选择用户"))?;
+        let uname = owner_name(&st, &uid).await?;
+        personal_count_ok(&st, &uid).await?;
+        i.all_users = false;
+        i.users.clear();
+        save(&st, &id, "user", Some(&uid), &i, true).await?;
+        crate::audit::log(&st, &a.user.username, "skill_create", &id, &format!("{}（{uname} 的个人 Skill）", i.name), String::new()).await;
+    } else {
+        save(&st, &id, "global", None, &i, true).await?;
+        crate::audit::log(&st, &a.user.username, "skill_create", &id, &i.name, String::new()).await;
+    }
     Ok(Json(json!({"id": id})))
 }
 
-async fn admin_import(State(st): State<St>, a: Admin, body: Bytes) -> ApiResult<Json<Value>> {
-    let id = import_into(&st, "global", None, &body).await?;
-    crate::audit::log(&st, &a.user.username, "skill_import", &id, "", String::new()).await;
+#[derive(Deserialize)]
+struct ImportQ {
+    owner_id: Option<String>,
+}
+
+async fn admin_import(State(st): State<St>, a: Admin, axum::extract::Query(q): axum::extract::Query<ImportQ>, body: Bytes) -> ApiResult<Json<Value>> {
+    let id = match q.owner_id.filter(|s| !s.is_empty()) {
+        Some(uid) => {
+            let uname = owner_name(&st, &uid).await?;
+            personal_count_ok(&st, &uid).await?;
+            let id = import_into(&st, "user", Some(&uid), &body).await?;
+            crate::audit::log(&st, &a.user.username, "skill_import", &id, &format!("{uname} 的个人 Skill"), String::new()).await;
+            id
+        }
+        None => {
+            let id = import_into(&st, "global", None, &body).await?;
+            crate::audit::log(&st, &a.user.username, "skill_import", &id, "", String::new()).await;
+            id
+        }
+    };
     Ok(Json(json!({"id": id})))
 }
 
-async fn admin_update(State(st): State<St>, a: Admin, Path(id): Path<String>, Json(mut i): Json<SkillInput>) -> ApiResult<Json<Value>> {
-    admin_find(&st, &id).await?;
+async fn admin_update(State(st): State<St>, a: Admin, Path(id): Path<String>, Json(req): Json<AdminSkillInput>) -> ApiResult<Json<Value>> {
+    let old = admin_find(&st, &id).await?;
+    let mut i = req.input;
     validate(&mut i)?;
-    save(&st, &id, "global", None, &i, false).await?;
+    if old.scope == "user" {
+        i.all_users = false;
+        i.users.clear();
+    }
+    save(&st, &id, &old.scope, old.owner_id.as_deref(), &i, false).await?;
     crate::audit::log(&st, &a.user.username, "skill_update", &id, &i.name, String::new()).await;
     Ok(Json(json!({})))
 }
 
 async fn admin_remove(State(st): State<St>, a: Admin, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    admin_find(&st, &id).await?;
+    let old = admin_find(&st, &id).await?;
     let id2 = id.clone();
     st.db.call(move |c| c.execute("DELETE FROM skills WHERE id = ?1", params![id2])).await?;
-    crate::audit::log(&st, &a.user.username, "skill_delete", &id, "", String::new()).await;
+    crate::audit::log(&st, &a.user.username, "skill_delete", &id, &old.name, String::new()).await;
     Ok(Json(json!({})))
 }
 

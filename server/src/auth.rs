@@ -21,6 +21,10 @@ pub fn routes() -> Router<St> {
     Router::new()
         .route("/auth/login", post(login))
         .route("/auth/login/totp", post(login_totp))
+        .route("/auth/qr", post(qr_create))
+        .route("/auth/qr/scan", post(qr_scan))
+        .route("/auth/qr/approve", post(qr_approve))
+        .route("/auth/qr/{id}", get(qr_poll))
         .route("/auth/logout", post(logout))
         .route("/auth/lock", post(lock))
         .route("/auth/unlock", post(unlock))
@@ -452,16 +456,25 @@ pub fn clip(s: &str, n: usize) -> String {
 
 /// 网页登录：令牌改放 HttpOnly Cookie，响应里只给 CSRF 值。
 fn login_response(r: LoginResult, web: bool) -> axum::response::Response {
+    login_response_with(r, web, None)
+}
+
+/// 同 login_response，可以在结果里多带一个 status（扫码登录轮询用）。
+fn login_response_with(r: LoginResult, web: bool, status: Option<&str>) -> axum::response::Response {
     use axum::response::IntoResponse;
-    match (web, r.token.clone()) {
-        (true, Some(token)) => {
-            let body = LoginResult { token: None, csrf: Some(web_csrf(&token)), ..r };
-            let mut resp = Json(body).into_response();
-            resp.headers_mut().insert(axum::http::header::SET_COOKIE, web_cookie_header(&token, WEB_COOKIE_DAYS * 86400));
-            resp
-        }
-        _ => Json(r).into_response(),
+    let (body, cookie) = match (web, r.token.clone()) {
+        (true, Some(token)) => (LoginResult { token: None, csrf: Some(web_csrf(&token)), ..r }, Some(web_cookie_header(&token, WEB_COOKIE_DAYS * 86400))),
+        _ => (r, None),
+    };
+    let mut v = serde_json::to_value(&body).unwrap_or_else(|_| json!({}));
+    if let Some(s) = status {
+        v["status"] = json!(s);
     }
+    let mut resp = Json(v).into_response();
+    if let Some(c) = cookie {
+        resp.headers_mut().insert(axum::http::header::SET_COOKIE, c);
+    }
+    resp
 }
 
 async fn login(State(st): State<St>, ClientIp(ip): ClientIp, headers: axum::http::HeaderMap, Json(req): Json<LoginReq>) -> ApiResult<axum::response::Response> {
@@ -490,6 +503,105 @@ async fn login_totp(State(st): State<St>, ClientIp(ip): ClientIp, headers: axum:
     }
     st.tickets.lock().remove(&req.ticket);
     Ok(login_response(issue_token(&st, &user, &t.device_name, &t.platform, &ip).await?, web))
+}
+
+// ---------------- 扫码登录（docs/api.md 1.6） ----------------
+
+const QR_LOGIN_TTL: Duration = Duration::from_secs(120);
+
+#[derive(Deserialize)]
+struct QrCreateReq {
+    #[serde(default)]
+    device_name: String,
+    #[serde(default)]
+    platform: String,
+}
+
+async fn qr_create(State(st): State<St>, ClientIp(ip): ClientIp, Json(req): Json<QrCreateReq>) -> ApiResult<Json<Value>> {
+    if !st.rate.check(&format!("qr-login:{ip}"), 10, Duration::from_secs(60)) {
+        return Err(ApiErr::rate_limited());
+    }
+    let meta = json!({"device_name": clip(&req.device_name, 60), "platform": clip(&req.platform, 30)});
+    let c = crate::qr::create(crate::qr::Kind::Login, QR_LOGIN_TTL, &ip, meta)?;
+    Ok(Json(json!({"id": c.id, "code": c.code, "poll_key": c.poll_key, "expires_at": c.expires_at})))
+}
+
+#[derive(Deserialize)]
+struct PollQ {
+    #[serde(default)]
+    key: String,
+}
+
+/// 扫码人的公开信息。
+pub async fn qr_user_brief(st: &St, user_id: Option<&str>) -> Value {
+    let Some(uid) = user_id.map(|s| s.to_string()) else { return Value::Null };
+    match st.db.call(move |c| load_user(c, &uid)).await {
+        Ok(Some(u)) => {
+            let p = u.public();
+            json!({"username": p.username, "display_name": p.display_name})
+        }
+        _ => Value::Null,
+    }
+}
+
+async fn qr_poll(State(st): State<St>, ClientIp(ip): ClientIp, headers: axum::http::HeaderMap, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<PollQ>) -> ApiResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    use crate::qr::Status;
+    if !st.rate.check(&format!("qr-poll:{ip}"), 240, Duration::from_secs(60)) {
+        return Err(ApiErr::rate_limited());
+    }
+    let Some(r) = crate::qr::poll(crate::qr::Kind::Login, &id, &q.key) else { return Ok(Json(json!({"status": "expired"})).into_response()) };
+    match r.status {
+        Status::Pending | Status::Denied => Ok(Json(json!({"status": r.status.as_str()})).into_response()),
+        Status::Scanned => Ok(Json(json!({"status": "scanned", "user": qr_user_brief(&st, r.user_id.as_deref()).await})).into_response()),
+        Status::Approved => {
+            let uid = r.user_id.clone().unwrap_or_default();
+            let Some(user) = st.db.call(move |c| load_user(c, &uid)).await?.filter(|u| !u.disabled) else { return Ok(Json(json!({"status": "expired"})).into_response()) };
+            let web = is_web_login(&headers);
+            let device = r.meta["device_name"].as_str().unwrap_or("").to_string();
+            let platform = r.meta["platform"].as_str().unwrap_or("").to_string();
+            if user.totp_enabled() && user.twofa_mode != TwofaMode::Off {
+                let ticket = new_ticket(&st, LoginTicket { user_id: user.id.clone(), device_name: device, platform, admin: false, created: Instant::now(), attempts: 0 });
+                return Ok(login_response_with(LoginResult { need_totp: true, ticket: Some(ticket), ..Default::default() }, web, Some("approved")));
+            }
+            Ok(login_response_with(issue_token(&st, &user, &device, &platform, &ip).await?, web, Some("approved")))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct QrScanReq {
+    id: String,
+    code: String,
+}
+
+async fn qr_scan(State(st): State<St>, a: Auth, Json(req): Json<QrScanReq>) -> ApiResult<Json<Value>> {
+    if !st.rate.check(&format!("qr-scan:{}", a.user.id), 30, Duration::from_secs(60)) {
+        return Err(ApiErr::rate_limited());
+    }
+    let r = crate::qr::scan(crate::qr::Kind::Login, req.id.trim(), req.code.trim(), &a.user.id)?;
+    Ok(Json(json!({"device_name": r.meta["device_name"], "platform": r.meta["platform"], "ip": r.ip, "kind": "login"})))
+}
+
+#[derive(Deserialize)]
+struct QrApproveReq {
+    id: String,
+    code: String,
+    approve: bool,
+}
+
+async fn qr_approve(State(st): State<St>, a: Auth, Json(req): Json<QrApproveReq>) -> ApiResult<Json<Value>> {
+    if !st.rate.check(&format!("qr-scan:{}", a.user.id), 30, Duration::from_secs(60)) {
+        return Err(ApiErr::rate_limited());
+    }
+    let (id, code) = (req.id.trim(), req.code.trim());
+    let r = crate::qr::check(crate::qr::Kind::Login, id, code, &a.user.id)?;
+    crate::qr::finish(crate::qr::Kind::Login, id, code, &a.user.id, req.approve, Value::Null)?;
+    if req.approve {
+        let detail = format!("{} · {}", r.meta["device_name"].as_str().unwrap_or(""), r.meta["platform"].as_str().unwrap_or(""));
+        crate::audit::log(&st, &a.user.username, "login_qr", "", &detail, r.ip.clone()).await;
+    }
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn logout(State(st): State<St>, a: AuthAny) -> ApiResult<axum::response::Response> {

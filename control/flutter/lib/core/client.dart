@@ -196,6 +196,33 @@ class LimonClient {
     return _bytes(resp);
   }
 
+  /// 下载并报告进度（done, total；total 不知道时为 [sizeHint] 或 0）。[cancelled] 返回 true 时中止并抛 [LimonError]。
+  Future<Uint8List> downloadWithProgress(String path, void Function(int done, int total) onProgress, {int sizeHint = 0, bool Function()? cancelled}) async {
+    final resp = await _send('GET', path, timeout: const Duration(minutes: 2));
+    final total = resp.contentLength > 0 ? resp.contentLength : sizeHint;
+    final b = BytesBuilder(copy: false);
+    var done = 0;
+    var last = DateTime.fromMillisecondsSinceEpoch(0);
+    try {
+      await for (final chunk in resp.timeout(const Duration(seconds: 60))) {
+        if (cancelled?.call() ?? false) throw const LimonError(0, 'cancelled', '已取消下载');
+        b.add(chunk);
+        done += chunk.length;
+        final now = DateTime.now();
+        if (now.difference(last).inMilliseconds >= 100) {
+          last = now;
+          onProgress(done, total);
+        }
+      }
+    } on LimonError {
+      rethrow;
+    } catch (e) {
+      throw _netError(e);
+    }
+    onProgress(done, total);
+    return b.takeBytes();
+  }
+
   // ---------------- 事件流 ----------------
 
   /// 打开事件流（断线自动重连，1 秒起指数退避到 30 秒）。重复调用会先关掉旧的。

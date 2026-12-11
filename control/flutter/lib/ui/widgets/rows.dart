@@ -53,7 +53,13 @@ class LRow extends StatelessWidget {
   final bool danger;
   final Widget? info;
 
-  const LRow({super.key, this.icon, this.iconColor, required this.title, this.subtitle, this.trailing, this.value, this.onTap, this.chevron = false, this.danger = false, this.info});
+  /// 图标画成彩色圆角方块（设置首页的入口行）
+  final Color? tile;
+
+  /// 右侧小红点（有新版本等）
+  final bool dot;
+
+  const LRow({super.key, this.icon, this.iconColor, required this.title, this.subtitle, this.trailing, this.value, this.onTap, this.chevron = false, this.danger = false, this.info, this.tile, this.dot = false});
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +73,15 @@ class LRow extends StatelessWidget {
         color: onTap != null && (hovered || pressed) ? c.hover : Colors.transparent,
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         child: Row(children: [
-          if (icon != null) ...[Icon(icon, size: c.desktop ? 16 : 19, color: iconColor ?? (danger ? c.danger : c.text2)), const SizedBox(width: 12)],
+          if (icon != null && tile != null) ...[
+            Container(
+              width: c.desktop ? 24 : 30,
+              height: c.desktop ? 24 : 30,
+              decoration: BoxDecoration(color: tile, borderRadius: BorderRadius.circular(c.desktop ? 6 : 8)),
+              child: Icon(icon, size: c.desktop ? 14 : 17, color: Colors.white),
+            ),
+            const SizedBox(width: 12),
+          ] else if (icon != null) ...[Icon(icon, size: c.desktop ? 16 : 19, color: iconColor ?? (danger ? c.danger : c.text2)), const SizedBox(width: 12)],
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
               Row(children: [
@@ -78,7 +92,14 @@ class LRow extends StatelessWidget {
                 Text(subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.small, color: c.text2)),
             ]),
           ),
-          if (value != null) ...[const SizedBox(width: 8), Text(value!, style: TextStyle(fontSize: c.body, color: c.text2))],
+          if (value != null) ...[
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: Text(value!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: c.body - 0.5, color: c.text2)),
+            ),
+          ],
+          if (dot) ...[const SizedBox(width: 8), Container(width: 8, height: 8, decoration: BoxDecoration(color: c.danger, shape: BoxShape.circle))],
           if (trailing != null) ...[const SizedBox(width: 8), trailing!],
           if (chevron) ...[const SizedBox(width: 4), Icon(LIcons.chevronRight, size: 16, color: c.text2)],
         ]),

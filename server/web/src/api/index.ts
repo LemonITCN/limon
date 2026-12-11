@@ -190,6 +190,21 @@ export interface Task {
   last_run: { id: string; status: string; started_at: number; finished_at: number | null; summary: string; error: string; session_id: string | null } | null
   created_at: number
   user_id: string
+  /** 任务笔记（markdown） */
+  notes?: string
+  origin_session_id?: string | null
+  tables?: TaskTable[]
+}
+
+export interface TaskTable {
+  name: string
+  rows: number
+}
+
+export interface TaskDataRow {
+  key: string
+  data: Record<string, unknown>
+  updated_at: number
 }
 
 export interface UsageRow {
@@ -272,9 +287,17 @@ export interface SkillInput {
   users: string[]
 }
 
+export interface SkillOwner {
+  id: string
+  username: string
+  display_name: string
+}
+
 export interface Skill extends SkillInput {
   id: string
   scope: string
+  /** 个人 Skill 的主人 */
+  owner?: SkillOwner
   files: { path: string; size: number }[]
   created_at: number
   updated_at: number
@@ -433,6 +456,14 @@ export const deleteModel = (id: string, modelId: string) => del(`/admin/provider
 export const sessions = (q: { user_id?: string; before?: number; limit?: number }) => get<Session[]>('/admin/sessions', q)
 export const sessionMessages = (id: string) => get<Message[]>(`/admin/sessions/${id}/messages`)
 export const tasks = () => get<Task[]>('/admin/tasks')
+export const getTask = (id: string) => get<Task>(`/admin/tasks/${id}`)
+export const putTaskNotes = (id: string, notes: string) => put(`/admin/tasks/${id}/notes`, { notes })
+export const taskTables = (id: string) => get<{ tables: TaskTable[] }>(`/admin/tasks/${id}/data`)
+export const taskRows = (id: string, q: { table: string; q?: string; limit?: number; offset?: number }) => get<{ rows: TaskDataRow[]; total: number }>(`/admin/tasks/${id}/data`, q)
+export const putTaskRows = (id: string, table: string, rows: { key: string; data: Record<string, unknown> }[]) => put<{ written: number }>(`/admin/tasks/${id}/data`, { table, rows })
+export const deleteTaskRows = (id: string, table: string, keys: string[]) => post<{ deleted: number }>(`/admin/tasks/${id}/data/delete`, { table, keys })
+export const dropTaskTable = (id: string, table: string) => post<{ deleted: number }>(`/admin/tasks/${id}/data/delete`, { table, all: true })
+export const renameTaskTable = (id: string, table: string, to: string) => post(`/admin/tasks/${id}/data/rename`, { table, to })
 export const usage = (q: { group: string; from?: number; to?: number }) => get<UsageRow[]>('/admin/usage', q)
 export const audit = (q: { before?: number; limit?: number }) => get<AuditEntry[]>('/admin/audit', q)
 
@@ -450,12 +481,15 @@ export const createAgent = (a: AgentInput) => post<{ id: string }>('/admin/agent
 export const updateAgent = (id: string, a: AgentInput) => put('/admin/agents/' + id, a)
 export const deleteAgent = (id: string) => del('/admin/agents/' + id)
 
-export const skills = () => get<Skill[]>('/admin/skills')
+/** scope：global 全局 Skill（默认）；user 所有用户的个人 Skill（带 owner） */
+export const skills = (scope: 'global' | 'user' = 'global') => get<Skill[]>('/admin/skills', { scope })
 export const getSkill = (id: string) => get<Skill>('/admin/skills/' + id)
-export const createSkill = (s: SkillInput) => post<{ id: string }>('/admin/skills', s)
+/** 带 ownerId 时建为该用户的个人 Skill */
+export const createSkill = (s: SkillInput, ownerId?: string) => post<{ id: string }>('/admin/skills', ownerId ? { ...s, scope: 'user', owner_id: ownerId } : s)
 export const updateSkill = (id: string, s: SkillInput) => put('/admin/skills/' + id, s)
 export const deleteSkill = (id: string) => del('/admin/skills/' + id)
-export const importSkill = (zip: Blob) => request<{ id: string }>('POST', '/admin/skills/import', { raw: zip })
+/** 带 ownerId 时导入为该用户的个人 Skill */
+export const importSkill = (zip: Blob, ownerId?: string) => request<{ id: string }>('POST', '/admin/skills/import', { raw: zip, query: ownerId ? { owner_id: ownerId } : undefined })
 const filePath = (p: string) => p.split('/').map(encodeURIComponent).join('/')
 export const putSkillFile = (id: string, path: string, data: Blob) => request('PUT', `/admin/skills/${id}/files/${filePath(path)}`, { raw: data })
 export const deleteSkillFile = (id: string, path: string) => del(`/admin/skills/${id}/files/${filePath(path)}`)

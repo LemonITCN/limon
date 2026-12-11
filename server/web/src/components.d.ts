@@ -13,6 +13,7 @@ declare module 'vue' {
   export interface GlobalComponents {
     AAlert: typeof import('antdv-next')['Alert']
     AApp: typeof import('antdv-next')['App']
+    AAutoComplete: typeof import('antdv-next')['AutoComplete']
     AButton: typeof import('antdv-next')['Button']
     ACheckbox: typeof import('antdv-next')['Checkbox']
     AConfigProvider: typeof import('antdv-next')['ConfigProvider']
@@ -27,6 +28,7 @@ declare module 'vue' {
     AInput: typeof import('antdv-next')['Input']
     AInputNumber: typeof import('antdv-next')['InputNumber']
     AInputPassword: typeof import('antdv-next')['InputPassword']
+    AInputSearch: typeof import('antdv-next')['InputSearch']
     ALayout: typeof import('antdv-next')['Layout']
     ALayoutContent: typeof import('antdv-next')['LayoutContent']
     ALayoutSider: typeof import('antdv-next')['LayoutSider']

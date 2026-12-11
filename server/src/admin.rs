@@ -58,6 +58,11 @@ pub fn routes() -> Router<St> {
         .route("/admin/sessions", get(sessions))
         .route("/admin/sessions/{id}/messages", get(session_messages))
         .route("/admin/tasks", get(tasks))
+        .route("/admin/tasks/{id}", get(task_one))
+        .route("/admin/tasks/{id}/notes", put(task_notes))
+        .route("/admin/tasks/{id}/data", get(task_data).put(task_data_put))
+        .route("/admin/tasks/{id}/data/delete", post(task_data_delete))
+        .route("/admin/tasks/{id}/data/rename", post(task_data_rename))
         .route("/admin/usage", get(usage))
         .route("/admin/audit", get(audit))
         .route("/admin/settings", get(get_settings).put(put_settings))
@@ -1002,6 +1007,50 @@ async fn session_messages(State(st): State<St>, a: Admin, Path(id): Path<String>
 
 async fn tasks(State(st): State<St>, _a: Admin) -> ApiResult<Json<Vec<Task>>> {
     Ok(Json(crate::tasks::list_tasks(&st, None).await?))
+}
+
+async fn admin_task(st: &St, id: &str) -> ApiResult<crate::tasks::TaskRow> {
+    crate::tasks::load_task(st, id).await?.ok_or_else(|| ApiErr::not_found("任务"))
+}
+
+async fn task_one(State(st): State<St>, _a: Admin, Path(id): Path<String>) -> ApiResult<Json<Task>> {
+    let t = admin_task(&st, &id).await?;
+    Ok(Json(crate::tasks::to_api(&st, t).await?))
+}
+
+async fn task_notes(State(st): State<St>, a: Admin, Path(id): Path<String>, Json(req): Json<crate::tasks::NotesReq>) -> ApiResult<Json<Value>> {
+    admin_task(&st, &id).await?;
+    crate::tasks::set_notes(&st, &id, &req.notes).await?;
+    crate::audit::log(&st, &a.user.username, "task_notes_edit", &id, "", String::new()).await;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn task_data(State(st): State<St>, _a: Admin, Path(id): Path<String>, Query(q): Query<crate::tasks::DataQ>) -> ApiResult<Json<Value>> {
+    admin_task(&st, &id).await?;
+    Ok(Json(crate::tasks::data_view(&st, &id, q.table, q.q, q.limit, q.offset).await?))
+}
+
+async fn task_data_put(State(st): State<St>, a: Admin, Path(id): Path<String>, Json(req): Json<crate::tasks::DataPutReq>) -> ApiResult<Json<Value>> {
+    admin_task(&st, &id).await?;
+    let table = req.table.clone();
+    let v = crate::tasks::apply_data_put(&st, &id, req).await?;
+    crate::audit::log(&st, &a.user.username, "task_data_edit", &id, &format!("写入「{table}」"), String::new()).await;
+    Ok(Json(v))
+}
+
+async fn task_data_delete(State(st): State<St>, a: Admin, Path(id): Path<String>, Json(req): Json<crate::tasks::DataDeleteReq>) -> ApiResult<Json<Value>> {
+    admin_task(&st, &id).await?;
+    let detail = if req.all { format!("删除表「{}」", req.table) } else { format!("删除「{}」{} 行", req.table, req.keys.len()) };
+    let v = crate::tasks::apply_data_delete(&st, &id, req).await?;
+    crate::audit::log(&st, &a.user.username, "task_data_edit", &id, &detail, String::new()).await;
+    Ok(Json(v))
+}
+
+async fn task_data_rename(State(st): State<St>, a: Admin, Path(id): Path<String>, Json(req): Json<crate::tasks::DataRenameReq>) -> ApiResult<Json<Value>> {
+    admin_task(&st, &id).await?;
+    crate::tasks::data_rename(&st, &id, &req.table, &req.to).await?;
+    crate::audit::log(&st, &a.user.username, "task_data_edit", &id, &format!("表「{}」改名为「{}」", req.table, req.to.trim()), String::new()).await;
+    Ok(Json(json!({"ok": true})))
 }
 
 #[derive(Deserialize)]

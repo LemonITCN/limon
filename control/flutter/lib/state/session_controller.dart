@@ -59,10 +59,13 @@ class LiveRun extends ChangeNotifier {
 /// 确认卡片：请求 + 处理结果
 class ConfirmEntry {
   final ConfirmInfo info;
+
+  /// 卡片出现时最后一条消息的 ID：处理过的卡片画在这条消息之后，AI 接着输出的内容出现在卡片下面
+  final String? anchor;
   bool? approved;
   String by = '';
   bool sending = false;
-  ConfirmEntry(this.info);
+  ConfirmEntry(this.info, {this.anchor});
   bool get resolved => approved != null;
 }
 
@@ -212,16 +215,16 @@ class SessionController extends ChangeNotifier {
       loaded = true;
       live.reset();
       error = '';
-      confirms.removeWhere((e) => e.resolved);
+      // 处理过的卡片留在原位（锚点消息还在时），没处理的以服务器的 pending_confirm 为准
+      final ids = {for (final m in list) m.id};
+      confirms.removeWhere((e) => !e.resolved || e.anchor == null || !ids.contains(e.anchor));
       _scanLastUser();
       try {
         final s = Session.fromJson(jMap(await c.get('/api/sessions/$sid')));
         session = s;
         _apply(s);
         final p = s.pendingConfirm;
-        confirms
-          ..clear()
-          ..addAll([if (p != null) ConfirmEntry(p)]);
+        if (p != null && !confirms.any((e) => e.info.id == p.id)) confirms.add(ConfirmEntry(p, anchor: messages.lastOrNull?.id));
         app.upsertSession(s);
       } on LimonError catch (_) {}
     } on LimonError catch (e) {
@@ -320,7 +323,7 @@ class SessionController extends ChangeNotifier {
         upsertMessage(message);
         return;
       case ConfirmEvent(:final confirm):
-        if (!confirms.any((c) => c.info.id == confirm.id)) confirms.add(ConfirmEntry(confirm));
+        if (!confirms.any((c) => c.info.id == confirm.id)) confirms.add(ConfirmEntry(confirm, anchor: messages.lastOrNull?.id));
       case ConfirmResolved(:final confirmId, :final approved, :final by):
         for (final c in confirms) {
           if (c.info.id == confirmId) {
@@ -333,7 +336,7 @@ class SessionController extends ChangeNotifier {
         busy = false;
         live.reset();
         running.clear();
-        confirms.clear();
+        confirms.removeWhere((e) => !e.resolved);
         if (status == 'error' && err.isNotEmpty) error = err;
         if (status == 'cancelled') queued = 0;
     }

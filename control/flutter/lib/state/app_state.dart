@@ -260,6 +260,33 @@ class AppState extends ChangeNotifier {
 
   LimonClient? _loginClient;
 
+  /// 扫码登录第一步（电脑端）：向服务器要一张二维码。返回 {id, code, poll_key, expires_at}。
+  Future<Map<String, dynamic>> qrLoginCreate(String server) async {
+    final addr = ServerAddr.parse(server);
+    final c = _newClient(addr);
+    final r = jMap(await c.post('/api/auth/qr', {'device_name': _deviceName(), 'platform': platformOsName}));
+    _loginClient?.close();
+    _loginClient = c;
+    prefs.rememberServer(addr.full);
+    return r;
+  }
+
+  /// 扫码登录轮询：返回状态（pending / scanned / denied / expired / approved）。
+  /// approved 时已登录完成返回 [LoginDone]；要两步验证返回 [LoginNeedTotp]（接着走 [loginTotp]）。
+  Future<(String, LoginStep?, Map<String, dynamic>)> qrLoginPoll(String id, String key) async {
+    final c = _loginClient;
+    if (c == null) throw const LimonError(0, 'invalid', '请重新获取二维码');
+    final j = jMap(await c.get('/api/auth/qr/${Uri.encodeComponent(id)}?key=${Uri.encodeQueryComponent(key)}'));
+    final status = jStr(j['status']);
+    if (status != 'approved') return (status, null, j);
+    final r = LoginResult.fromJson(j);
+    final username = r.user?.username ?? '';
+    if (username.isNotEmpty) prefs.lastUsername = username;
+    if (r.needTotp && r.ticket != null) return (status, LoginNeedTotp(r.ticket!), j);
+    await _complete(c, r, username, '');
+    return (status, const LoginDone(), j);
+  }
+
   /// 登录第二步：验证码或恢复码
   Future<void> loginTotp(String ticket, String code, String username, String password) async {
     final c = _loginClient;

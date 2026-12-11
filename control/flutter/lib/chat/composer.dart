@@ -149,38 +149,60 @@ class _ComposerState extends State<Composer> {
             constraints: const BoxConstraints(maxWidth: chatMaxWidth),
             child: Padding(
               padding: EdgeInsets.fromLTRB(12, 4, 12, c.desktop ? 12 : 8),
-              child: Container(
+              // 外框是浅灰底，上面一排（worker）和下面一排（模型、档位、发送）落在外框上；
+              // 中间输入区是一块白底（深色下更深）的内框，聚焦时描边加深：三块一眼分得清
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
                 decoration: BoxDecoration(
-                  color: c.dark ? c.bg2 : c.bg,
-                  borderRadius: BorderRadius.circular(LimonRadius.bubble),
-                  border: Border.all(color: _focus.hasFocus ? c.text2.withValues(alpha: 0.5) : c.divider),
-                  boxShadow: c.dark ? null : [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 12, offset: const Offset(0, 2))],
+                  color: c.dark ? c.bg2 : c.bg2,
+                  borderRadius: BorderRadius.circular(LimonRadius.bubble + 2),
+                  border: Border.all(color: c.divider),
+                  boxShadow: c.dark ? null : [BoxShadow(color: Colors.black.withValues(alpha: _focus.hasFocus ? 0.07 : 0.04), blurRadius: 14, offset: const Offset(0, 3))],
                 ),
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+                padding: const EdgeInsets.fromLTRB(6, 6, 6, 5),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-                  _WorkerRow(ctl: ctl),
-                  if (ctl.attachments.isNotEmpty) _AttachmentBar(ctl: ctl),
-                  if (ctl.refs.isNotEmpty) _RefBar(ctl: ctl),
-                  Focus(
-                    onFocusChange: (_) => setState(() {}),
-                    child: TextField(
-                      controller: ctl.input,
-                      focusNode: _focus,
-                      minLines: 1,
-                      maxLines: 8,
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      style: TextStyle(fontSize: c.body, color: c.text, height: 1.45),
-                      cursorColor: c.accent,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                        hintText: '给 Limon 发消息',
-                        hintStyle: TextStyle(color: c.text2.withValues(alpha: 0.8), fontSize: c.body),
-                      ),
+                  Padding(padding: const EdgeInsets.fromLTRB(2, 0, 2, 6), child: _WorkerRow(ctl: ctl)),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    decoration: BoxDecoration(
+                      color: c.dark ? c.bg : c.bg,
+                      borderRadius: BorderRadius.circular(LimonRadius.bubble - 2),
+                      border: Border.all(color: _focus.hasFocus ? c.text2.withValues(alpha: 0.45) : c.divider),
                     ),
+                    padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                          if (ctl.attachments.isNotEmpty) _AttachmentBar(ctl: ctl),
+                          if (ctl.refs.isNotEmpty) _RefBar(ctl: ctl),
+                        ]),
+                      ),
+                      Focus(
+                        onFocusChange: (_) => setState(() {}),
+                        child: TextField(
+                          controller: ctl.input,
+                          focusNode: _focus,
+                          minLines: 1,
+                          maxLines: 8,
+                          keyboardType: TextInputType.multiline,
+                          textInputAction: TextInputAction.newline,
+                          style: TextStyle(fontSize: c.body, color: c.text, height: 1.45),
+                          cursorColor: c.accent,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            border: InputBorder.none,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: c.desktop ? 9 : 10),
+                            hintText: '给 Limon 发消息',
+                            hintStyle: TextStyle(color: c.text2.withValues(alpha: 0.8), fontSize: c.body),
+                          ),
+                        ),
+                      ),
+                    ]),
                   ),
+                  const SizedBox(height: 5),
                   Row(children: [
                     Builder(builder: (bctx) => LIconButton(LIcons.plus, tooltip: '添加', onPressed: () => _plus(bctx), box: c.desktop ? 28 : 34)),
                     const SizedBox(width: 2),
@@ -272,7 +294,8 @@ class _WorkerTag extends StatelessWidget {
     return Container(
       height: 24,
       padding: const EdgeInsets.only(left: 7, right: 2),
-      decoration: BoxDecoration(color: c.dark ? c.hover : c.bg2, borderRadius: BorderRadius.circular(7)),
+      // 落在输入区外框（浅灰）上：白底细边
+      decoration: BoxDecoration(color: c.dark ? c.hover : c.bg, borderRadius: BorderRadius.circular(7), border: Border.all(color: c.divider)),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(LIcons.laptop, size: 13, color: fg),
         const SizedBox(width: 4),

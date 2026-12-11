@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { notify } from '@/utils/feedback'
 import SideBar from './components/SideBar.vue'
@@ -9,11 +9,29 @@ import UnlockOverlay from './components/UnlockOverlay.vue'
 import * as api from './api'
 import { chat, chatPrefs, connect, disconnect, loadBasics, onNotification } from './store'
 import { ui } from './ui'
+import { stripMarkdown } from '@/utils/markdown'
 
 // 网页聊天外壳（docs/ui.md 2）：宽屏左侧会话栏 + 右侧主区；窄屏侧栏收进抽屉
 const route = useRoute()
 const router = useRouter()
 const isChat = computed(() => route.name === 'chat-new' || route.name === 'chat-session')
+
+// 侧栏、弹窗、下拉、抽屉的动画统一 150~250ms ease-out；系统要求减少动态效果时全部关掉
+const reduceMq = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+const reduced = ref(!!reduceMq?.matches)
+const onReduce = (e: MediaQueryListEvent) => (reduced.value = e.matches)
+reduceMq?.addEventListener?.('change', onReduce)
+onBeforeUnmount(() => reduceMq?.removeEventListener?.('change', onReduce))
+const motionTheme = computed(() => ({
+  token: {
+    motion: !reduced.value,
+    motionDurationFast: '0.12s',
+    motionDurationMid: '0.16s',
+    motionDurationSlow: '0.22s',
+    motionEaseOut: 'cubic-bezier(0.215, 0.61, 0.355, 1)',
+    motionEaseInOut: 'cubic-bezier(0.645, 0.045, 0.355, 1)',
+  },
+}))
 
 onMounted(async () => {
   // 两步验证为「每次进入」时，打开网页就要解锁（与客户端冷启动一致）
@@ -55,7 +73,7 @@ const off = onNotification((n: api.Notification) => {
     else router.push('/notifications')
   }
   if (chatPrefs.systemNotify && document.visibilityState !== 'visible' && 'Notification' in window && Notification.permission === 'granted') {
-    const sys = new Notification(n.title || KIND_TITLE[n.kind] || 'Limon', { body: n.body, tag: n.id, icon: '/limon.svg' })
+    const sys = new Notification(n.title || KIND_TITLE[n.kind] || 'Limon', { body: stripMarkdown(n.body), tag: n.id, icon: '/limon.svg' })
     sys.onclick = () => {
       window.focus()
       open()
@@ -63,16 +81,19 @@ const off = onNotification((n: api.Notification) => {
     }
     return
   }
-  notify({ title: n.title || KIND_TITLE[n.kind] || '通知', body: n.body, onClick: open })
+  notify({ title: n.title || KIND_TITLE[n.kind] || '通知', body: stripMarkdown(n.body), onClick: open })
 })
 onBeforeUnmount(off)
 </script>
 
 <template>
+  <a-config-provider :theme="motionTheme">
   <div class="shell" :class="{ narrow: ui.narrow }">
-    <aside v-if="!ui.narrow && !ui.sideCollapsed" class="side">
-      <SideBar />
-    </aside>
+    <Transition name="side">
+      <aside v-if="!ui.narrow && !ui.sideCollapsed" class="side">
+        <SideBar />
+      </aside>
+    </Transition>
     <a-drawer v-if="ui.narrow" v-model:open="ui.drawer" placement="left" :size="300" :closable="false" :styles="{ body: { padding: 0 } }" class="side-drawer">
       <SideBar />
     </a-drawer>
@@ -85,8 +106,11 @@ onBeforeUnmount(off)
     </main>
 
     <RenameModal />
-    <UnlockOverlay v-if="chat.locked" />
+    <Transition name="unlock">
+      <UnlockOverlay v-if="chat.locked" />
+    </Transition>
   </div>
+  </a-config-provider>
 </template>
 
 <style scoped>
@@ -102,6 +126,35 @@ onBeforeUnmount(off)
   flex: none;
   border-right: 1px solid var(--lm-border);
   min-height: 0;
+  overflow: hidden;
+}
+.side > * {
+  width: 271px;
+}
+.side-enter-active,
+.side-leave-active {
+  transition: width 0.22s cubic-bezier(0.215, 0.61, 0.355, 1), opacity 0.18s ease-out;
+}
+.side-enter-from,
+.side-leave-to {
+  width: 0;
+  opacity: 0;
+}
+.unlock-enter-active,
+.unlock-leave-active {
+  transition: opacity 0.2s ease-out;
+}
+.unlock-enter-from,
+.unlock-leave-to {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-enter-active,
+  .side-leave-active,
+  .unlock-enter-active,
+  .unlock-leave-active {
+    transition: none;
+  }
 }
 .main {
   flex: 1;

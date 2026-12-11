@@ -131,6 +131,9 @@ class LimonOhos {
   }
 
   /// 要通知权限（系统弹框，拒绝也不影响使用）
+  /// 系统扫码界面扫二维码：返回内容，用户取消返回 null
+  static Future<String?> scanQr() => _call<String>('scanQr');
+
   static Future<void> requestNotificationPermission() => _call<void>('notifyPermission');
 
   /// 发一条本地通知；点击打开 [sessionId] 对应的会话
