@@ -286,6 +286,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      # windows-2025 构建机的 Git Bash 里时有时无 unzip，flutter-action 解压 SDK 要用（12-10、12-11 两次因此失败）
+      - name: 准备 unzip
+        run: command -v unzip >/dev/null || choco install -y --no-progress unzip
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.2'
