@@ -35,6 +35,7 @@
 
   `state`：`""`（已是最新或还没查）/ `checking` / `downloading` / `ready` / `installing` / `failed`（`error` 是中文原因）。`live.idle_secs`：空闲了多少秒，正在执行工具调用时为 null。`live.status.running_tools`：正在执行的调用数。
 - 检查更新：`limon-worker self-update --check`（控制接口 `POST /update {"check": true}`），只检查下载，按自动规则换。
+- 命令行 `limon-worker self-update [--check]` 交给后台服务升级后，会读控制接口 `/status`（`version`，`update` 里的 `state`、`file`、`done`、`total`）跟着显示：检查 → 下载进度条 → 安装 → 服务重启后报新版本，和 `limon-server self-update` 一样不用再去 status 看。
 - 立即升级：`limon-worker self-update`（`POST /update`），马上换（Linux 有头版把 `install_requested` 设为 true，交给界面装）。
 - 开关：`limon-worker auto-update on|off`（改配置文件，服务下次判断时生效）。
 - worker 没在运行（没开「登录时启动」）时不会升级，「检查更新」报「worker 没有在运行」。

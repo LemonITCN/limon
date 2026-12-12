@@ -313,9 +313,10 @@ fn real_main() -> Result<()> {
             if update::managed_elsewhere() {
                 bail!("这份 worker 由包管理器管理，请用它升级");
             }
+            // 后台服务在跑：交给它升级（它要换自己的程序并重启），这里跟着显示进度，等它换好再报版本
+            let before = rt()?.block_on(control::call(&dir, "GET", "/status", None)).ok();
             match rt()?.block_on(control::call(&dir, "POST", "/update", Some(json!({"check": check})))) {
-                Ok(_) if check => println!("已让后台服务检查更新，稍后用 limon-worker status 查看。"),
-                Ok(_) => println!("已让后台服务检查并升级，稍后用 limon-worker status 查看版本。"),
+                Ok(_) => rt()?.block_on(follow_update(&dir, check, before))?,
                 Err(_) if check => bail!("worker 没有在运行：先打开「登录时启动」（limon-worker install-service），再检查更新"),
                 Err(_) => {
                     let sh = conn::new_shared(dir.clone());
@@ -326,6 +327,111 @@ fn real_main() -> Result<()> {
                 }
             }
             Ok(())
+        }
+    }
+}
+
+/// 跟着后台服务的升级进度在终端上显示：检查 → 下载（进度条）→ 安装 → 服务重启后报新版本。
+async fn follow_update(dir: &std::path::Path, check: bool, before: Option<serde_json::Value>) -> Result<()> {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    let old = before.as_ref().and_then(|v| v["version"].as_str()).unwrap_or(limon_proto::version()).to_string();
+    let t0 = before.as_ref().and_then(|v| v["update"]["checked_at"].as_i64()).unwrap_or(0);
+    match Config::load(dir).map(|c| c.server) {
+        Some(s) if !s.is_empty() => eprintln!("正在检查新版本（经服务器 {}）…", s.split('#').next().unwrap_or(&s)),
+        _ => eprintln!("正在检查新版本…"),
+    }
+    let start = Instant::now();
+    let mut started = false; // 已经看到这次检查开始（不是上回留下的状态）
+    let mut shown_found = false;
+    let mut progress = false;
+    let mut installing = false;
+    let mut last_draw = Instant::now() - Duration::from_secs(1);
+    let end_line = |p: &mut bool| {
+        if *p {
+            eprintln!();
+            *p = false;
+        }
+    };
+    loop {
+        if start.elapsed() > Duration::from_secs(1800) {
+            end_line(&mut progress);
+            bail!("等了 30 分钟还没升级完，稍后用 limon-worker status 查看");
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let v = match control::call(dir, "GET", "/status", None).await {
+            Ok(v) => v,
+            // 安装时服务会退出重启：等它回来
+            Err(_) if installing => continue,
+            Err(e) => {
+                end_line(&mut progress);
+                return Err(e);
+            }
+        };
+        let ver = v["version"].as_str().unwrap_or("").to_string();
+        if ver != old && !ver.is_empty() {
+            end_line(&mut progress);
+            println!("已升级到 {ver}（原来是 {old}）。");
+            return Ok(());
+        }
+        let u = &v["update"];
+        let state = u["state"].as_str().unwrap_or("");
+        if !started {
+            started = matches!(state, "checking" | "downloading" | "installing") || u["checked_at"].as_i64().unwrap_or(0) > t0;
+            if !started {
+                continue;
+            }
+        }
+        let latest = u["latest"].as_str().unwrap_or("");
+        match state {
+            "checking" => {}
+            "downloading" => {
+                if !shown_found && !latest.is_empty() {
+                    eprintln!("发现新版本 {latest}，从服务器下载");
+                    shown_found = true;
+                }
+                let (done, total) = (u["done"].as_u64().unwrap_or(0), u["total"].as_u64().unwrap_or(0));
+                let file = u["file"].as_str().unwrap_or("");
+                if !file.is_empty() && last_draw.elapsed() >= Duration::from_millis(300) {
+                    last_draw = Instant::now();
+                    let mb = |b: u64| b as f64 / 1048576.0;
+                    if total > 0 {
+                        eprint!("\r下载 {file}  {:.1} / {:.1} MB  {:>3}%   ", mb(done), mb(total), done * 100 / total);
+                    } else {
+                        eprint!("\r下载 {file}  {:.1} MB   ", mb(done));
+                    }
+                    let _ = std::io::stderr().flush();
+                    progress = true;
+                }
+            }
+            "ready" => {
+                end_line(&mut progress);
+                if check {
+                    println!("有新版本 {latest}（当前 {old}），已下载并验签好。运行 limon-worker self-update 升级");
+                    return Ok(());
+                }
+                if u["kind"].as_str() == Some("linux_deb") {
+                    println!("新版本 {latest} 已下载好，请在 Limon Worker 界面里按提示输入系统密码安装");
+                    return Ok(());
+                }
+            }
+            "installing" => {
+                end_line(&mut progress);
+                if !installing {
+                    eprintln!("已下载并验签，正在安装并重启服务…");
+                    installing = true;
+                }
+            }
+            "failed" => {
+                end_line(&mut progress);
+                bail!("升级失败：{}", u["error"].as_str().unwrap_or(""));
+            }
+            _ => {
+                // 检查完没有新版本
+                end_line(&mut progress);
+                println!("已是最新版本 {old}。");
+                return Ok(());
+            }
         }
     }
 }

@@ -91,6 +91,10 @@ pub struct UpdateStatus {
     pub install_requested: bool,
     /// 上次检查时间（毫秒）
     pub checked_at: i64,
+    /// 正在下载的文件与进度（字节；命令行 self-update 显示进度条）
+    pub file: String,
+    pub done: u64,
+    pub total: u64,
 }
 
 /// 准备好的新版本。
@@ -215,6 +219,9 @@ async fn prepare(sh: &Shared, k: &Kind, have: Option<&Staged>) -> Result<Option<
         u.latest = Some(version.clone());
         u.notes = latest.notes.clone();
         u.install_requested = false;
+        u.file.clear();
+        u.done = 0;
+        u.total = 0;
     });
     // 验签名清单（经服务器转来，但签名私钥不在服务器上）
     let sums = http.get(format!("{base}{}", latest.sums_url)).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.text().await?;
@@ -266,7 +273,14 @@ async fn prepare(sh: &Shared, k: &Kind, have: Option<&Staged>) -> Result<Option<
     tokio::fs::create_dir_all(&tmp).await?;
     let archive = tmp.join(&name);
     if !archive.exists() {
-        limon_update::download(&http, &format!("{base}{}", file.url), &archive, &map[&name], &[hdr.clone()], |_, _| {}).await?;
+        set(sh, |u| u.file = name.clone());
+        limon_update::download(&http, &format!("{base}{}", file.url), &archive, &map[&name], &[hdr.clone()], |done, total| {
+            set(sh, |u| {
+                u.done = done;
+                u.total = total;
+            })
+        })
+        .await?;
     }
     let bin = if cfg!(windows) { "limon-worker.exe" } else { "limon-worker" };
     let path = match k {

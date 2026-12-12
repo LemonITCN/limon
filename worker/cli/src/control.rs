@@ -68,7 +68,7 @@ pub fn status_value(sh: &Shared) -> Value {
     let (screen, access) = limon_tools::permissions();
     let idle_secs = crate::update::idle_for(sh).map(|d| d.as_secs());
     let auto_update = sh.config().map(|c| c.auto_update).unwrap_or(true);
-    json!({"status": s, "update": sh.update.lock().clone(), "auto_update": auto_update, "idle_secs": idle_secs, "mcp": mcp, "pending_changes": pending, "data_dir": sh.dir.display().to_string(), "permissions": {"screen_recording": screen, "accessibility": access}})
+    json!({"version": limon_proto::version(), "status": s, "update": sh.update.lock().clone(), "auto_update": auto_update, "idle_secs": idle_secs, "mcp": mcp, "pending_changes": pending, "data_dir": sh.dir.display().to_string(), "permissions": {"screen_recording": screen, "accessibility": access}})
 }
 
 async fn status(State(c): State<Ctl>, h: HeaderMap) -> Response {
