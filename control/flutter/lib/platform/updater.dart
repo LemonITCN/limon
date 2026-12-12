@@ -1,5 +1,6 @@
-/// 检查更新（docs/spec.md 10，行为同旧客户端）：经服务器镜像查 control 的新版本（`GET /api/update/latest?component=control`），
-/// 客户端不直接查官网或 GitHub——服务器每小时两边都查、验签后把安装包镜像下来，内网里的客户端也能升级。
+/// 检查更新（docs/spec.md 10）：服务器镜像（`GET /api/update/latest?component=control`）、官网、GitHub 三处同时查，取最新的版本；
+/// 同一版本按服务器 → 官网 → GitHub 的顺序下载，前一处失败换下一处。服务器每小时同步一次镜像，内网里的客户端只靠它也能升级；
+/// 服务器还没同步到新版时直接从官网升。不管从哪下都要验 control 发布签名。
 ///
 /// - 进入主界面 10 秒后查一次，之后每 6 小时一次；手机回到前台时距上次超过 6 小时也查。自动检查没有新版本、或是用户跳过的版本时不打扰。
 /// - 有新版本弹「有新版本」：跳过这个版本 / 稍后 / 下载并安装。下载后先验 control 发布签名（Ed25519）再核对 SHA-256，
@@ -21,6 +22,7 @@ import '../ui/widgets.dart';
 import 'ohos.dart';
 import 'update_core.dart';
 import 'update_install.dart';
+import 'update_public.dart';
 import 'update_status.dart';
 
 export 'update_status.dart';
@@ -97,6 +99,10 @@ class Updater {
   static final UpdateStatus status = UpdateStatus();
 
   UpdateLatest? _latest;
+
+  /// 查到的同一新版本在服务器镜像 / 官网与 GitHub 上的信息（没有这一版的为 null），下载时按这个顺序试
+  UpdateLatest? _fromServer;
+  UpdateLatest? _fromPublic;
   UpdateFile? _file;
   PackageKind? _kind;
   Uint8List? _ready;
@@ -121,22 +127,39 @@ class Updater {
     _busy = true;
     final prev = status.phase;
     status.set(phase: UpdatePhase.checking);
-    UpdateLatest latest;
+    UpdateLatest? fromServer, fromPublic;
+    Object? serverErr, publicErr;
     try {
-      latest = UpdateLatest.fromJson(Map<String, dynamic>.from(await client.get(latestQuery()) as Map));
-      await app.storage.setString(_kLastCheck, '${DateTime.now().millisecondsSinceEpoch}');
-      status.set(lastCheck: DateTime.now());
-    } on LimonError catch (e) {
-      status.set(phase: prev == UpdatePhase.checking ? UpdatePhase.idle : prev);
-      if (manual) app.showToast(e.message);
-      return;
-    } catch (e) {
-      status.set(phase: prev == UpdatePhase.checking ? UpdatePhase.idle : prev);
-      if (manual) app.showToast('检查更新失败：$e');
-      return;
+      await Future.wait([
+        () async {
+          try {
+            fromServer = UpdateLatest.fromJson(Map<String, dynamic>.from(await client.get(latestQuery()) as Map));
+          } catch (e) {
+            serverErr = e;
+          }
+        }(),
+        () async {
+          try {
+            fromPublic = await fetchPublicLatest(app.appVersion);
+          } catch (e) {
+            publicErr = e;
+          }
+        }(),
+      ]);
     } finally {
       _busy = false;
     }
+    if (serverErr != null && publicErr != null) {
+      status.set(phase: prev == UpdatePhase.checking ? UpdatePhase.idle : prev);
+      final se = serverErr is LimonError ? (serverErr as LimonError).message : '$serverErr';
+      if (manual) app.showToast('检查更新失败：服务器（$se），官网与 GitHub（$publicErr）');
+      return;
+    }
+    await app.storage.setString(_kLastCheck, '${DateTime.now().millisecondsSinceEpoch}');
+    status.set(lastCheck: DateTime.now());
+    final latest = pickNewest(fromServer, fromPublic) ?? const UpdateLatest();
+    _fromServer = fromServer?.version == latest.version ? fromServer : null;
+    _fromPublic = fromPublic?.version == latest.version ? fromPublic : null;
     final v = latest.version;
     if (v.isEmpty || !versionNewer(v, app.appVersion)) {
       status.set(phase: UpdatePhase.idle, version: '', notes: '', size: 0);
@@ -156,7 +179,7 @@ class Updater {
       return;
     }
     if (file == null) {
-      if (manual) app.showToast('服务器上没有这个平台的 Limon $v 安装包');
+      if (manual) app.showToast('没有这个平台的 Limon $v 安装包');
       return;
     }
     if (!manual && app.storage.getString(_kSkipped) == v) return;
@@ -219,21 +242,46 @@ class Updater {
     status.set(phase: UpdatePhase.downloading, done: 0, total: file.size, error: '');
     String? error;
     Uint8List? data;
-    try {
-      final sums = await client.download(latest.sumsUrl);
-      final sig = String.fromCharCodes(await client.download(latest.sigUrl));
-      // 先验签名清单，再下安装包
-      if (!await verifySums(sums, sig)) {
-        error = '发布签名不对，已拒绝这个更新';
-      } else {
-        data = await client.downloadWithProgress(file.url, (d, t) => status.set(done: d, total: t), sizeHint: file.size, cancelled: () => _cancel);
-        error = await verifyPackage(sums: sums, signature: sig, fileName: file.name, version: latest.version, file: data);
+    final errors = <String>[];
+    // 服务器有这一版先从服务器下，失败再走官网（官网文件不行自动换 GitHub）
+    for (final src in [_fromServer, _fromPublic].nonNulls) {
+      final f = src.files.where((x) => x.name == file.name).firstOrNull;
+      if (f == null) continue;
+      final server = src.source == 'server';
+      Future<Uint8List> get(String url, String fallback, {bool progress = false}) => server
+          ? (progress ? client.downloadWithProgress(url, (d, t) => status.set(done: d, total: t), sizeHint: f.size, cancelled: () => _cancel) : client.download(url))
+          : downloadPublic(url, fallback, app.appVersion, onProgress: progress ? (d, t) => status.set(done: d, total: t) : null, sizeHint: f.size, cancelled: () => _cancel);
+      String? e;
+      Uint8List? d;
+      try {
+        final sums = await get(src.sumsUrl, src.sumsFallback);
+        final sig = String.fromCharCodes(await get(src.sigUrl, src.sigFallback));
+        // 先验签名清单，再下安装包
+        if (!await verifySums(sums, sig)) {
+          e = '发布签名不对，已拒绝这个更新';
+        } else {
+          status.set(done: 0, total: f.size);
+          d = await get(f.url, f.fallback, progress: true);
+          e = await verifyPackage(sums: sums, signature: sig, fileName: f.name, version: latest.version, file: d);
+        }
+      } on LimonError catch (x) {
+        e = x.message;
+      } catch (x) {
+        e = '下载失败：$x';
       }
-    } on LimonError catch (e) {
-      error = e.message;
-    } catch (e) {
-      error = '下载失败：$e';
+      if (_cancel) {
+        error = '已取消下载';
+        break;
+      }
+      if (e == null && d != null) {
+        data = d;
+        error = null;
+        break;
+      }
+      errors.add('${server ? '服务器' : '官网'}：$e');
+      error = errors.join('；');
     }
+    if (data == null && errors.isEmpty && error == null) error = '没有可下载的安装包';
     if (error != null || data == null) {
       status.set(phase: UpdatePhase.failed, error: error ?? '下载失败');
       if (!_dialogOpen) app.showToast('Limon ${latest.version} 没有下载成功：${error ?? ''}');

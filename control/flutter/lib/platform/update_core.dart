@@ -107,8 +107,13 @@ class UpdateFile {
   final String name;
   final int size;
   final String sha256;
+
+  /// 服务器上的路径（/api/…），官网 / GitHub 的是完整 https 地址
   final String url;
-  const UpdateFile({required this.name, this.size = 0, this.sha256 = '', required this.url});
+
+  /// 主地址失败时的备用地址（官网文件 → GitHub 同一标签下的同名文件）
+  final String fallback;
+  const UpdateFile({required this.name, this.size = 0, this.sha256 = '', required this.url, this.fallback = ''});
 
   factory UpdateFile.fromJson(Map<String, dynamic> j) => UpdateFile(
         name: '${j['name'] ?? ''}',
@@ -125,7 +130,14 @@ class UpdateLatest {
   final List<UpdateFile> files;
   final String sumsUrl;
   final String sigUrl;
-  const UpdateLatest({this.version = '', this.notes = '', this.files = const [], this.sumsUrl = '', this.sigUrl = ''});
+
+  /// 官网 / GitHub 的签名清单与签名的备用地址
+  final String sumsFallback;
+  final String sigFallback;
+
+  /// server（服务器镜像）/ portal（官网）/ github
+  final String source;
+  const UpdateLatest({this.version = '', this.notes = '', this.files = const [], this.sumsUrl = '', this.sigUrl = '', this.sumsFallback = '', this.sigFallback = '', this.source = 'server'});
 
   factory UpdateLatest.fromJson(Map<String, dynamic> j) => UpdateLatest(
         version: '${j['version'] ?? ''}',
@@ -183,4 +195,110 @@ Future<String?> verifyPackage({
   if (!fileName.contains('-$version-')) return '安装包的版本号不对';
   if (sha256Hex(file) != want) return '下载的文件校验不对（SHA-256 不一致），请重试';
   return null;
+}
+
+// ---------------- 官网与 GitHub（同 crates/limon-update/src/source.rs） ----------------
+
+/// 官网发布镜像
+const defaultPortal = 'https://product.lemonit.cn/limon/releases/';
+const githubRepo = 'LemonITCN/limon';
+const githubApi = 'https://api.github.com/repos/$githubRepo/releases?per_page=30';
+const githubDownload = 'https://github.com/$githubRepo/releases/download/';
+
+/// control 发布签名的文件名
+const controlSigName = 'SHA256SUMS.txt.control.sig';
+
+/// 正式版版本号（带 - 的预发布版、解析不了的返回 null）
+List<int>? _parseVersion(String v) {
+  v = v.trim().replaceFirst(RegExp('^v'), '').split('+').first;
+  if (v.isEmpty || v.contains('-')) return null;
+  final r = <int>[];
+  for (final p in v.split('.')) {
+    if (p.isEmpty || p.length > 9 || !RegExp(r'^[0-9]+$').hasMatch(p)) return null;
+    r.add(int.parse(p));
+  }
+  return r;
+}
+
+bool _safeName(String n) => n.isNotEmpty && !n.startsWith('.') && !n.contains('/') && !n.contains('\\');
+
+String _enc(String s) => Uri.encodeComponent(s);
+
+UpdateLatest _withSums(String version, String notes, List<UpdateFile> files, String source) {
+  UpdateFile? f(String n) => files.where((x) => x.name == n).firstOrNull;
+  final sums = f('SHA256SUMS.txt'), sig = f(controlSigName);
+  return UpdateLatest(
+    version: version,
+    notes: notes.trim(),
+    files: files,
+    sumsUrl: sums?.url ?? '',
+    sumsFallback: sums?.fallback ?? '',
+    sigUrl: sig?.url ?? '',
+    sigFallback: sig?.fallback ?? '',
+    source: source,
+  );
+}
+
+/// 解析官网 current.json（[base] 以 / 结尾）。预发布版、格式不对返回 null。
+UpdateLatest? parsePortal(Map<String, dynamic> j, {String base = defaultPortal}) {
+  final ver = '${j['version'] ?? ''}'.replaceFirst(RegExp('^v'), '');
+  if (ver.isEmpty || ver.contains('/') || j['dir'] != '$ver/' || _parseVersion(ver) == null) return null;
+  final tag = '${j['tag'] ?? ''}'.isEmpty ? 'v$ver' : '${j['tag']}';
+  if (tag != 'v$ver') return null;
+  final files = <UpdateFile>[
+    for (final f in (j['files'] as List? ?? const []))
+      if (f is Map && _safeName('${f['name'] ?? ''}'))
+        UpdateFile(
+          name: '${f['name']}',
+          size: (f['size'] as num?)?.toInt() ?? 0,
+          url: '$base${_enc(ver)}/${_enc('${f['name']}')}',
+          fallback: '$githubDownload${_enc(tag)}/${_enc('${f['name']}')}',
+        ),
+  ];
+  return _withSums(ver, '${j['notes'] ?? ''}', files, 'portal');
+}
+
+/// 从 GitHub 发布列表里取 v* 标签、版本最大的正式版。
+UpdateLatest? parseGithub(List<dynamic> list) {
+  Map? best;
+  List<int>? bestV;
+  for (final r in list) {
+    if (r is! Map || r['draft'] == true || r['prerelease'] == true) continue;
+    final tag = '${r['tag_name'] ?? ''}';
+    final v = tag.startsWith('v') && !tag.contains('/') ? _parseVersion(tag) : null;
+    if (v == null) continue;
+    if (bestV != null && !versionNewer(tag, 'v${bestV.join('.')}')) continue;
+    best = r;
+    bestV = v;
+  }
+  if (best == null) return null;
+  final files = <UpdateFile>[
+    for (final a in (best['assets'] as List? ?? const []))
+      if (a is Map && _safeName('${a['name'] ?? ''}') && '${a['browser_download_url'] ?? ''}'.startsWith('https://'))
+        UpdateFile(name: '${a['name']}', size: (a['size'] as num?)?.toInt() ?? 0, url: '${a['browser_download_url']}'),
+  ];
+  return _withSums(bestV!.join('.'), '${best['body'] ?? ''}', files, 'github');
+}
+
+/// 合并官网与 GitHub：取新的；一样新用官网（补上 GitHub 有而官网没有的文件）。
+/// GitHub 更新（官网还在同步）时文件先试官网同一版本目录，不行再走 GitHub。
+UpdateLatest? mergePublic(UpdateLatest? portal, UpdateLatest? github, {String base = defaultPortal}) {
+  if (portal == null && github == null) return null;
+  if (github == null) return portal;
+  if (portal == null || versionNewer(github.version, portal.version)) {
+    final files = [for (final f in github.files) UpdateFile(name: f.name, size: f.size, url: '$base${_enc(github.version)}/${_enc(f.name)}', fallback: f.url)];
+    return _withSums(github.version, github.notes, files, 'github');
+  }
+  if (versionNewer(portal.version, github.version)) return portal;
+  final names = {for (final f in portal.files) f.name};
+  return _withSums(portal.version, portal.notes.isEmpty ? github.notes : portal.notes, [...portal.files, ...github.files.where((f) => !names.contains(f.name))], 'portal');
+}
+
+/// 服务器与官网 / GitHub 的结果里取最新的；一样新时服务器优先。都没有返回 null。
+UpdateLatest? pickNewest(UpdateLatest? server, UpdateLatest? public) {
+  final s = server == null || server.version.isEmpty ? null : server;
+  final p = public == null || public.version.isEmpty ? null : public;
+  if (s == null) return p;
+  if (p == null) return s;
+  return versionNewer(p.version, s.version) ? p : s;
 }

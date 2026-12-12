@@ -112,4 +112,69 @@ void main() {
   test('正式公钥格式', () {
     expect(base64.decode(controlReleasePublicKey).length, 32);
   });
+
+  group('官网与 GitHub', () {
+    Map<String, dynamic> portal(String v) => {
+          'version': v,
+          'dir': '$v/',
+          'notes': '官网说明',
+          'files': [
+            {'name': 'SHA256SUMS.txt', 'size': 1},
+            {'name': controlSigName, 'size': 1},
+            {'name': 'limon-control-$v-macos-universal.zip', 'size': 100},
+            {'name': '../evil', 'size': 1},
+          ],
+        };
+    List<dynamic> github(String v) => [
+          {'tag_name': 'v9.9.9-beta', 'prerelease': true, 'assets': []},
+          {'tag_name': 'v0.0.1', 'assets': []},
+          {
+            'tag_name': 'v$v',
+            'body': 'GitHub 说明',
+            'assets': [
+              {'name': 'SHA256SUMS.txt', 'browser_download_url': 'https://github.com/x/SHA256SUMS.txt'},
+              {'name': controlSigName, 'browser_download_url': 'https://github.com/x/sig'},
+              {'name': 'limon-control-$v-macos-universal.zip', 'size': 100, 'browser_download_url': 'https://github.com/x/mac.zip'},
+              {'name': 'limon-control-$v-android.apk', 'size': 50, 'browser_download_url': 'https://github.com/x/a.apk'},
+            ],
+          },
+        ];
+
+    test('官网：地址、备用地址、去掉不安全的文件名', () {
+      final p = parsePortal(portal('0.2.0'))!;
+      expect(p.version, '0.2.0');
+      expect(p.files.length, 3);
+      expect(p.sumsUrl, '${defaultPortal}0.2.0/SHA256SUMS.txt');
+      expect(p.sumsFallback, '${githubDownload}v0.2.0/SHA256SUMS.txt');
+      expect(parsePortal({...portal('0.2.0'), 'dir': 'x/'}), isNull);
+      expect(parsePortal(portal('0.3.0-rc1')), isNull);
+    });
+
+    test('GitHub：跳过预发布，取版本最大的', () {
+      final g = parseGithub(github('0.2.0'))!;
+      expect(g.version, '0.2.0');
+      expect(g.sigUrl, 'https://github.com/x/sig');
+    });
+
+    test('合并：一样新用官网并补 GitHub 独有文件；GitHub 新时先试官网目录', () {
+      final same = mergePublic(parsePortal(portal('0.2.0')), parseGithub(github('0.2.0')))!;
+      expect(same.source, 'portal');
+      expect(same.notes, '官网说明');
+      expect(same.files.map((f) => f.name), contains('limon-control-0.2.0-android.apk'));
+      final newer = mergePublic(parsePortal(portal('0.1.0')), parseGithub(github('0.2.0')))!;
+      expect(newer.source, 'github');
+      expect(newer.sumsUrl, '${defaultPortal}0.2.0/SHA256SUMS.txt');
+      expect(newer.sumsFallback, 'https://github.com/x/SHA256SUMS.txt');
+      expect(mergePublic(parsePortal(portal('0.3.0')), parseGithub(github('0.2.0')))!.version, '0.3.0');
+    });
+
+    test('三处取最新，一样新服务器优先', () {
+      const s = UpdateLatest(version: '0.2.0');
+      const p = UpdateLatest(version: '0.2.1', source: 'portal');
+      expect(pickNewest(s, p)!.source, 'portal');
+      expect(pickNewest(s, const UpdateLatest(version: '0.2.0', source: 'portal'))!.source, 'server');
+      expect(pickNewest(const UpdateLatest(), p)!.source, 'portal');
+      expect(pickNewest(null, null), isNull);
+    });
+  });
 }
