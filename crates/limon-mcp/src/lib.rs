@@ -33,11 +33,23 @@ pub struct CallOutput {
     pub images: Vec<(String, String)>,
 }
 
+/// 服务器不认这个会话号了（HTTP 404）：会话已结束，要重新 initialize
+#[derive(Debug)]
+struct SessionGone(String);
+
+impl std::fmt::Display for SessionGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MCP 会话已结束")
+    }
+}
+
+impl std::error::Error for SessionGone {}
+
 type Pending = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value>>>>>;
 
 enum Transport {
     Stdio { tx: mpsc::UnboundedSender<String>, child: Arc<tokio::sync::Mutex<tokio::process::Child>> },
-    Http { url: String, headers: Vec<(String, String)>, session: Mutex<Option<String>> },
+    Http { url: String, headers: Vec<(String, String)>, session: Mutex<Option<String>>, reinit: tokio::sync::Mutex<()> },
     Sse { post_url: String, headers: Vec<(String, String)>, _reader: tokio::task::JoinHandle<()> },
 }
 
@@ -77,7 +89,7 @@ impl Client {
         let pending: Pending = Default::default();
         let transport = match cfg.transport {
             McpTransport::Stdio => Self::spawn_stdio(cfg, pending.clone())?,
-            McpTransport::Http => Transport::Http { url: cfg.url.clone(), headers: cfg.headers.iter().map(|kv| (kv.key.clone(), kv.value.clone())).collect(), session: Mutex::new(None) },
+            McpTransport::Http => Transport::Http { url: cfg.url.clone(), headers: cfg.headers.iter().map(|kv| (kv.key.clone(), kv.value.clone())).collect(), session: Mutex::new(None), reinit: Default::default() },
         };
         let mut c = Client { transport, http, pending, next: AtomicI64::new(1), server_name: String::new() };
         match c.initialize().await {
@@ -233,18 +245,59 @@ impl Client {
     }
 
     /// Streamable HTTP：POST 一条消息，响应可能是 JSON 或 SSE。返回响应里 id 对应的结果消息。
+    ///
+    /// 服务器可以随时结束会话（如 lemuni-drive 空闲 30 分钟就收掉），之后对旧会话号回 404。
+    /// 按协议此时要不带会话号重新 initialize 再重发：这里自动做一次，调用方无感。
     async fn http_post(&self, msg: Value) -> Result<Option<Value>> {
-        let Transport::Http { url, headers, session } = &self.transport else { unreachable!() };
+        match self.http_post_once(&msg).await {
+            Err(e) if e.downcast_ref::<SessionGone>().is_some() => {
+                tracing::info!("MCP 服务器{}的会话已结束，重新建立会话", if self.server_name.is_empty() { String::new() } else { format!(" {} ", self.server_name) });
+                self.reinit_http(&e.downcast_ref::<SessionGone>().unwrap().0).await?;
+                self.http_post_once(&msg).await
+            }
+            r => r,
+        }
+    }
+
+    /// 旧会话失效后重新握手。并发的几个请求同时撞上 404 时只握手一次。
+    async fn reinit_http(&self, stale: &str) -> Result<()> {
+        let Transport::Http { session, reinit, .. } = &self.transport else { unreachable!() };
+        let _g = reinit.lock().await;
+        {
+            let mut cur = session.lock();
+            match cur.as_deref() {
+                Some(s) if s != stale => return Ok(()), // 别的请求已经重建好了
+                _ => *cur = None,
+            }
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let init = json!({"jsonrpc": "2.0", "id": id, "method": "initialize", "params": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": "limon", "version": limon_proto::version()}}});
+        let v = tokio::time::timeout(Duration::from_secs(60), self.http_post_once(&init)).await.map_err(|_| anyhow!("重新建立 MCP 会话超时"))??;
+        if let Some(e) = v.as_ref().and_then(|v| v.get("error")) {
+            bail!("重新建立 MCP 会话失败：{}", e.get("message").and_then(|m| m.as_str()).unwrap_or(&e.to_string()));
+        }
+        self.http_post_once(&json!({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})).await?;
+        Ok(())
+    }
+
+    async fn http_post_once(&self, msg: &Value) -> Result<Option<Value>> {
+        let Transport::Http { url, headers, session, .. } = &self.transport else { unreachable!() };
         let want_id = msg.get("id").and_then(|x| x.as_i64());
-        let mut rb = self.http.post(url).header("accept", "application/json, text/event-stream").header("mcp-protocol-version", PROTOCOL_VERSION).json(&msg);
+        let mut rb = self.http.post(url).header("accept", "application/json, text/event-stream").header("mcp-protocol-version", PROTOCOL_VERSION).json(msg);
         for (k, v) in headers {
             rb = rb.header(k, v);
         }
-        if let Some(s) = session.lock().clone() {
+        let sent = session.lock().clone();
+        if let Some(s) = &sent {
             rb = rb.header("mcp-session-id", s);
         }
         let resp = rb.send().await?;
         let status = resp.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            if let Some(s) = sent {
+                return Err(SessionGone(s).into());
+            }
+        }
         if let Some(s) = resp.headers().get("mcp-session-id").and_then(|h| h.to_str().ok()) {
             *session.lock() = Some(s.to_string());
         }
@@ -381,5 +434,65 @@ impl Client {
         if let Transport::Stdio { child, .. } = &self.transport {
             let _ = child.lock().await.kill().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::post;
+    use std::sync::atomic::AtomicUsize;
+
+    /// 模拟会主动结束会话的 Streamable HTTP 服务器（同 lemuni-drive 空闲超时）
+    #[derive(Default)]
+    struct Fake {
+        live: Mutex<Option<String>>,
+        seq: AtomicUsize,
+        inits: AtomicUsize,
+    }
+
+    async fn handle(fake: Arc<Fake>, h: HeaderMap, body: String) -> Response {
+        let v: Value = serde_json::from_str(&body).unwrap();
+        let method = v["method"].as_str().unwrap_or("");
+        let sid = h.get("mcp-session-id").and_then(|x| x.to_str().ok()).map(|s| s.to_string());
+        if method == "initialize" {
+            assert!(sid.is_none(), "重新握手不能带旧会话号");
+            fake.inits.fetch_add(1, Ordering::SeqCst);
+            let s = format!("S{}", fake.seq.fetch_add(1, Ordering::SeqCst));
+            *fake.live.lock() = Some(s.clone());
+            let r = json!({"jsonrpc": "2.0", "id": v["id"], "result": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "serverInfo": {"name": "fake"}}});
+            return ([("mcp-session-id", s)], axum::Json(r)).into_response();
+        }
+        if sid.is_none() || sid != *fake.live.lock() {
+            return (StatusCode::NOT_FOUND, "session not found").into_response();
+        }
+        if v.get("id").is_none() {
+            return StatusCode::ACCEPTED.into_response();
+        }
+        let r = json!({"jsonrpc": "2.0", "id": v["id"], "result": {"content": [{"type": "text", "text": "ok"}]}});
+        axum::Json(r).into_response()
+    }
+
+    #[tokio::test]
+    async fn session_ended_by_server_is_reestablished() {
+        let fake = Arc::new(Fake::default());
+        let f2 = fake.clone();
+        let app = axum::Router::new().route("/mcp", post(move |h: HeaderMap, b: String| handle(f2.clone(), h, b)));
+        let lis = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = lis.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(lis, app).await.unwrap() });
+
+        let cfg = McpServerInput { name: "fake".into(), enabled: true, trusted: false, transport: McpTransport::Http, command: String::new(), args: vec![], env: vec![], cwd: String::new(), url: format!("http://{addr}/mcp"), headers: vec![] };
+        let c = Client::connect(&cfg, reqwest::Client::new()).await.unwrap();
+        assert_eq!(c.call("t", json!({}), Duration::from_secs(5)).await.unwrap().text, "ok");
+
+        // 服务器把会话收掉（空闲超时、重启）
+        *fake.live.lock() = None;
+        let (a, b) = tokio::join!(c.call("t", json!({}), Duration::from_secs(5)), c.call("t", json!({}), Duration::from_secs(5)));
+        assert_eq!(a.unwrap().text, "ok");
+        assert_eq!(b.unwrap().text, "ok");
+        assert_eq!(fake.inits.load(Ordering::SeqCst), 2, "并发撞上 404 也只重新握手一次");
     }
 }

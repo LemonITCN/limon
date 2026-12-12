@@ -16,3 +16,6 @@ tokio.workspace = true
 tracing.workspace = true
 parking_lot.workspace = true
 limon-proto.workspace = true
+
+[dev-dependencies]
+axum = "0.8.9"

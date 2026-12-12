@@ -2593,6 +2593,7 @@ name = "limon-mcp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
  "futures",
  "limon-proto",
  "parking_lot 0.12.5",
