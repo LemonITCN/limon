@@ -8,5 +8,6 @@ export 'widgets/buttons.dart';
 export 'widgets/dialogs.dart';
 export 'widgets/feedback.dart';
 export 'widgets/inputs.dart';
+export 'widgets/mascot.dart';
 export 'widgets/rows.dart';
 export 'widgets/top_bar.dart';

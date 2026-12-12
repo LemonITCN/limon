@@ -11,7 +11,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
 
-import '../chat/message_widgets.dart' show Mascot;
 import '../models/models.dart';
 import '../platform/update_status.dart';
 import '../state/app_state.dart';
@@ -91,12 +90,16 @@ class SettingsHome extends StatefulWidget {
   final Widget Function(SettingsSection section)? sectionBuilder;
   const SettingsHome({super.key, this.initial = SettingsSection.account, this.sectionBuilder});
 
+  /// 用户正在看的栏目（手机上进了哪个二级页、宽屏点了哪一栏）。
+  /// 窗口在手机宽度与宽屏之间切换时，新布局按它打开同一个栏目。
+  static SettingsSection? openSection;
+
   @override
   State<SettingsHome> createState() => _SettingsHomeState();
 }
 
 class _SettingsHomeState extends State<SettingsHome> {
-  late SettingsSection _section = widget.initial;
+  late SettingsSection _section = SettingsHome.openSection ?? widget.initial;
 
   @override
   void initState() {
@@ -120,7 +123,7 @@ class _SettingsHomeState extends State<SettingsHome> {
               LTopBar(titleText: '设置', leftInset: shell.mainLeftInset, leading: shell.leading(context)),
               Expanded(
                 child: ListView(padding: const EdgeInsets.fromLTRB(8, 4, 8, 12), children: [
-                  for (final s in SettingsSection.values) _SectionRow(section: s, selected: s == _section, onTap: () => setState(() => _section = s)),
+                  for (final s in SettingsSection.values) _SectionRow(section: s, selected: s == _section, onTap: () => setState(() => _section = SettingsHome.openSection = s)),
                 ]),
               ),
             ]),
@@ -183,13 +186,47 @@ class _SectionRow extends StatelessWidget {
 }
 
 /// 手机：顶部账号卡片 + 分组入口，每个入口进二级页（同 LemonGalaxy 设置首页）
-class _PhoneSettings extends StatelessWidget {
+class _SectionRoute extends MaterialPageRoute<void> {
+  final bool instant;
+  _SectionRoute({required super.builder, this.instant = false});
+
+  @override
+  Duration get transitionDuration => instant ? Duration.zero : super.transitionDuration;
+}
+
+class _PhoneSettings extends StatefulWidget {
   const _PhoneSettings();
+
+  @override
+  State<_PhoneSettings> createState() => _PhoneSettingsState();
+}
+
+class _PhoneSettingsState extends State<_PhoneSettings> {
+  @override
+  void initState() {
+    super.initState();
+    // 从宽屏切过来时正停在设置的某一栏：直接打开那一栏
+    final s = SettingsHome.openSection;
+    if (s != null && Scope.read<AppState>(context).destination == Destination.settings) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _open(s, instant: true);
+      });
+    }
+  }
+
+  void _open(SettingsSection s, {bool instant = false}) {
+    SettingsHome.openSection = s;
+    final nav = Navigator.of(context);
+    nav.push(_SectionRoute(builder: (ctx) => Material(color: ctx.lc.bg, child: _SettingsHomeState.sectionPage(s)), instant: instant)).then((_) {
+      // 手机外壳因为拉宽被拆掉时不清：宽屏要接着显示这一栏
+      if (mounted && SettingsHome.openSection == s) SettingsHome.openSection = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final app = Scope.of<AppState>(context);
-    void open(SettingsSection s) => pushSub(context, (_) => _SettingsHomeState.sectionPage(s));
+    void open(SettingsSection s) => _open(s);
     final online = app.workers.where((w) => w.online).length;
     final upd = SettingsHooks.updateStatus;
     return SubPage(title: '设置', children: [
@@ -232,6 +269,15 @@ class _PhoneSettings extends StatelessWidget {
                 ),
               ),
       ]),
+      // 页底的柠檬宝宝与版本号
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Column(children: [
+          const Opacity(opacity: 0.85, child: Mascot(size: 36)),
+          const SizedBox(height: 6),
+          Text('Limon ${app.appVersion}', style: TextStyle(fontSize: context.lc.small, color: context.lc.text2)),
+        ]),
+      ),
     ]);
   }
 }

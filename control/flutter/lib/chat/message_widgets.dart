@@ -44,14 +44,6 @@ class TurnHead extends StatelessWidget {
   }
 }
 
-/// 柠檬宝宝
-class Mascot extends StatelessWidget {
-  final double size;
-  const Mascot({super.key, this.size = 24});
-
-  @override
-  Widget build(BuildContext context) => Image.asset('assets/brand/limon-mascot.png', width: size, height: size, filterQuality: FilterQuality.medium);
-}
 
 /// 「思考中」三个跳动的点
 class ThinkingDots extends StatefulWidget {

@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../chat/message_widgets.dart' show Mascot;
 import '../core/client.dart';
 import '../core/diagnose.dart';
 import '../core/server_addr.dart';

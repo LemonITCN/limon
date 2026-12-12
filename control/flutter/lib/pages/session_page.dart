@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../chat/composer.dart';
 import '../chat/message_list.dart';
-import '../chat/message_widgets.dart' show Mascot;
 import '../platform/attach_input.dart' show AttachmentDropTarget;
 import '../platform/browser/browser_view.dart' show BrowserAiTip, BrowserSidePanel, BrowserTopButton;
 import '../state/app_state.dart';
@@ -191,7 +190,7 @@ class NewSessionView extends StatelessWidget {
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   AgentPickerRow(ctl: ctl),
                   if (Scope.of<AppState>(context).agents.isNotEmpty) const SizedBox(height: 18),
-                  const Mascot(size: 80),
+                  const Mascot(size: 80, float: true),
                   const SizedBox(height: 14),
                   Text(greeting ?? (withWorker ? '让 Worker 帮你做点什么' : '有什么可以帮你？'), textAlign: TextAlign.center, style: TextStyle(fontSize: c.title + 2, fontWeight: FontWeight.w600, color: c.text)),
                   const SizedBox(height: 22),

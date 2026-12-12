@@ -14,7 +14,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../chat/message_text.dart' show MessageText;
-import '../chat/message_widgets.dart' show Mascot;
 import '../core/client.dart';
 import '../pages/settings_page.dart' show SettingsHooks;
 import '../state/app_state.dart';

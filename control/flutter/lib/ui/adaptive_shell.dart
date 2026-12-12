@@ -10,6 +10,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import '../pages/notifications_page.dart' show NotificationListView;
+import '../pages/workers_page.dart' show WorkerListView;
 import '../pages/other_pages.dart';
 import '../pages/scan_login.dart' show openScanner;
 import '../pages/settings_page.dart' show SettingsHooks;
@@ -18,6 +19,7 @@ import '../pages/session_page.dart';
 import '../platform/ohos.dart' show isMobileOs;
 import '../platform/window.dart';
 import '../state/app_state.dart';
+import '../state/session_controller.dart' show SessionController;
 import '../state/scope.dart';
 import 'widgets.dart';
 
@@ -74,7 +76,7 @@ void openSessionUi(BuildContext context, String key) {
   final app = Scope.read<AppState>(context);
   if (MediaQuery.sizeOf(context).width < 600) {
     app.destination = Destination.chat;
-    Navigator.of(context, rootNavigator: true).push(phoneRoute((_) => SessionPage(sessionKey: key)));
+    Navigator.of(context, rootNavigator: true).push(phoneRoute((_) => SessionPage(sessionKey: key), session: key));
   } else if (key.startsWith('new:')) {
     app.currentKey = key;
     app.go(Destination.chat);
@@ -93,18 +95,107 @@ void newSessionUi(BuildContext context) {
   }
 }
 
-PageRoute<T> phoneRoute<T>(WidgetBuilder builder) => MaterialPageRoute<T>(builder: (ctx) => Material(color: ctx.lc.bg, child: SafeArea(top: false, child: builder(ctx))));
+/// 手机布局里盖在外壳上面的整页（会话、通知、浏览器……）。
+/// 窗口从手机宽度拉宽时这些页都要收掉，换成宽屏主区里对应的内容（[session] / [dest]），
+/// 否则整页留在最上面：顶栏左侧按「宽屏、侧边栏收起」画出展开按钮，却没有侧边栏可展开。
+PageRoute<T> phoneRoute<T>(WidgetBuilder builder, {String? session, Destination? dest, bool instant = false}) =>
+    PhoneRoute<T>(builder: (ctx) => Material(color: ctx.lc.bg, child: SafeArea(top: false, child: builder(ctx))), session: session, dest: dest, instant: instant);
 
-class AdaptiveShell extends StatelessWidget {
+class PhoneRoute<T> extends MaterialPageRoute<T> {
+  /// 这一页是哪个会话（会话页）
+  final String? session;
+
+  /// 这一页在宽屏对应侧边栏的哪一项（通知、Worker）
+  final Destination? dest;
+
+  /// 布局切换时补开的页：不要进场动画
+  final bool instant;
+
+  PhoneRoute({required super.builder, this.session, this.dest, this.instant = false});
+
+  /// 当前还在导航栈里的整页，按打开先后
+  static final active = <PhoneRoute>[];
+
+  @override
+  Duration get transitionDuration => instant ? Duration.zero : super.transitionDuration;
+
+  @override
+  void install() {
+    super.install();
+    active.add(this);
+  }
+
+  @override
+  void dispose() {
+    active.remove(this);
+    super.dispose();
+  }
+}
+
+class AdaptiveShell extends StatefulWidget {
   const AdaptiveShell({super.key});
+
+  @override
+  State<AdaptiveShell> createState() => _AdaptiveShellState();
+}
+
+class _AdaptiveShellState extends State<AdaptiveShell> {
+  bool? _phone;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, cons) {
       final w = cons.maxWidth;
-      if (w < 600) return _PhoneShell(width: w);
+      final phone = w < 600;
+      if (_phone != null && _phone != phone) {
+        // 拖动窗口、平板转屏、折叠屏展开时：把正在看的东西带到新布局里
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) phone ? _toPhone() : _toWide();
+        });
+      }
+      _phone = phone;
+      if (phone) return _PhoneShell(width: w);
       return _WideShell(width: w);
     });
+  }
+
+  /// 手机 → 宽屏：收掉盖在上面的整页，主区显示最上面那一页对应的内容
+  void _toWide() {
+    final app = Scope.read<AppState>(context);
+    final routes = PhoneRoute.active.where((r) => r.isActive).toList();
+    final top = routes.reversed.where((r) => r.session != null || r.dest != null).firstOrNull;
+    if (top?.session != null) {
+      app.currentKey = top!.session;
+      app.go(Destination.chat);
+    } else if (top?.dest != null) {
+      app.go(top!.dest!);
+    } else if (app.destination == Destination.chat) {
+      // 手机上停在会话列表：宽屏主区开新会话，而不是上回宽屏时看的那个
+      app.currentKey = null;
+      app.go(Destination.chat);
+    }
+    for (final r in routes.reversed) {
+      if (r.isActive) r.navigator?.removeRoute(r);
+    }
+  }
+
+  /// 新会话已经打了字或发过消息才算在看
+  static bool _hasContent(SessionController c) => !c.isNew || c.messages.isNotEmpty || c.input.text.isNotEmpty;
+
+  /// 宽屏 → 手机：主区在看的会话、通知、Worker 以整页打开，返回回到对应标签
+  void _toPhone() {
+    final app = Scope.read<AppState>(context);
+    final nav = Navigator.of(context, rootNavigator: true);
+    final key = app.currentKey;
+    switch (app.destination) {
+      case Destination.chat when key != null && (!key.startsWith('new:') || _hasContent(app.controller(key))):
+        nav.push(phoneRoute((_) => SessionPage(sessionKey: key), session: key, instant: true));
+      case Destination.notifications:
+        nav.push(phoneRoute((_) => const NotificationListView(), dest: Destination.notifications, instant: true));
+      case Destination.workers:
+        nav.push(phoneRoute((_) => const WorkerListView(), dest: Destination.workers, instant: true));
+      default:
+    }
   }
 }
 
@@ -198,13 +289,17 @@ class _ChatTab extends StatelessWidget {
     final app = Scope.of<AppState>(context);
     return Column(children: [
       LTopBar(
-        titleText: '对话',
+        title: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Mascot(size: 26),
+          const SizedBox(width: 8),
+          Text('对话', style: TextStyle(fontSize: context.lc.title, fontWeight: FontWeight.w600, color: context.lc.text)),
+        ]),
         actions: [
           Stack(clipBehavior: Clip.none, children: [
             LIconButton(
               LIcons.bell,
               tooltip: '通知',
-              onPressed: () => Navigator.of(context, rootNavigator: true).push(phoneRoute((_) => const NotificationListView())),
+              onPressed: () => Navigator.of(context, rootNavigator: true).push(phoneRoute((_) => const NotificationListView(), dest: Destination.notifications)),
             ),
             if (app.unread > 0) Positioned(right: 2, top: 2, child: IgnorePointer(child: Badge0(app.unread))),
           ]),
@@ -364,15 +459,19 @@ class Sidebar extends StatelessWidget {
       onNavigate?.call();
     }
 
+    // 平板、手机横屏：系统状态栏与底部手势条盖在窗口上，侧边栏要让开
+    final pad = MediaQuery.paddingOf(context);
     return Material(
       color: c.sidebar,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         WindowDragArea(
           child: Container(
-            height: 52,
-            padding: EdgeInsets.only(left: mac ? LimonWindow.macTrafficLightsWidth : 14, right: 8),
+            height: 52 + pad.top,
+            padding: EdgeInsets.only(left: mac ? LimonWindow.macTrafficLightsWidth : 14 + pad.left, right: 8, top: pad.top),
             child: Row(children: [
-              if (!mac) Text('Limon', style: TextStyle(fontSize: c.body + 1, fontWeight: FontWeight.w700, color: c.text)),
+              const Mascot(size: 22),
+              const SizedBox(width: 6),
+              Text('Limon', style: TextStyle(fontSize: c.body + 1, fontWeight: FontWeight.w700, color: c.text)),
               const Spacer(),
               LIconButton(LIcons.sidebar, tooltip: '收起侧边栏', onPressed: onToggle),
             ]),
@@ -403,7 +502,7 @@ class Sidebar extends StatelessWidget {
         ),
         Divider(height: 1, color: c.divider),
         Padding(
-          padding: const EdgeInsets.all(8),
+          padding: EdgeInsets.fromLTRB(8 + pad.left, 8, 8, 8 + pad.bottom),
           child: Column(children: [
             _NavRow(icon: LIcons.worker, label: 'Worker', selected: app.destination == Destination.workers, onTap: () => nav(Destination.workers)),
             _NavRow(icon: LIcons.task, label: '定时任务', selected: app.destination == Destination.tasks, onTap: () => nav(Destination.tasks)),

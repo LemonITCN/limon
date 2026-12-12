@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../icons.dart';
 import '../theme.dart';
+import 'mascot.dart';
 import 'buttons.dart';
 
 /// 转圈
@@ -61,7 +62,24 @@ class EmptyView extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 36, color: c.text2.withValues(alpha: 0.6)),
+          // 柠檬宝宝 + 右下角栏目图标
+          SizedBox(
+            width: 76,
+            height: 70,
+            child: Stack(children: [
+              const Positioned(left: 0, top: 0, child: Mascot(size: 64, float: true)),
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(color: c.bg2, shape: BoxShape.circle, border: Border.all(color: c.divider)),
+                  child: Icon(icon, size: 14, color: c.text2),
+                ),
+              ),
+            ]),
+          ),
           const SizedBox(height: 12),
           Text(title, textAlign: TextAlign.center, style: TextStyle(color: c.text2, fontSize: c.body)),
           if (subtitle != null) ...[const SizedBox(height: 4), Text(subtitle!, textAlign: TextAlign.center, style: TextStyle(color: c.text2, fontSize: c.small))],

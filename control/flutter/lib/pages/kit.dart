@@ -10,7 +10,6 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../chat/message_widgets.dart' show Mascot;
 import '../core/client.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';

@@ -97,11 +97,12 @@ SessionController _chat(AppState s) {
   return c;
 }
 
-Future<void> _shot(WidgetTester t, {required Widget app, required Size size, required String name}) async {
+Future<void> _shot(WidgetTester t, {required Widget app, required Size size, required String name, Future<void> Function(WidgetTester t)? before, bool animate = false}) async {
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
-  await t.pumpWidget(TickerMode(enabled: false, child: app));
+  await t.pumpWidget(TickerMode(enabled: animate, child: app));
+  if (before != null) await before(t);
   // 图片（柠檬宝宝）要在真实异步里解码
   await t.runAsync(() async {
     for (final e in find.byType(Image).evaluate()) {
@@ -163,6 +164,19 @@ void main() {
       final s = _state();
       final k = s.newKey();
       await _shot(t, app: _app(s, desktop: false, dark: dark, home: _PhoneSession(s, key0: k)), size: phone, name: 'new_session_phone_$mode');
+    });
+
+    testWidgets('平板竖屏 侧边栏浮层 有状态栏 $mode', (t) async {
+      // 安卓平板：状态栏 32、底部手势条 20 盖在窗口上，侧边栏顶部与底部都要让开
+      t.view.padding = const FakeViewPadding(top: 32, bottom: 20);
+      final s = _state();
+      _chat(s);
+      await _shot(t, app: _app(s, desktop: false, dark: dark), size: const Size(820, 1180), name: 'tablet_sidebar_$mode', animate: true, before: (t) async {
+        await t.tap(find.byTooltip('显示侧边栏'));
+        for (var i = 0; i < 20; i++) {
+          await t.pump(const Duration(milliseconds: 30));
+        }
+      });
     });
 
     testWidgets('新会话 桌面 $mode', (t) async {
