@@ -338,7 +338,7 @@ async fn follow_update(dir: &std::path::Path, check: bool, before: Option<serde_
     let old = before.as_ref().and_then(|v| v["version"].as_str()).unwrap_or(limon_proto::version()).to_string();
     let t0 = before.as_ref().and_then(|v| v["update"]["checked_at"].as_i64()).unwrap_or(0);
     match Config::load(dir).map(|c| c.server) {
-        Some(s) if !s.is_empty() => eprintln!("正在检查新版本（经服务器 {}）…", s.split('#').next().unwrap_or(&s)),
+        Some(s) if !s.is_empty() => eprintln!("正在检查新版本（服务器 {}、官网、GitHub）…", s.split('#').next().unwrap_or(&s)),
         _ => eprintln!("正在检查新版本…"),
     }
     let start = Instant::now();
@@ -386,8 +386,9 @@ async fn follow_update(dir: &std::path::Path, check: bool, before: Option<serde_
         match state {
             "checking" => {}
             "downloading" => {
-                if !shown_found && !latest.is_empty() {
-                    eprintln!("发现新版本 {latest}，从服务器下载");
+                if !shown_found && !latest.is_empty() && !u["source"].as_str().unwrap_or("").is_empty() {
+                    let from = if u["source"].as_str() == Some("server") { "服务器" } else { "官网（不行再换 GitHub）" };
+                    eprintln!("发现新版本 {latest}，从{from}下载");
                     shown_found = true;
                 }
                 let (done, total) = (u["done"].as_u64().unwrap_or(0), u["total"].as_u64().unwrap_or(0));

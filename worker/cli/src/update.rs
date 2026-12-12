@@ -93,6 +93,8 @@ pub struct UpdateStatus {
     pub checked_at: i64,
     /// 正在下载的文件与进度（字节；命令行 self-update 显示进度条）
     pub file: String,
+    /// 从哪下载：server（服务器镜像）/ portal（官网，失败自动换 GitHub）
+    pub source: String,
     pub done: u64,
     pub total: u64,
 }
@@ -184,57 +186,28 @@ pub async fn run(sh: Arc<Shared>) {
     }
 }
 
-/// 查新版本，有就下载验签放好；已经准备好同一版本就不重复下。
-async fn prepare(sh: &Shared, k: &Kind, have: Option<&Staged>) -> Result<Option<Staged>> {
-    if *k == Kind::Managed {
-        bail!("这份 worker 由包管理器管理，请用它升级");
-    }
-    set(sh, |u| {
-        u.state = "checking".into();
-        u.error.clear();
-    });
-    let c = sh.config().ok_or_else(|| anyhow!("还没有加入服务器"))?;
-    let addr = ServerAddr::parse(&c.server)?;
-    let http = addr.http_client(Some(Duration::from_secs(3600)))?;
-    let base = addr.base_url();
-    let hdr = auth_header(sh)?;
-    let latest: limon_proto::api::UpdateLatest = http.get(format!("{base}/api/update/latest?component=worker")).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.json().await?;
-    set(sh, |u| u.checked_at = now_ms());
-    let version = match latest.version {
-        Some(v) if limon_update::newer(&v) => v,
-        _ => {
-            set(sh, |u| {
-                u.state.clear();
-                u.latest = None;
-            });
-            return Ok(None);
-        }
-    };
-    if let Some(s) = have.filter(|s| s.version == version && s.path.exists()) {
-        set(sh, |u| u.state = "ready".into());
-        return Ok(Some(s.clone()));
-    }
-    set(sh, |u| {
-        u.state = "downloading".into();
-        u.latest = Some(version.clone());
-        u.notes = latest.notes.clone();
-        u.install_requested = false;
-        u.file.clear();
-        u.done = 0;
-        u.total = 0;
-    });
-    // 验签名清单（经服务器转来，但签名私钥不在服务器上）
-    let sums = http.get(format!("{base}{}", latest.sums_url)).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.text().await?;
-    let sig = http.get(format!("{base}{}", latest.sig_url)).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.text().await?;
-    limon_crypto::verify_release(&limon_update::public_key(Component::Worker), sums.as_bytes(), &sig).map_err(|_| anyhow!("发布签名不对，拒绝升级"))?;
-    let map: std::collections::HashMap<String, String> = limon_crypto::parse_sums(&sums).into_iter().map(|(h, n)| (n, h)).collect();
+/// 服务器镜像里查到的版本。
+struct FromServer {
+    http: reqwest::Client,
+    base: String,
+    hdr: (String, String),
+    latest: limon_proto::api::UpdateLatest,
+}
+
+/// 官网、GitHub 的公开发布地址（和 limon-server 默认一样；LIMON_UPDATE_PORTAL 可改官网地址或设 off 不查官网）。
+fn public_sources() -> limon_update::Sources {
+    limon_update::Sources::new("LemonITCN/limon", limon_update::DEFAULT_PORTAL)
+}
+
+/// 从签名清单里挑这台电脑这种安装形式要的文件。
+fn pick_name(k: &Kind, map: &std::collections::HashMap<String, String>, version: &str) -> Result<String> {
     let os = limon_proto::release::current_os();
     let arch = limon_proto::release::current_arch();
-    let name = match k {
+    match k {
         Kind::Cli => {
             let ext: &[&str] = if cfg!(windows) { &["zip"] } else { &["tar.gz"] };
             let variant = if cfg!(feature = "gui") { "" } else { "_headless" };
-            limon_update::pick(map.keys(), Component::Worker, &version, os, arch, ext, variant)
+            limon_update::pick(map.keys(), Component::Worker, version, os, arch, ext, variant)
         }
         _ => {
             let (want_os, ext) = match k {
@@ -251,7 +224,17 @@ async fn prepare(sh: &Shared, k: &Kind, have: Option<&Staged>) -> Result<Option<
                 .cloned()
         }
     }
-    .ok_or_else(|| anyhow!("发布里没有这台电脑（{os} {arch}）的 Limon Worker 安装包"))?;
+    .ok_or_else(|| anyhow!("发布里没有这台电脑（{os} {arch}）的 Limon Worker 安装包"))
+}
+
+/// 经服务器镜像下载（服务器转来的签名清单同样要验 worker 发布签名，私钥不在服务器上）。
+async fn download_via_server(sh: &Shared, k: &Kind, s: &FromServer, version: &str, archive_dir: &Path) -> Result<PathBuf> {
+    let (http, base, hdr, latest) = (&s.http, &s.base, &s.hdr, &s.latest);
+    let sums = http.get(format!("{base}{}", latest.sums_url)).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.text().await?;
+    let sig = http.get(format!("{base}{}", latest.sig_url)).header(&hdr.0, &hdr.1).send().await?.error_for_status()?.text().await?;
+    limon_crypto::verify_release(&limon_update::public_key(Component::Worker), sums.as_bytes(), &sig).map_err(|_| anyhow!("发布签名不对，拒绝升级"))?;
+    let map: std::collections::HashMap<String, String> = limon_crypto::parse_sums(&sums).into_iter().map(|(h, n)| (n, h)).collect();
+    let name = pick_name(k, &map, version)?;
     let file = latest.files.iter().find(|f| f.name == name).ok_or_else(|| {
         if name.starts_with("Limon-Worker-App-") {
             anyhow!("服务器没有镜像有头版安装包 {name}（服务器需要升级到支持有头版升级的版本）")
@@ -259,6 +242,118 @@ async fn prepare(sh: &Shared, k: &Kind, have: Option<&Staged>) -> Result<Option<
             anyhow!("服务器没有镜像 {name}")
         }
     })?;
+    let archive = archive_dir.join(&name);
+    if !archive.exists() {
+        set(sh, |u| {
+            u.file = name.clone();
+            u.source = "server".into();
+        });
+        limon_update::download(http, &format!("{base}{}", file.url), &archive, &map[&name], &[hdr.clone()], |done, total| {
+            set(sh, |u| {
+                u.done = done;
+                u.total = total;
+            })
+        })
+        .await?;
+    }
+    Ok(archive)
+}
+
+/// 从官网下载（官网文件失败时自动换 GitHub 同一标签下的同名文件）。
+async fn download_public(sh: &Shared, k: &Kind, http: &reqwest::Client, rel: &limon_update::Release, archive_dir: &Path) -> Result<PathBuf> {
+    let sums = rel.asset("SHA256SUMS.txt").ok_or_else(|| anyhow!("发布里没有 SHA256SUMS.txt"))?;
+    let sig = rel.asset(&limon_update::sig_name(Component::Worker)).ok_or_else(|| anyhow!("发布里没有 worker 签名"))?;
+    let (_, _, map) = limon_update::verified_sums(http, sums, sig, Component::Worker).await?;
+    let name = pick_name(k, &map, &rel.version)?;
+    let asset = rel.asset(&name).ok_or_else(|| anyhow!("发布里缺少 {name}"))?;
+    let archive = archive_dir.join(&name);
+    if !archive.exists() {
+        set(sh, |u| {
+            u.file = name.clone();
+            u.source = "portal".into();
+        });
+        limon_update::download_asset(http, asset, &archive, &map[&name], |done, total| {
+            set(sh, |u| {
+                u.done = done;
+                u.total = total;
+            })
+        })
+        .await?;
+    }
+    Ok(archive)
+}
+
+/// 查新版本，有就下载验签放好；已经准备好同一版本就不重复下。
+///
+/// 服务器镜像、官网、GitHub 三处都查，取最新的版本；同一版本多处都有时按服务器 → 官网 → GitHub 的顺序下载，
+/// 前一处下载失败换下一处（docs/worker-update.md）。服务器连不上外网时只靠它的镜像也能升级。
+async fn prepare(sh: &Shared, k: &Kind, have: Option<&Staged>) -> Result<Option<Staged>> {
+    if *k == Kind::Managed {
+        bail!("这份 worker 由包管理器管理，请用它升级");
+    }
+    set(sh, |u| {
+        u.state = "checking".into();
+        u.error.clear();
+    });
+    let from_server = async {
+        let c = sh.config().ok_or_else(|| anyhow!("还没有加入服务器"))?;
+        let addr = ServerAddr::parse(&c.server)?;
+        let http = addr.http_client(Some(Duration::from_secs(3600)))?;
+        let base = addr.base_url();
+        let hdr = auth_header(sh)?;
+        let latest: limon_proto::api::UpdateLatest = http.get(format!("{base}/api/update/latest?component=worker")).header(&hdr.0, &hdr.1).timeout(Duration::from_secs(30)).send().await?.error_for_status()?.json().await?;
+        anyhow::Ok(FromServer { http, base, hdr, latest })
+    };
+    let pub_http = reqwest::Client::builder().user_agent(format!("Limon/{}", limon_proto::version())).connect_timeout(Duration::from_secs(15)).build()?;
+    let srcs = public_sources();
+    let from_public = limon_update::latest(&pub_http, &srcs);
+    let (srv, public) = tokio::join!(from_server, from_public);
+    set(sh, |u| u.checked_at = now_ms());
+    if let Err(e) = &srv {
+        tracing::info!("经服务器查新版本失败：{e:#}");
+    }
+    if let Err(e) = &public {
+        tracing::info!("查官网与 GitHub 失败：{e:#}");
+    }
+    let srv_v = srv.as_ref().ok().and_then(|s| s.latest.version.clone());
+    let pub_rel = public.as_ref().ok().cloned().flatten();
+    let pub_v = pub_rel.as_ref().map(|r| r.version.clone());
+    if let (Err(e1), Err(e2)) = (&srv, &public) {
+        bail!("查不到新版本：服务器（{e1:#}），官网与 GitHub（{e2:#}）");
+    }
+    // 取最新的；一样新时服务器优先
+    let version = match (&srv_v, &pub_v) {
+        (Some(a), Some(b)) if limon_proto::release::version_newer(b, a) => b.clone(),
+        (Some(a), _) => a.clone(),
+        (None, Some(b)) => b.clone(),
+        (None, None) => String::new(),
+    };
+    if version.is_empty() || !limon_update::newer(&version) {
+        set(sh, |u| {
+            u.state.clear();
+            u.latest = None;
+        });
+        return Ok(None);
+    }
+    if let Some(s) = have.filter(|s| s.version == version && s.path.exists()) {
+        set(sh, |u| u.state = "ready".into());
+        return Ok(Some(s.clone()));
+    }
+    let notes = match (&srv, &pub_rel) {
+        (Ok(s), _) if srv_v.as_deref() == Some(version.as_str()) => s.latest.notes.clone(),
+        (_, Some(r)) => r.notes.clone(),
+        _ => String::new(),
+    };
+    set(sh, |u| {
+        u.state = "downloading".into();
+        u.latest = Some(version.clone());
+        u.notes = notes;
+        u.install_requested = false;
+        u.file.clear();
+        u.source.clear();
+        u.done = 0;
+        u.total = 0;
+    });
     let tmp: PathBuf = sh.dir.join("update").join(&version);
     // 换版本时清掉别的版本的下载
     if let Ok(rd) = std::fs::read_dir(sh.dir.join("update")) {
@@ -271,17 +366,30 @@ async fn prepare(sh: &Shared, k: &Kind, have: Option<&Staged>) -> Result<Option<
     let x = tmp.join("x");
     let _ = std::fs::remove_dir_all(&x);
     tokio::fs::create_dir_all(&tmp).await?;
-    let archive = tmp.join(&name);
-    if !archive.exists() {
-        set(sh, |u| u.file = name.clone());
-        limon_update::download(&http, &format!("{base}{}", file.url), &archive, &map[&name], &[hdr.clone()], |done, total| {
-            set(sh, |u| {
-                u.done = done;
-                u.total = total;
-            })
-        })
-        .await?;
+    // 服务器有这一版就先从服务器下，失败再走官网（官网再失败自动换 GitHub）
+    let mut archive: Option<PathBuf> = None;
+    let mut errs: Vec<String> = Vec::new();
+    if let Ok(s) = &srv {
+        if srv_v.as_deref() == Some(version.as_str()) {
+            match download_via_server(sh, k, s, &version, &tmp).await {
+                Ok(a) => archive = Some(a),
+                Err(e) => {
+                    tracing::info!("经服务器下载 {version} 失败，改从官网下：{e:#}");
+                    errs.push(format!("服务器：{e:#}"));
+                }
+            }
+        }
     }
+    if archive.is_none() {
+        match pub_rel.as_ref().filter(|r| r.version == version) {
+            Some(r) => match download_public(sh, k, &pub_http, r, &tmp).await {
+                Ok(a) => archive = Some(a),
+                Err(e) => errs.push(format!("官网与 GitHub：{e:#}")),
+            },
+            None => errs.push("官网与 GitHub 上没有这一版".into()),
+        }
+    }
+    let archive = archive.ok_or_else(|| anyhow!("下载 {version} 失败：{}", errs.join("；")))?;
     let bin = if cfg!(windows) { "limon-worker.exe" } else { "limon-worker" };
     let path = match k {
         Kind::Cli => {
@@ -539,6 +647,20 @@ pub async fn check_and_apply(sh: &Shared) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 真去官网 / GitHub 查最新版并挑出本机要的文件（要联网，cargo test -- --ignored）。
+    #[tokio::test]
+    #[ignore]
+    async fn public_release_has_this_platform() {
+        let http = reqwest::Client::new();
+        let rel = limon_update::latest(&http, &public_sources()).await.unwrap().unwrap();
+        let sums = rel.asset("SHA256SUMS.txt").unwrap();
+        let sig = rel.asset(&limon_update::sig_name(Component::Worker)).unwrap();
+        let (_, _, map) = limon_update::verified_sums(&http, sums, sig, Component::Worker).await.unwrap();
+        let name = pick_name(&Kind::Cli, &map, &rel.version).unwrap();
+        assert!(rel.asset(&name).is_some(), "{name}");
+        println!("{} {} {}", rel.version, rel.source, rel.asset(&name).unwrap().url);
+    }
 
     #[test]
     fn kinds() {

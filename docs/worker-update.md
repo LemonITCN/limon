@@ -51,3 +51,9 @@
   - 按钮「立即升级」（`ready` 时可点）。
 - `installing`：「正在升级…」。`failed`：显示「检查更新失败：<error>」或「升级失败：<error>」。
 - 开关行「自动升级」，说明「空闲超过 1 分钟时自动换上新版本」（放 i 图标说明，不堆小字），默认打开。
+
+## 从哪取新版本
+
+- 服务器镜像（`/api/update/latest?component=worker`）、官网（`product.lemonit.cn/limon/releases/`，环境变量 `LIMON_UPDATE_PORTAL` 可改或设 off）、GitHub 三处同时查，取最新的版本。
+- 下载顺序：服务器有这一版先从服务器下；失败或服务器还没同步到，就从官网下，官网文件不行自动换 GitHub 同一标签下的同名文件。
+- 不管从哪下，都要验 worker 发布签名（公钥编在程序里）。服务器连不上外网、worker 也连不上时，只靠服务器镜像照样能升级。
