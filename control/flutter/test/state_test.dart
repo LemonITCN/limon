@@ -86,6 +86,21 @@ void main() {
     c.dispose();
   });
 
+  test('插话与排队：落库前单独标出，落库后进消息流；停止时去掉', () {
+    final app = AppState(storage: MemoryStorage());
+    final c = SessionController(app, sessionId: 's1');
+    c.handle(const RunStarted('r1'));
+    c.upsertMessage(Message.fromJson({'id': 'q1', 'role': 'user', 'text': '换成 B 方案', 'queued': true, 'steer': true}));
+    c.upsertMessage(Message.fromJson({'id': 'q2', 'role': 'user', 'text': '做完再帮我看看日志', 'queued': true}));
+    expect(c.messages.where((m) => m.queued).map((m) => (m.id, m.steer)), [('q1', true), ('q2', false)]);
+    // 服务器把插话放进对话：同 id 再推一次，有 seq、不再 queued
+    c.handle(MessageEvent(Message.fromJson({'id': 'q1', 'seq': 5, 'role': 'user', 'text': '换成 B 方案'})));
+    expect(c.messages.firstWhere((m) => m.id == 'q1').queued, isFalse);
+    c.handle(const RunFinished('r1', 'cancelled', ''));
+    expect(c.messages.map((m) => m.id), ['q1'], reason: '停止后排队的去掉，已进对话的留着');
+    c.dispose();
+  });
+
   test('事件分发：会话更新与删除、worker 上线、未读', () {
     final app = AppState(storage: MemoryStorage());
     app.handleEvent({'type': 'hello', 'unread': 2});

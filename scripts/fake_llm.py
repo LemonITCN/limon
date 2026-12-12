@@ -9,6 +9,7 @@
       用户消息里含「写文件 <路径>」时改为调用 write_file
       用户消息里含「画」时改为调用 generate_image
     * 最后一条是工具结果            → 把结果第一行带输出的内容复述出来
+    * 用户消息含「插话测试」          → 等 3 秒再回答（e2e_steer.py 趁这时插话 / 排队）
 - POST /images/generations        返回一张 1x1 的 PNG
 """
 import base64, json, re, sys
@@ -158,6 +159,15 @@ class H(BaseHTTPRequestHandler):
         if isinstance(content, list):
             content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
         content = content or ""
+        # 插话与排队（scripts/e2e_steer.py）：第一条慢慢回答，留出插话的时间
+        if "插话测试" in content:
+            import time
+            time.sleep(3)
+            return sse(self, text_chunks("原来的回答"))
+        if content.startswith("改主意") or "[用户在你工作过程中插话" in content:
+            return sse(self, text_chunks("收到插话：" + content.splitlines()[-1]))
+        if content.startswith("排队"):
+            return sse(self, text_chunks("收到排队：" + content))
         # 思考等级：把请求里的推理参数原样报回去
         if "思考等级" in content:
             return sse(self, text_chunks("EFFORT:" + json.dumps({k: req[k] for k in ("reasoning_effort", "reasoning", "thinking") if k in req}, sort_keys=True)))

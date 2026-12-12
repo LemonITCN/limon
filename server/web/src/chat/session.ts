@@ -414,6 +414,11 @@ export function createSessionCtl() {
       case 'run_finished':
         runEventSeen = true
         s.busy = false
+        if (e.status === 'cancelled') {
+          // 停止时服务器清掉了插话与排队
+          all = all.filter((m) => !m.queued)
+          s.queued = 0
+        }
         bridge.call('event', e)
         bridge.call('setBusy', false)
         break
@@ -437,7 +442,8 @@ export function createSessionCtl() {
     return m ? { provider_id: m.provider_id, model_id: m.model_id } : null
   }
 
-  async function send(): Promise<boolean> {
+  /** 发送。AI 正在工作时默认插话（这一轮下一步就读到），queue 为 true 时排队到这一轮结束后再发 */
+  async function send(queue = false): Promise<boolean> {
     if (!canSend.value) return false
     const text = s.text
     const ids = s.files.filter((f) => f.state === 'done' && f.att).map((f) => f.att!.id)
@@ -447,7 +453,7 @@ export function createSessionCtl() {
     s.text = ''
     s.files = []
     s.refs = []
-    const ok = await sendRaw(text, ids, refs, deliver)
+    const ok = await sendRaw(text, ids, refs, deliver, s.busy ? (queue ? 'queue' : 'steer') : undefined)
     if (!ok && !s.text) {
       s.text = text
       s.files = files
@@ -468,7 +474,7 @@ export function createSessionCtl() {
   /** 渲染器里点了「查看这次执行」等：打开另一个会话 */
   let onOpen: (id: string) => void = () => {}
 
-  async function sendRaw(text: string, ids: string[], refs: api.FileRef[] = [], deliver?: string): Promise<boolean> {
+  async function sendRaw(text: string, ids: string[], refs: api.FileRef[] = [], deliver?: string, mode?: 'steer' | 'queue'): Promise<boolean> {
     s.sending = true
     try {
       if (!s.session) {
@@ -495,15 +501,17 @@ export function createSessionCtl() {
       }
       const sid = s.session.id
       runEventSeen = false
-      const b: { text: string; attachments: string[]; refs?: api.FileRef[]; deliver_worker?: string } = { text, attachments: ids }
+      const b: { text: string; attachments: string[]; refs?: api.FileRef[]; deliver_worker?: string; mode?: 'steer' | 'queue' } = { text, attachments: ids }
+      if (mode) b.mode = mode
       if (refs.length) b.refs = refs
       if (deliver) b.deliver_worker = deliver
       const m = await api.sendMessage(sid, b)
       upsertLocal(m)
       bridge.call('upsertMessage', m)
       s.empty = false
-      if (m.queued) s.queued++
-      else if (!s.busy && !runEventSeen) {
+      if (m.queued) {
+        if (!m.steer) s.queued++
+      } else if (!s.busy && !runEventSeen) {
         // 模型回得快时，这一轮的开始与结束事件可能比发送接口的响应先到：那时已经是最终状态，不能再标成运行中
         s.busy = true
         bridge.call('setBusy', true)

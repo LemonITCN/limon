@@ -537,6 +537,9 @@ pub struct Message {
     pub created_at: i64,
     #[serde(default)]
     pub queued: bool,
+    /// 插话（queued 时）：AI 这一轮还在跑，下一步就读到；否则是排队，这一轮结束后才发
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steer: bool,
     /// 用户消息引用的 worker 上的文件 / 文件夹
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<FileRef>,
@@ -577,6 +580,9 @@ pub struct SendMessage {
     pub deliver_worker: Option<String>,
     #[serde(default)]
     pub model: Option<ModelRef>,
+    /// AI 正在工作时怎么发：steer 插话（下一步就读到）；queue 或不填排队（这一轮结束后再发）
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

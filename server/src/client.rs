@@ -406,7 +406,7 @@ async fn send_message(State(st): State<St>, a: Auth, Path(id): Path<String>, Jso
     for w in refs.iter().map(|r| r.worker_id.clone()).chain(req.deliver_worker.clone()) {
         crate::sessions::add_worker(&st, &s.id, &w).await?;
     }
-    let extra = crate::sessions::Extra { refs, deliver_worker: req.deliver_worker.clone(), ui_answer: None };
+    let extra = crate::sessions::Extra { refs, deliver_worker: req.deliver_worker.clone(), ui_answer: None, steer: req.mode.as_deref() == Some("steer") };
     set_browser_token(&st, &s.id, &a.token_id).await?;
     Ok(Json(crate::sessions::post_user_message_ex(&st, &s, req.text, atts, req.model, extra).await?))
 }
@@ -463,7 +463,7 @@ async fn ui_answer(State(st): State<St>, a: Auth, Path((id, ui_id)): Path<(Strin
     u.answer_text = summary.clone();
     u.answered_at = now_ms();
     crate::sessions::update_message(&st, &m).await?;
-    let extra = crate::sessions::Extra { refs: vec![], deliver_worker: None, ui_answer: Some(UiAnswer { ui_id, value }) };
+    let extra = crate::sessions::Extra { refs: vec![], deliver_worker: None, ui_answer: Some(UiAnswer { ui_id, value }), steer: false };
     set_browser_token(&st, &s.id, &a.token_id).await?;
     Ok(Json(crate::sessions::post_user_message_ex(&st, &s, summary, vec![], None, extra).await?))
 }

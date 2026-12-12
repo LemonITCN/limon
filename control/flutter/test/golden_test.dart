@@ -84,6 +84,7 @@ SessionController _chat(AppState s) {
     ], createdAt: ago(minutes: 7)),
     Message(id: 'm5', seq: 5, role: MsgRole.tool, toolCallId: 'c1', toolName: 'list_dir', ok: true, text: '报价单.pdf\n截图 2026-12-08.png\nDocker.dmg\n会议纪要.docx', createdAt: ago(minutes: 7)),
     Message(id: 'm6', seq: 6, role: MsgRole.tool, toolCallId: 'c2', toolName: 'run_command', ok: true, text: '', createdAt: ago(minutes: 7)),
+    Message(id: 'q1', role: MsgRole.user, text: '安装包先别删，放到「旧版本」里', createdAt: ago(minutes: 1), queued: true, steer: true),
   ];
   c.running['c3'] = StepStatus.running;
   c.live

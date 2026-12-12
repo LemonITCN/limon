@@ -96,10 +96,37 @@ class _ComposerState extends State<Composer> {
     final k = HardwareKeyboard.instance;
     final mod = k.isMetaPressed || k.isControlPressed;
     final sendKey = Scope.read<AppState>(context).sendKey;
-    final shouldSend = sendKey == SendKey.enter ? (!k.isShiftPressed && !mod && !k.isAltPressed) : mod;
-    if (!shouldSend) return KeyEventResult.ignored;
-    ctl.send();
+    if (sendKey == SendKey.enter) {
+      // 回车发送（AI 工作中是插话）；Cmd/Ctrl+回车：AI 工作中排队，空闲时照常发送
+      if (k.isShiftPressed || k.isAltPressed) return KeyEventResult.ignored;
+      ctl.send(queue: mod);
+      return KeyEventResult.handled;
+    }
+    // 设成 Cmd/Ctrl+回车发送：再加 Shift 是排队
+    if (!mod) return KeyEventResult.ignored;
+    ctl.send(queue: k.isShiftPressed);
     return KeyEventResult.handled;
+  }
+
+  String get _modKey => defaultTargetPlatform == TargetPlatform.macOS ? '⌘' : 'Ctrl+';
+
+  /// AI 工作中输入框的提示：电脑说快捷键，手机说点按与长按
+  String _busyHint(BuildContext context) {
+    if (!isDesktopPlatform) return 'AI 工作中：点发送插话，长按发送可排队';
+    final mod = Scope.read<AppState>(context).sendKey == SendKey.enter;
+    return mod ? 'AI 工作中：回车插话，$_modKey回车排队' : 'AI 工作中：$_modKey回车插话，$_modKey⇧回车排队';
+  }
+
+  String _busySendTip(BuildContext context) => isDesktopPlatform ? '插话（右键可选排队）' : '插话（长按可选排队）';
+
+  /// 长按 / 右键发送：选插话还是排队
+  Future<void> _sendMenu(BuildContext bctx) async {
+    final v = await showMenuBelow<String>(bctx, [
+      const LMenuItem('steer', '插话', icon: LIcons.send),
+      const LMenuItem('queue', '完成后再发（排队）', icon: LucideIcons.listEnd),
+    ]);
+    if (v == 'steer') ctl.send();
+    if (v == 'queue') ctl.send(queue: true);
   }
 
   Future<void> _plus(BuildContext bctx) async {
@@ -195,7 +222,7 @@ class _ComposerState extends State<Composer> {
                             isDense: true,
                             border: InputBorder.none,
                             contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: c.desktop ? 9 : 10),
-                            hintText: '给 Limon 发消息',
+                            hintText: ctl.busy ? _busyHint(context) : '给 Limon 发消息',
                             hintStyle: TextStyle(color: c.text2.withValues(alpha: 0.8), fontSize: c.body),
                           ),
                         ),
@@ -228,10 +255,19 @@ class _ComposerState extends State<Composer> {
                       ]),
                     ),
                     if (ctl.queued > 0) Padding(padding: const EdgeInsets.only(right: 8), child: Text('排队中 ${ctl.queued}', style: TextStyle(fontSize: c.small, color: c.text2))),
-                    if (ctl.busy && !ctl.canSend)
-                      _RoundButton(icon: LIcons.stop, tooltip: '停止', filledIcon: true, onTap: ctl.stop)
-                    else
-                      _RoundButton(icon: LIcons.send, tooltip: '发送', onTap: ctl.canSend ? ctl.send : null, loading: ctl.sending),
+                    // AI 工作中：停止一直在；有内容时旁边多一个发送（点 = 插话，长按 / 右键选排队）
+                    if (ctl.busy) _RoundButton(icon: LIcons.stop, tooltip: '停止', filledIcon: true, onTap: ctl.stop),
+                    if (ctl.busy && ctl.canSend) const SizedBox(width: 6),
+                    if (!ctl.busy || ctl.canSend)
+                      Builder(
+                        builder: (bctx) => _RoundButton(
+                          icon: LIcons.send,
+                          tooltip: ctl.busy ? _busySendTip(context) : '发送',
+                          onTap: ctl.canSend ? () => ctl.send() : null,
+                          onMore: ctl.busy && ctl.canSend ? () => _sendMenu(bctx) : null,
+                          loading: ctl.sending,
+                        ),
+                      ),
                   ]),
                 ]),
               ),
@@ -434,7 +470,10 @@ class _RoundButton extends StatelessWidget {
   final VoidCallback? onTap;
   final bool loading;
   final bool filledIcon;
-  const _RoundButton({required this.icon, required this.tooltip, this.onTap, this.loading = false, this.filledIcon = false});
+
+  /// 长按（手机）/ 右键（电脑）
+  final VoidCallback? onMore;
+  const _RoundButton({required this.icon, required this.tooltip, this.onTap, this.loading = false, this.filledIcon = false, this.onMore});
 
   @override
   Widget build(BuildContext context) {
@@ -443,6 +482,8 @@ class _RoundButton extends StatelessWidget {
     final s = c.desktop ? 30.0 : 34.0;
     return Pressable(
       onTap: onTap,
+      onLongPress: onMore,
+      onSecondaryTap: onMore == null ? null : (_) => onMore!(),
       tooltip: tooltip,
       semanticLabel: tooltip,
       builder: (context, hovered, pressed) => Container(

@@ -19,7 +19,7 @@ interface Message {
   id: string; session_id: string; seq: number
   role: 'user' | 'assistant' | 'tool' | 'compaction' | 'notice'
   text: string; reasoning: string; tool_calls: ToolCall[]; tool_call_id: string; tool_name: string
-  worker_id?: string; ok: boolean; attachments: Attachment[]; created_at: number; queued?: boolean
+  worker_id?: string; ok: boolean; attachments: Attachment[]; created_at: number; queued?: boolean; steer?: boolean
   refs?: { worker_id: string; path: string; is_dir: boolean }[]
   delivered?: { attachment_id: string; worker_id: string; path: string; ok: boolean; error: string }[]
   /** show_ui 工具结果上的交互组件（docs/ui-components.md） */
@@ -377,7 +377,7 @@ function blockHtml(b: Block, isLastSteps: boolean): string {
         return `<div class="delivered ${d.ok ? 'ok' : 'fail'}">${icon(d.ok ? 'check' : 'x')}${esc(a ? a.name : '附件')} ${d.ok ? '已存到' : '没有存到'} ${w(d.worker_id)}${d.ok ? `：<span class="ref-p">${esc(d.path)}</span>` : `（${esc(d.error)}）`}</div>`
       }).join('')
       const fromUi = b.m.ui_answer ? fromUiMark() : ''
-      return `<div class="msg user${fromUi ? ' from-ui-msg' : ''}" data-id="${b.m.id}"><div class="bubble">${fromUi}${b.m.text ? `<div class="md">${renderMd(b.m.text)}</div>` : ''}${attachmentsHtml(b.m.attachments, false)}${refs ? `<div class="refs">${refs}</div>` : ''}</div>${dl ? `<div class="dl-list">${dl}</div>` : ''}<div class="meta">${fmtTime(b.m.created_at)}${b.m.queued ? ' · 排队中' : ''}</div></div>`
+      return `<div class="msg user${fromUi ? ' from-ui-msg' : ''}" data-id="${b.m.id}"><div class="bubble">${fromUi}${b.m.text ? `<div class="md">${renderMd(b.m.text)}</div>` : ''}${attachmentsHtml(b.m.attachments, false)}${refs ? `<div class="refs">${refs}</div>` : ''}</div>${dl ? `<div class="dl-list">${dl}</div>` : ''}<div class="meta">${fmtTime(b.m.created_at)}${b.m.queued ? (b.m.steer ? ' · 插话，等 AI 读到' : ' · 排队中，这一轮完成后发送') : ''}</div></div>`
     }
     case 'text': {
       const r = b.m.reasoning ? `<details class="reasoning"><summary>${icon('sparkle')}思考过程</summary><div class="md">${renderMd(b.m.reasoning)}</div></details>` : ''
@@ -441,7 +441,8 @@ function render() {
       $list.innerHTML = ''
       state.tailNeedsHead = true
     } else {
-      const blocks = buildBlocks(state.messages, state.confirms.filter(c => c.resolved))
+      // 还没进对话的插话 / 排队消息画在尾部最下面（AI 正在输出的内容之后）
+      const blocks = buildBlocks(state.messages.filter(m => !m.queued), state.confirms.filter(c => c.resolved))
       const lastSteps = [...blocks].reverse().find(b => b.t === 'steps')
       let needHead = true
       const focus = beforeListRender()
@@ -480,6 +481,7 @@ function renderTail() {
   if (state.error) {
     h += `<div class="error-bar">${icon('alert')}<span>${esc(state.error)}</span><button class="mini" data-act="retry">重试</button></div>`
   }
+  for (const m of state.messages) if (m.queued) h += `<div class="pending">${blockHtml({ t: 'user', m }, false)}</div>`
   // 填写卡片的输入框：重绘后恢复焦点和光标
   const a = document.activeElement as HTMLInputElement | null
   const key = a && $tail.contains(a) ? a.dataset.key : undefined
@@ -889,6 +891,8 @@ const api = {
         state.run = null
         state.running.clear()
         state.confirms = state.confirms.filter(c => c.resolved)
+        // 停止时服务器清掉了插话与排队
+        if (e.status === 'cancelled') state.messages = state.messages.filter(m => !m.queued)
         if (e.status === 'error' && e.error) state.error = e.error
         break
     }

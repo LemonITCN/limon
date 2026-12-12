@@ -338,7 +338,11 @@ class SessionController extends ChangeNotifier {
         running.clear();
         confirms.removeWhere((e) => !e.resolved);
         if (status == 'error' && err.isNotEmpty) error = err;
-        if (status == 'cancelled') queued = 0;
+        if (status == 'cancelled') {
+          // 停止时服务器清掉了插话与排队：本地的也去掉
+          queued = 0;
+          messages.removeWhere((m) => m.queued);
+        }
     }
     notifyListeners();
   }
@@ -353,11 +357,12 @@ class SessionController extends ChangeNotifier {
     return (hasText || hasAtt) && !uploading && !sending;
   }
 
-  Future<void> send() async {
+  /// 发送。AI 正在工作时默认插话（这一轮下一步就读到），[queue] 为 true 时排队到这一轮结束后再发。
+  Future<void> send({bool queue = false}) async {
     if (!canSend) return;
     final t = input.text;
     final ids = [for (final a in attachments) if (a.done != null) a.done!.id];
-    final ok = await _send(t, ids, clear: true);
+    final ok = await _send(t, ids, clear: true, mode: busy ? (queue ? 'queue' : 'steer') : null);
     if (!ok && input.text.isEmpty) input.text = t;
   }
 
@@ -370,7 +375,7 @@ class SessionController extends ChangeNotifier {
     await _send(l.$1, l.$2, clear: false);
   }
 
-  Future<bool> _send(String text, List<String> attachmentIds, {required bool clear}) async {
+  Future<bool> _send(String text, List<String> attachmentIds, {required bool clear, String? mode}) async {
     final c = app.client;
     if (c == null) return false;
     sending = true;
@@ -406,10 +411,10 @@ class SessionController extends ChangeNotifier {
         attachments.clear();
         refs.clear();
       }
-      final m = Message.fromJson(jMap(await c.post('/api/sessions/$sid/messages', {'text': text, 'attachments': attachmentIds, if (sendRefs.isNotEmpty) 'refs': sendRefs})));
+      final m = Message.fromJson(jMap(await c.post('/api/sessions/$sid/messages', {'text': text, 'attachments': attachmentIds, if (sendRefs.isNotEmpty) 'refs': sendRefs, 'mode': ?mode})));
       upsertMessage(m);
       if (m.queued) {
-        queued++;
+        if (!m.steer) queued++;
       } else if (!busy) {
         busy = true;
       }
@@ -432,6 +437,7 @@ class SessionController extends ChangeNotifier {
     try {
       await c.post('/api/sessions/$sid/cancel');
       queued = 0;
+      messages.removeWhere((m) => m.queued);
       notifyListeners();
     } on LimonError catch (e) {
       app.showToast(e.message);

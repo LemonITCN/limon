@@ -177,6 +177,8 @@ export interface Message {
   text: string
   attachments: Attachment[]
   queued?: boolean
+  /** 插话（queued 时）：这一轮下一步就读到；否则排队到这一轮结束 */
+  steer?: boolean
   refs?: FileRef[]
   /** 交互组件（工具结果消息） */
   ui?: UiBlock | null
@@ -416,7 +418,7 @@ export const patchSession = (id: string, b: Partial<Pick<Session, 'title' | 'mod
 export const deleteSession = (id: string) => del('/sessions/' + id)
 export const sessionMcp = (id: string) => get<SessionMcp[]>(`/sessions/${id}/mcp`)
 export const messagesBefore = (id: string, before: number, limit: number) => get<Message[]>(`/sessions/${id}/messages`, { before_seq: before, limit })
-export const sendMessage = (id: string, b: { text: string; attachments: string[]; refs?: FileRef[]; deliver_worker?: string }) => post<Message>(`/sessions/${id}/messages`, b)
+export const sendMessage = (id: string, b: { text: string; attachments: string[]; refs?: FileRef[]; deliver_worker?: string; mode?: 'steer' | 'queue' }) => post<Message>(`/sessions/${id}/messages`, b)
 /** 作答交互组件：返回生成的用户消息（silent：失败原因交给渲染器显示在组件下方） */
 export const answerUi = (sid: string, uiId: string, value: unknown) => post<Message>(`/sessions/${sid}/ui/${encodeURIComponent(uiId)}/answer`, { value }, { silent: true })
 export const cancel = (id: string) => post(`/sessions/${id}/cancel`)

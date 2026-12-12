@@ -96,6 +96,9 @@ class Message {
   final ModelRef? model;
   final int createdAt;
   final bool queued;
+
+  /// 插话（[queued] 时）：这一轮下一步就读到；否则是排队，这一轮结束后才发
+  final bool steer;
   final List<FileRef> refs;
   final List<Delivered> delivered;
   final Json raw;
@@ -116,6 +119,7 @@ class Message {
     this.model,
     this.createdAt = 0,
     this.queued = false,
+    this.steer = false,
     this.refs = const [],
     this.delivered = const [],
     this.raw = const {},
@@ -137,6 +141,7 @@ class Message {
         model: ModelRef.tryParse(j['model']),
         createdAt: jInt(j['created_at']),
         queued: jBool(j['queued']),
+        steer: jBool(j['steer']),
         refs: jList(j['refs'], FileRef.fromJson),
         delivered: jList(j['delivered'], Delivered.fromJson),
         raw: j,

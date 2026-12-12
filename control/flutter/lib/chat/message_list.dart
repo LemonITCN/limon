@@ -111,7 +111,8 @@ class _MessageListState extends State<MessageList> {
     for (final e in ctl.confirms.where((e) => e.resolved)) {
       (anchors[e.anchor] ??= []).add((e.info.id, e));
     }
-    final blocks = buildBlocks<ConfirmEntry>(ctl.messages, anchors: anchors);
+    // 还没进对话的插话 / 排队消息不进消息流，画在尾部最下面（AI 正在输出的内容之后）
+    final blocks = buildBlocks<ConfirmEntry>(ctl.messages.where((m) => !m.queued).toList(), anchors: anchors);
     final lastSteps = blocks.whereType<StepsBlock>().lastOrNull;
     var needHead = true;
     for (final b in blocks) {
@@ -165,6 +166,9 @@ class _Tail extends StatelessWidget {
       children.add(needHead && live.reasoning.isEmpty ? const TurnHead(thinking: true) : const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: ThinkingDots()));
     }
     if (ctl.error.isNotEmpty) children.add(ErrorBar(ctl.error, onRetry: ctl.retry));
+    for (final m in ctl.messages.where((m) => m.queued)) {
+      children.add(SizedBox(width: double.infinity, child: Opacity(opacity: 0.75, child: UserBubble(m, ctl: ctl, key: ValueKey('q:${m.id}')))));
+    }
     if (children.isEmpty) return const SizedBox.shrink();
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
   }

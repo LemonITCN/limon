@@ -92,8 +92,13 @@ async fn to_openai(st: &St, history: &[Message], vision: bool, skills: &[crate::
                 out.push(json!({"role": "assistant", "content": "好的，我了解之前的情况了。"}));
             }
             MsgRole::User => {
+                // 紧跟在工具结果后面的用户消息是这一轮里的插话（docs/spec.md 插话与排队）
+                let interject = out.last().and_then(|v| v.get("role")).and_then(|r| r.as_str()) == Some("tool");
                 flush(&mut out, &mut pending_images, &mut open_calls);
                 let mut text = m.text.clone();
+                if interject {
+                    text = format!("[用户在你工作过程中插话。先看这条，再决定是调整做法、回答问题还是接着做原来的事]\n{text}");
+                }
                 // 「/技能名」开头：把这个 Skill 的正文附在消息里（相当于强制调用）
                 if let Some(rest) = text.strip_prefix('/') {
                     let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
@@ -346,6 +351,8 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
         if cancel.is_cancelled() {
             return Ok(());
         }
+        // 用户插话：上一步的工具都执行完了，这时放进对话，这一步模型就能读到
+        crate::sessions::take_steer(st, session_id, run_id).await;
         // 每步重建工具与提示词（引用的 worker、MCP 状态、记忆可能变了）
         // 内置浏览器：最后发消息的设备开着浏览器且在线（docs/browser.md 4.1）
         let browser_token = if caps.web && !is_task_run { browser::device(st, session_id).await } else { None };
@@ -490,6 +497,10 @@ pub async fn run(st: &St, session_id: &str, run_id: &str, cancel: Token) -> Resu
                     continue;
                 }
                 bail!("模型没有返回内容，请重试或换一个模型");
+            }
+            // 回答的时候用户插了话：接着这一轮回应，不结束
+            if crate::sessions::has_steer(st, session_id, run_id) {
+                continue;
             }
             break;
         }

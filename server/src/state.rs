@@ -133,6 +133,8 @@ pub struct ActiveRun {
     pub run_id: String,
     pub user_id: String,
     pub queue: VecDeque<QueuedMsg>,
+    /// 插话：这一轮下一次调用模型前放进对话
+    pub steer: Vec<QueuedMsg>,
     pub task_run_id: Option<String>,
     pub cancel: limon_llm::tokio_util_cancel::Token,
     pub cancelled: bool,

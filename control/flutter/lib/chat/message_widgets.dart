@@ -136,7 +136,7 @@ class UserBubble extends StatelessWidget {
         ),
         for (final d in m.delivered) _DeliveredLine(d, m, wname(d.workerId)),
         const SizedBox(height: 3),
-        Text('${fmtMsgTime(m.createdAt)}${m.queued ? ' · 排队中' : ''}', style: TextStyle(fontSize: c.small - 1, color: c.text2)),
+        Text('${fmtMsgTime(m.createdAt)}${m.queued ? (m.steer ? ' · 插话，等 AI 读到' : ' · 排队中，这一轮完成后发送') : ''}', style: TextStyle(fontSize: c.small - 1, color: c.text2)),
       ]),
     );
   }

@@ -140,6 +140,7 @@ pub async fn insert_message(st: &St, session_id: &str, mut m: Message) -> ApiRes
         m.created_at = now_ms();
     }
     m.queued = false;
+    m.steer = false;
     let sid = session_id.to_string();
     let preview = preview_of(&m);
     let m = st
@@ -250,7 +251,7 @@ async fn start_run_inner(st: &St, session_id: &str, task_run_id: Option<String>)
         if runs.contains_key(&s.id) {
             return Err(ApiErr::conflict("busy", "这个会话正在运行"));
         }
-        runs.insert(s.id.clone(), ActiveRun { run_id: run_id.clone(), user_id: s.user_id.clone(), queue: VecDeque::new(), task_run_id, cancel: cancel.clone(), cancelled: false, started: Instant::now() });
+        runs.insert(s.id.clone(), ActiveRun { run_id: run_id.clone(), user_id: s.user_id.clone(), queue: VecDeque::new(), steer: Vec::new(), task_run_id, cancel: cancel.clone(), cancelled: false, started: Instant::now() });
     }
     set_status(st, &s.id, SessionStatus::Running).await;
     st.to_subscribers(&s.id, ServerWs::Event { session_id: s.id.clone(), event: SessionEvent::RunStarted { run_id: run_id.clone() } });
@@ -274,6 +275,8 @@ pub struct Extra {
     pub refs: Vec<FileRef>,
     pub deliver_worker: Option<String>,
     pub ui_answer: Option<UiAnswer>,
+    /// AI 正在工作时插话（否则排队）
+    pub steer: bool,
 }
 
 /// 用户发消息：空闲就落库并开跑；正在跑就排队。
@@ -284,7 +287,12 @@ pub async fn post_user_message_ex(st: &St, s: &Session, text: String, attachment
         if let Some(r) = runs.get_mut(&s.id) {
             m.session_id = s.id.clone();
             m.queued = true;
-            r.queue.push_back(QueuedMsg { message: m.clone(), model });
+            if extra.steer {
+                m.steer = true;
+                r.steer.push(QueuedMsg { message: m.clone(), model });
+            } else {
+                r.queue.push_back(QueuedMsg { message: m.clone(), model });
+            }
             return Ok(m);
         }
     }
@@ -294,6 +302,32 @@ pub async fn post_user_message_ex(st: &St, s: &Session, text: String, attachment
     let saved = insert_message(st, &s.id, m).await?;
     start_run(st, &s.id, None).await?;
     Ok(saved)
+}
+
+/// agent loop 每步调用模型前：把插话落库进对话（排在已执行完的工具结果之后）。返回放进去了几条。
+pub async fn take_steer(st: &St, session_id: &str, run_id: &str) -> usize {
+    let list = {
+        let mut runs = st.runs.lock();
+        match runs.get_mut(session_id) {
+            Some(r) if r.run_id == run_id => std::mem::take(&mut r.steer),
+            _ => return 0,
+        }
+    };
+    let n = list.len();
+    for q in list {
+        if let Some(m) = &q.model {
+            if let Ok(Some(s)) = load_session(st, session_id).await {
+                let _ = switch_model(st, &s, m).await;
+            }
+        }
+        let _ = insert_message(st, session_id, q.message).await;
+    }
+    n
+}
+
+/// 还有没放进对话的插话
+pub fn has_steer(st: &St, session_id: &str, run_id: &str) -> bool {
+    st.runs.lock().get(session_id).map(|r| r.run_id == run_id && !r.steer.is_empty()).unwrap_or(false)
 }
 
 pub async fn switch_model(st: &St, s: &Session, m: &ModelRef) -> ApiResult<()> {
@@ -337,10 +371,11 @@ pub async fn finish_run(st: &St, session_id: &str, run_id: &str, status: &str, e
         let title = load_session(st, session_id).await.ok().flatten().map(|s| s.title).unwrap_or_default();
         crate::notify::notify(st, &run.user_id, "session_error", &format!("会话出错：{}", if title.is_empty() { "新会话" } else { &title }), error, Some(session_id), None).await;
     }
-    if !run.queue.is_empty() && !run.cancelled {
+    // 这一轮没来得及读到的插话（如停在等作答的组件上）与排队消息一样，接着开下一轮
+    if (!run.queue.is_empty() || !run.steer.is_empty()) && !run.cancelled {
         let Some(s) = load_session(st, session_id).await.ok().flatten() else { return };
         let mut last_model = None;
-        for q in run.queue {
+        for q in run.steer.into_iter().chain(run.queue) {
             if let Some(m) = q.model {
                 last_model = Some(m);
             }
@@ -364,6 +399,7 @@ pub fn cancel(st: &St, session_id: &str) {
     if let Some(r) = runs.get_mut(session_id) {
         r.cancelled = true;
         r.queue.clear();
+        r.steer.clear();
         r.cancel.cancel();
     }
     drop(runs);

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, h, nextTick, ref, watch, type Component } from 'vue'
-import { ArrowUp, Check, File as FileIcon, FileText, Folder, FolderOpen, HardDriveDownload, Image as ImageIcon, Monitor, Plus, Square, Upload, X } from 'lucide-vue-next'
+import { ArrowUp, Check, ListEnd, File as FileIcon, FileText, Folder, FolderOpen, HardDriveDownload, Image as ImageIcon, Monitor, Plus, Square, Upload, X } from 'lucide-vue-next'
 import InfoTip from '@/components/InfoTip.vue'
 import type { SessionCtl } from '../session'
 import { chat, chatPrefs, workerName } from '../store'
@@ -15,7 +15,48 @@ const s = ctl.s
 const fileInput = ref<HTMLInputElement | null>(null)
 const ta = ref<{ focus: () => void; $el?: HTMLElement } | null>(null)
 
-const placeholder = computed(() => `给 ${ctl.agent.value?.name || 'Limon'} 发消息`)
+const modKey = isMac ? '⌘' : 'Ctrl+'
+const placeholder = computed(() => {
+  if (!s.busy) return `给 ${ctl.agent.value?.name || 'Limon'} 发消息`
+  // AI 工作中：发送是插话，排队要另外选（手机宽度没有快捷键，说长按）
+  if (ui.compact) return 'AI 工作中：点发送插话，长按发送可排队'
+  return chatPrefs.sendKey === 'mod' ? `AI 工作中：${modKey}Enter 插话，${modKey}Shift+Enter 排队` : `AI 工作中：Enter 插话，${modKey}Enter 排队`
+})
+const hasContent = computed(() => !!(s.text.trim() || s.files.length || s.refs.length))
+
+// 发送按钮长按（手机）/ 右键（电脑）：选插话还是排队
+const sendMenuOpen = ref(false)
+let pressTimer: ReturnType<typeof setTimeout> | undefined
+let longPressed = false
+function pressStart() {
+  if (!s.busy) return
+  longPressed = false
+  pressTimer = setTimeout(() => {
+    longPressed = true
+    sendMenuOpen.value = true
+  }, 450)
+}
+function pressEnd() {
+  clearTimeout(pressTimer)
+}
+const sendMenu = computed(() => ({
+  items: [
+    { key: 'steer', icon: icon(ArrowUp), label: '插话' },
+    { key: 'queue', icon: icon(ListEnd), label: '完成后再发（排队）' },
+  ],
+  onClick: (info: { key: string | number }) => {
+    sendMenuOpen.value = false
+    submit(info.key === 'queue')
+  },
+}))
+function onSendClick() {
+  // 长按已经弹了菜单：这次松手不算点击
+  if (longPressed) {
+    longPressed = false
+    return
+  }
+  submit()
+}
 const canBrowse = computed(() => ctl.computerAllowed.value && chat.workers.some((w) => w.online))
 
 const icon = (c: Component) => () => h(c, { size: 15, strokeWidth: 1.8 })
@@ -147,15 +188,23 @@ function onKeydown(e: KeyboardEvent) {
   }
   if (e.key !== 'Enter') return
   const mod = e.metaKey || e.ctrlKey
-  if (chatPrefs.sendKey === 'mod' ? mod : !e.shiftKey && !mod && !ui.compact) {
+  if (chatPrefs.sendKey === 'mod') {
+    // Cmd/Ctrl+Enter 发送（AI 工作中是插话），再加 Shift 是排队
+    if (!mod) return
     e.preventDefault()
-    submit()
+    submit(e.shiftKey)
+    return
   }
+  if (e.shiftKey || e.altKey || e.isComposing) return
+  // Enter 发送（AI 工作中是插话）；Cmd/Ctrl+Enter：AI 工作中排队，空闲时照常发送。手机宽度回车换行
+  if (ui.compact && !mod) return
+  e.preventDefault()
+  submit(mod)
 }
 
-async function submit() {
+async function submit(queue = false) {
   if (!ctl.canSend.value) return
-  await ctl.send()
+  await ctl.send(queue)
   nextTick(() => ta.value?.focus())
 }
 
@@ -257,11 +306,29 @@ const sendHint = computed(() => (chatPrefs.sendKey === 'mod' ? `${isMac ? '⌘' 
             @paste="onPaste"
           />
         </div>
-        <a-tooltip v-if="s.busy && !s.text.trim() && !s.files.length && !s.refs.length" title="停止">
+        <!-- AI 工作中：停止一直在；有内容时旁边多一个发送（点 = 插话，长按 / 右键选排队） -->
+        <a-tooltip v-if="s.busy" title="停止">
           <button type="button" class="round send stop" aria-label="停止" @click="ctl.stop()"><Square :size="13" fill="currentColor" /></button>
         </a-tooltip>
-        <a-tooltip v-else :title="ui.compact ? undefined : sendHint" :mouse-enter-delay="0.6">
-          <button type="button" class="round send" :disabled="!ctl.canSend.value" aria-label="发送" @click="submit"><ArrowUp :size="18" :stroke-width="2.2" /></button>
+        <a-dropdown v-if="s.busy && hasContent" v-model:open="sendMenuOpen" :trigger="['contextmenu']" :menu="sendMenu" placement="topRight">
+          <a-tooltip :title="ui.compact ? undefined : '插话（右键可选排队）'" :mouse-enter-delay="0.6">
+            <button
+              type="button"
+              class="round send"
+              :disabled="!ctl.canSend.value"
+              aria-label="插话"
+              @click="onSendClick"
+              @touchstart.passive="pressStart"
+              @touchend="pressEnd"
+              @touchcancel="pressEnd"
+              @mousedown="pressStart"
+              @mouseup="pressEnd"
+              @mouseleave="pressEnd"
+            ><ArrowUp :size="18" :stroke-width="2.2" /></button>
+          </a-tooltip>
+        </a-dropdown>
+        <a-tooltip v-else-if="!s.busy" :title="ui.compact ? undefined : sendHint" :mouse-enter-delay="0.6">
+          <button type="button" class="round send" :disabled="!ctl.canSend.value" aria-label="发送" @click="submit()"><ArrowUp :size="18" :stroke-width="2.2" /></button>
         </a-tooltip>
       </div>
     </div>

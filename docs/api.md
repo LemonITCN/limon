@@ -88,7 +88,7 @@
 | DELETE | `/api/sessions/{sid}` | 删除会话与消息、附件 |
 | GET | `/api/sessions/{sid}/mcp` | 这个会话可选的全部 MCP（服务器的 + 引用的每台 worker 的），每项带 `enabled_in_session` |
 | GET | `/api/sessions/{sid}/messages?after_seq=0&limit=200` | `[Message]` 按 seq 正序；`before_seq=<seq>` 取这条之前最近的 limit 条（先用很大的 before_seq 取最新一页，再往前翻） |
-| POST | `/api/sessions/{sid}/messages` | `{text, attachments: [attachment_id], model?}` → `Message`（正在跑时排队，返回的消息 `queued: true`） |
+| POST | `/api/sessions/{sid}/messages` | `{text, attachments: [attachment_id], model?, mode?}` → `Message`。正在跑时：`mode: "steer"` 插话（返回 `queued: true, steer: true`，这一轮下一步就读到）；`"queue"` 或不填排队（返回 `queued: true`，本轮结束后再发）。落库时会再推一次同 id 的消息（有 seq、不再 queued） |
 | POST | `/api/sessions/{sid}/cancel` | 停止当前一轮并清空排队 |
 | POST | `/api/sessions/{sid}/confirm` | `{confirm_id, approve, choice?}`：确认卡片有 `choices` 时带上选了哪个 `value`（拒绝类选项发 `approve: false`）；不带 `choice` 的同意按第一个选项算。`browser_secret` 卡片不能用它同意，只能用它取消（`approve: false`） |
 | POST | `/api/sessions/{sid}/secret` | `{confirm_id, credential_id?, username?, password?, save, values: {字段序号: 值}}` → `{}`：提交「填写登录信息」卡片（docs/worker-browser.md 3.4）。选保存过的账号时只带 `credential_id`；新填时带 `username`、`password`，`save` 为保存这个账号；验证码等其他字段按 `secret.fields` 里的序号（从 0 起）放进 `values`。内容只经内存送到 worker 浏览器，不进对话记录 |
