@@ -140,7 +140,6 @@ pub async fn insert_message(st: &St, session_id: &str, mut m: Message) -> ApiRes
         m.created_at = now_ms();
     }
     m.queued = false;
-    m.steer = false;
     let sid = session_id.to_string();
     let preview = preview_of(&m);
     let m = st
@@ -375,7 +374,11 @@ pub async fn finish_run(st: &St, session_id: &str, run_id: &str, status: &str, e
     if (!run.queue.is_empty() || !run.steer.is_empty()) && !run.cancelled {
         let Some(s) = load_session(st, session_id).await.ok().flatten() else { return };
         let mut last_model = None;
-        for q in run.steer.into_iter().chain(run.queue) {
+        // 没来得及读到的插话到了新一轮就是普通消息
+        for q in run.steer.into_iter().map(|mut q| {
+            q.message.steer = false;
+            q
+        }).chain(run.queue) {
             if let Some(m) = q.model {
                 last_model = Some(m);
             }

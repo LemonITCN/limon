@@ -92,8 +92,8 @@ async fn to_openai(st: &St, history: &[Message], vision: bool, skills: &[crate::
                 out.push(json!({"role": "assistant", "content": "好的，我了解之前的情况了。"}));
             }
             MsgRole::User => {
-                // 紧跟在工具结果后面的用户消息是这一轮里的插话（docs/spec.md 插话与排队）
-                let interject = out.last().and_then(|v| v.get("role")).and_then(|r| r.as_str()) == Some("tool");
+                // 这一轮里的插话（docs/spec.md 插话与排队）：落库时保留 steer 标记
+                let interject = m.steer;
                 flush(&mut out, &mut pending_images, &mut open_calls);
                 let mut text = m.text.clone();
                 if interject {

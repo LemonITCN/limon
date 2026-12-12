@@ -537,7 +537,7 @@ pub struct Message {
     pub created_at: i64,
     #[serde(default)]
     pub queued: bool,
-    /// 插话（queued 时）：AI 这一轮还在跑，下一步就读到；否则是排队，这一轮结束后才发
+    /// 插话：AI 这一轮还在跑时发的，下一步就读到（queued 时还没进对话；落库后保留，给模型标成插话）。否则是排队，这一轮结束后才发
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
     /// 用户消息引用的 worker 上的文件 / 文件夹
