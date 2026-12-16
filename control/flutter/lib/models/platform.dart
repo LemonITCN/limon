@@ -324,7 +324,7 @@ class TaskInput {
     List<String>? disabledMcp,
     this.schedule = const TaskSchedule.cron('0 9 * * *'),
     this.missed = 'catch_up',
-    this.reuseSession = false,
+    this.reuseSession = true,
     this.notifySuccess = false,
     this.notifyFailure = true,
     this.enabled = true,

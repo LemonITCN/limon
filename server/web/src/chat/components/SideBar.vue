@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, ref, type Component } from 'vue'
+import { computed, h, reactive, ref, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Bell,
@@ -53,6 +53,13 @@ function onScroll(e: Event) {
 }
 
 const icon = (c: Component) => () => h(c, { size: 15, strokeWidth: 1.8 })
+
+/** 菜单开着的那一行：鼠标移开后「更多」按钮也要留着，不然弹出的菜单失去参照会跑到左上角 */
+const menuOpen = reactive({ more: '', ctx: '' })
+function onMenuOpen(which: 'more' | 'ctx', id: string, open: boolean) {
+  if (open) menuOpen[which] = id
+  else if (menuOpen[which] === id) menuOpen[which] = ''
+}
 
 function menuFor(s: api.Session) {
   return {
@@ -146,8 +153,8 @@ const accountMenu = computed(() => ({
     <div class="list" @scroll.passive="onScroll">
       <div v-for="g in groups" :key="g.key" class="group">
         <div class="group-title">{{ g.label }}</div>
-        <a-dropdown v-for="s in g.items" :key="s.id" :trigger="['contextmenu']" :menu="menuFor(s)">
-          <div class="item" :class="{ active: s.id === activeId }" role="link" tabindex="0" @click="go('/c/' + s.id)" @keydown.enter="go('/c/' + s.id)">
+        <a-dropdown v-for="s in g.items" :key="s.id" :trigger="['contextmenu']" :menu="menuFor(s)" @open-change="(o: boolean) => onMenuOpen('ctx', s.id, o)">
+          <div class="item" :class="{ active: s.id === activeId, 'menu-open': menuOpen.more === s.id || menuOpen.ctx === s.id, 'more-open': menuOpen.more === s.id }" role="link" tabindex="0" @click="go('/c/' + s.id)" @keydown.enter="go('/c/' + s.id)">
             <AgentBadge v-if="s.agent_id && agentOf(s.agent_id)" :icon="agentOf(s.agent_id)!.icon" :color="agentOf(s.agent_id)!.color" :size="18" class="item-agent" />
             <div class="item-main">
               <div class="item-title">
@@ -160,10 +167,12 @@ const accountMenu = computed(() => ({
               </div>
             </div>
             <div class="item-side">
-              <span v-if="statusOf(s) === 'running'" class="spin" aria-label="运行中" />
-              <span v-else-if="statusOf(s)" class="dot" :class="statusOf(s)" :aria-label="statusOf(s) === 'confirm' ? '等待确认' : '出错'" />
-              <span v-else class="time">{{ timeLabel(s.updated_at) }}</span>
-              <a-dropdown :trigger="['click']" :menu="menuFor(s)" placement="bottomRight">
+              <span class="state">
+                <span v-if="statusOf(s) === 'running'" class="spin" role="img" aria-label="运行中" />
+                <span v-else-if="statusOf(s)" class="dot" :class="statusOf(s)" role="img" :aria-label="statusOf(s) === 'confirm' ? '等待确认' : '出错'" />
+                <span v-else class="time">{{ timeLabel(s.updated_at) }}</span>
+              </span>
+              <a-dropdown :trigger="['click']" :menu="menuFor(s)" placement="bottomRight" @open-change="(o: boolean) => onMenuOpen('more', s.id, o)">
                 <button type="button" class="more" aria-label="更多" @click.stop><MoreHorizontal :size="16" /></button>
               </a-dropdown>
             </div>
@@ -292,7 +301,8 @@ const accountMenu = computed(() => ({
   outline: none;
 }
 .item:hover,
-.item:focus-visible {
+.item:focus-visible,
+.item.menu-open {
   background: var(--ch-hover);
 }
 .item.active {
@@ -346,10 +356,19 @@ const accountMenu = computed(() => ({
   min-width: 28px;
   height: 24px;
 }
+/* 右侧平时显示状态（运行中 / 等待确认 / 出错）或时间；悬停、键盘聚焦、菜单开着时原地换成「更多」按钮，两者不同时出现 */
+.state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+}
 .time {
   font-size: 11.5px;
   color: var(--lm-text-3);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .more {
   position: absolute;
@@ -358,29 +377,49 @@ const accountMenu = computed(() => ({
   display: none;
   align-items: center;
   justify-content: center;
-  width: 26px;
+  width: 28px;
   height: 24px;
   border: 0;
   border-radius: 6px;
-  background: var(--ch-hover);
+  background: transparent;
   color: var(--lm-text-2);
   cursor: pointer;
 }
-.item:hover .more,
+.more:hover,
+.item.more-open .more {
+  background: var(--ch-active);
+  color: var(--lm-text);
+}
 .more:focus-visible,
-.more[aria-expanded='true'] {
+.item.menu-open .more {
   display: inline-flex;
 }
-.item:hover .time {
+.item-side:has(.more:focus-visible) .state,
+.item.menu-open .state {
   visibility: hidden;
 }
+@media (hover: hover) {
+  .item:hover .more {
+    display: inline-flex;
+  }
+  .item:hover .state {
+    visibility: hidden;
+  }
+}
+/* 触屏没有悬停：「更多」常驻，状态排在它左边，时间不显示 */
 @media (hover: none) {
+  .item-side {
+    gap: 2px;
+  }
   .more {
     display: inline-flex;
     position: static;
-    background: transparent;
   }
-  .time {
+  .state {
+    visibility: visible !important;
+    min-width: 0;
+  }
+  .state:has(.time) {
     display: none;
   }
 }

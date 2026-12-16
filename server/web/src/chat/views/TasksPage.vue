@@ -80,7 +80,7 @@ function blank(): api.TaskInput {
     disabled_mcp: [],
     schedule: { kind: 'cron', expr: '0 9 * * *', tz: '' },
     missed: 'catch_up',
-    reuse_session: false,
+    reuse_session: true,
     notify: { on_success: false, on_failure: true },
     enabled: true,
   }

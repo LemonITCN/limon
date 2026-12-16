@@ -6,7 +6,9 @@
 - task_run 执行：执行会话有本任务的笔记与数据工具、没有管理工具，写的数据跨次保留；
 - 执行结果作为卡片发回管理会话，模型在下一轮能看到；
 - 管理会话删掉后照常执行，不报错，记录被清掉；
-- task_delete 连同数据一起删。
+- task_delete 连同数据一起删；
+- 新建的任务默认沿用同一个会话：每次执行接着上次的会话，会话删了下次新建一个再沿用；
+  改过的任务设置下次执行就生效；从「每次新开」改成「沿用」时接着最近一次的会话并去掉标题里的时间。
 
 用法：scripts/e2e_tasks.py <二进制目录>
 """
@@ -101,6 +103,7 @@ try:
     assert tasks[0]["permission"] == "confirm" and tasks[0]["model"] == model, tasks[0]
     tid = tasks[0]["id"]
     assert req("GET", f"/api/tasks/{tid}/runs", token=a) == [], "新建后不能自动试跑"
+    assert tasks[0]["reuse_session"] is True, "聊天里新建的任务默认沿用同一个会话"
     print("✓ 确认后建成，模型和档位沿用会话，管理会话是这个会话，没有自动试跑")
 
     # 修改：卡片标出改前改后
@@ -144,6 +147,12 @@ try:
     assert last_text(runs[0]["session_id"], a) == "RUN2: 笔记=有", last_text(runs[0]["session_id"], a)
     print("✓ 聊天里能改笔记；下一次执行看得到笔记和数据表")
 
+    # 默认沿用：第二次执行接着第一次的会话，标题是任务名
+    assert runs[0]["session_id"] == run_sid, runs
+    assert req("GET", f"/api/sessions/{run_sid}", token=a)["title"] == "每日追剧"
+    assert len([m for m in messages(run_sid, a) if m["role"] == "user"]) == 2
+    print("✓ 默认沿用同一个会话：第二次执行接着第一次的会话")
+
     # 管理会话删掉后照常执行
     req("DELETE", f"/api/sessions/{sid}", token=a)
     req("POST", f"/api/tasks/{tid}/run", token=a)
@@ -152,6 +161,52 @@ try:
     t = req("GET", f"/api/tasks/{tid}", token=a)
     assert t["origin_session_id"] is None, t["origin_session_id"]
     print("✓ 管理会话删掉后照常执行、不报错，记录被清掉")
+    assert runs[0]["session_id"] == run_sid, runs
+
+    # 沿用的会话被删：下一次新建一个，再下一次接着新的
+    req("DELETE", f"/api/sessions/{run_sid}", token=a)
+    req("POST", f"/api/tasks/{tid}/run", token=a)
+    runs = wait_run(tid, a, 4)
+    new_sid = runs[0]["session_id"]
+    assert runs[0]["status"] == "success" and new_sid != run_sid, runs[0]
+    assert req("GET", f"/api/sessions/{new_sid}", token=a)["title"] == "每日追剧"
+    req("POST", f"/api/tasks/{tid}/run", token=a)
+    runs = wait_run(tid, a, 5)
+    assert runs[0]["session_id"] == new_sid, runs[0]
+    print("✓ 沿用的会话被删后，下一次新建一个，之后接着用新的")
+
+    # 任务改了档位：沿用的会话下一次执行按新设置跑
+    body = {k: t[k] for k in ("name", "workers", "model", "prompt", "permission", "disabled_mcp", "schedule", "missed", "reuse_session", "notify", "enabled")}
+    req("PUT", f"/api/tasks/{tid}", {**body, "permission": "full"}, token=a)
+    req("POST", f"/api/tasks/{tid}/run", token=a)
+    runs = wait_run(tid, a, 6)
+    assert runs[0]["session_id"] == new_sid and req("GET", f"/api/sessions/{new_sid}", token=a)["permission"] == "full", runs[0]
+    print("✓ 任务改了设置，沿用的会话下一次按新设置执行")
+
+    # 每次新开的任务：每次一个新会话；改成沿用后接着最近一次的会话，标题去掉时间
+    each = req("POST", "/api/tasks", {**body, "name": "每次新开", "reuse_session": False}, token=a)
+    assert each["reuse_session"] is False, each
+    eid = each["id"]
+    req("POST", f"/api/tasks/{eid}/run", token=a)
+    wait_run(eid, a, 1)
+    req("POST", f"/api/tasks/{eid}/run", token=a)
+    runs = wait_run(eid, a, 2)
+    old_sid, last_sid = runs[1]["session_id"], runs[0]["session_id"]
+    assert old_sid != last_sid, runs
+    assert req("GET", f"/api/sessions/{last_sid}", token=a)["title"].startswith("每次新开 · ")
+    req("PUT", f"/api/tasks/{eid}", {**body, "name": "每次新开", "reuse_session": True}, token=a)
+    assert req("GET", f"/api/sessions/{last_sid}", token=a)["title"] == "每次新开"
+    assert req("GET", f"/api/sessions/{old_sid}", token=a)["title"].startswith("每次新开 · "), "更早的会话不动"
+    req("POST", f"/api/tasks/{eid}/run", token=a)
+    runs = wait_run(eid, a, 3)
+    assert runs[0]["session_id"] == last_sid, runs[0]
+    # 不传 reuse_session 时按沿用
+    dflt = {k: v for k, v in body.items() if k != "reuse_session"}
+    made = req("POST", "/api/tasks", {**dflt, "name": "没传会话设置"}, token=a)
+    assert made["reuse_session"] is True, made
+    for x in (eid, made["id"]):
+        req("DELETE", f"/api/tasks/{x}", token=a)
+    print("✓ 每次新开的任务改成沿用后，接着最近一次的会话并去掉标题里的时间；更早的会话不动")
 
     # 在新会话里删除：连同数据
     sid2 = req("POST", "/api/sessions", {"model": model}, token=a)["id"]

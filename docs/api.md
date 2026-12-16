@@ -117,7 +117,7 @@
 | POST | `/api/tasks/{id}/data/delete` | `{table, keys?: [..], all?: bool}` → `{deleted}`：按 key 删行；`all: true` 删掉整张表 |
 | POST | `/api/tasks/{id}/data/rename` | `{table, to}` → `{ok: true}`：表改名，目标表名已存在时报错 |
 
-`TaskInput`：`{name, workers: [id], model: {provider_id, model_id}, prompt, permission, disabled_mcp: [id], schedule: {kind: "cron", expr, tz} | {kind: "interval", minutes} | {kind: "once", at}, missed: "catch_up"|"skip", reuse_session, notify: {on_success, on_failure}, enabled}`。
+`TaskInput`：`{name, workers: [id], model: {provider_id, model_id}, prompt, permission, disabled_mcp: [id], schedule: {kind: "cron", expr, tz} | {kind: "interval", minutes} | {kind: "once", at}, missed: "catch_up"|"skip", reuse_session, notify: {on_success, on_failure}, enabled}`。`reuse_session` 不传按 `true`（沿用同一个会话，会话被删后下次自动新建；`false` 是每次新建会话，见 docs/spec.md 8）。
 
 `Task` 在 `TaskInput` 的字段之外还有：`id, next_run_at, last_run, created_at, notes`（任务笔记）、`origin_session_id`（管理会话，执行结果发回这里，可能为空）、`tables: [{name, rows}]`（数据表概况）。笔记、管理会话、数据表不属于 `TaskInput`，表单保存不会改动它们（docs/spec.md 8.1–8.3）。
 

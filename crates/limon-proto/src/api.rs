@@ -826,7 +826,8 @@ pub struct TaskInput {
     /// catch_up / skip
     #[serde(default = "catch_up")]
     pub missed: String,
-    #[serde(default)]
+    /// 沿用同一个会话（默认）：上次的会话还在就接着用，被删了就新建一个；false = 每次新建
+    #[serde(default = "yes")]
     pub reuse_session: bool,
     #[serde(default)]
     pub notify: TaskNotify,

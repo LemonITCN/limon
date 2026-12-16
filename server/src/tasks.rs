@@ -218,17 +218,54 @@ pub async fn update_task(st: &St, old: &TaskRow, t: TaskInput) -> ApiResult<Task
     let now = now_ms();
     let next = next_run(&t.schedule, now, if t.schedule == old.input.schedule { old.created_at } else { now });
     let reset_session = !t.reuse_session;
-    let (id2, body, en) = (id.clone(), serde_json::to_string(&t).map_err(ApiErr::internal)?, t.enabled as i64);
+    // 从「每次新开」改成「沿用」：接着最近一次执行留下的那个会话（还在的话），没有就等下次执行新建
+    let switched = t.reuse_session && !old.input.reuse_session;
+    let adopt = if switched { latest_run_session(st, &id).await? } else { None };
+    // 那个会话的标题还是当初自动起的「任务名 · 时间」时，改成任务名；用户自己改过的不动
+    let retitle = adopt.as_ref().filter(|s| s.title.ends_with(&format!(" · {}", fmt_local(s.created_at)))).map(|_| t.name.clone());
+    let adopt_id = adopt.map(|s| s.id);
+    let (id2, body, en, aid) = (id.clone(), serde_json::to_string(&t).map_err(ApiErr::internal)?, t.enabled as i64, adopt_id.clone());
     st.db
         .call(move |c| {
             c.execute("UPDATE tasks SET body = ?1, enabled = ?2, next_run_at = ?3, pending_catch_up = 0 WHERE id = ?4", params![body, en, next, id2])?;
             if reset_session {
                 c.execute("UPDATE tasks SET session_id = NULL WHERE id = ?1", params![id2])?;
+            } else if switched {
+                c.execute("UPDATE tasks SET session_id = ?1 WHERE id = ?2", params![aid, id2])?;
+                if let (Some(sid), Some(title)) = (&aid, &retitle) {
+                    c.execute("UPDATE sessions SET title = ?1, title_auto = 0 WHERE id = ?2", params![title, sid])?;
+                }
             }
             Ok(())
         })
         .await?;
+    if let Some(sid) = &adopt_id {
+        crate::sessions::push_session(st, sid).await;
+    }
     to_api(st, load_task(st, &id).await?.ok_or_else(|| ApiErr::not_found("任务"))?).await
+}
+
+/// 最近一次执行用的会话；已经删掉（或那次没建会话）就是 None。
+async fn latest_run_session(st: &St, task_id: &str) -> ApiResult<Option<Session>> {
+    let tid = task_id.to_string();
+    let sid: Option<String> = st
+        .db
+        .call(move |c| c.query_row("SELECT session_id FROM task_runs WHERE task_id = ?1 AND session_id IS NOT NULL ORDER BY started_at DESC LIMIT 1", params![tid], |r| r.get(0)).optional())
+        .await?;
+    let Some(sid) = sid else { return Ok(None) };
+    Ok(crate::sessions::load_session(st, &sid).await?.filter(|s| s.source == "task" && s.task_id.as_deref() == Some(task_id)))
+}
+
+/// 沿用的会话按任务现在的设置执行：任务改过模型、电脑、档位、MCP 开关后，下一次执行就生效。
+async fn sync_session(st: &St, s: &Session, t: &TaskInput) -> ApiResult<()> {
+    crate::sessions::switch_model(st, s, &t.model).await?;
+    if s.permission == t.permission && s.workers == t.workers && s.disabled_mcp == t.disabled_mcp {
+        return Ok(());
+    }
+    let (sid, perm) = (s.id.clone(), t.permission.as_str());
+    let (ws, dm) = (serde_json::to_string(&t.workers).unwrap_or_default(), serde_json::to_string(&t.disabled_mcp).unwrap_or_default());
+    st.db.call(move |c| c.execute("UPDATE sessions SET permission = ?1, workers = ?2, disabled_mcp = ?3 WHERE id = ?4", params![perm, ws, dm, sid])).await?;
+    Ok(())
 }
 
 async fn remove(State(st): State<St>, a: Auth, Path(id): Path<String>) -> ApiResult<Json<Value>> {
@@ -577,13 +614,20 @@ pub async fn execute(st: &St, t: &TaskRow) -> ApiResult<String> {
         return Err(ApiErr::invalid("这个模型已不可用"));
     }
     let now = now_ms();
-    let reuse = t.input.reuse_session.then(|| t.session_id.clone()).flatten();
-    let reuse = match reuse {
-        Some(s) if crate::sessions::load_session(st, &s).await?.is_some() => Some(s),
-        _ => None,
+    // 沿用：上次的会话还在就接着用（按任务现在的设置），被删了就新建一个，之后沿用新的
+    let reuse = match t.input.reuse_session.then(|| t.session_id.clone()).flatten() {
+        Some(s) => crate::sessions::load_session(st, &s).await?,
+        None => None,
     };
     let session_id = match reuse {
-        Some(s) => s,
+        Some(s) => {
+            if st.runs.lock().contains_key(&s.id) {
+                record_run(st, &t.id, "skipped", "会话正在运行").await;
+                return Err(ApiErr::conflict("busy", "会话正在运行"));
+            }
+            sync_session(st, &s, &t.input).await?;
+            s.id
+        }
         None => {
             let sid = new_id();
             let title = if t.input.reuse_session { t.input.name.clone() } else { format!("{} · {}", t.input.name, fmt_local(now)) };

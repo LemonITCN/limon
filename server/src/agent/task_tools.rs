@@ -35,7 +35,7 @@ fn input_props(worker_labels: &[String]) -> serde_json::Map<String, Value> {
         "workers": workers,
         "permission": {"type": "string", "enum": ["readonly", "confirm", "full"], "description": "执行时的档位。没人看着时要调用 MCP、写文件或存网盘就填 full（确认卡片上会写明，用户点了才生效；电脑自身的上限更严时按更严的来）。confirm 会在插件调用和危险操作时停下来等人，无人值守会卡住。默认用当前会话的档位"},
         "missed": {"type": "string", "enum": ["catch_up", "skip"], "description": "到点时引用的电脑不在线：catch_up 等上线后补跑（默认）、skip 跳过"},
-        "reuse_session": {"type": "boolean", "description": "每次都在同一个会话里执行（能看到上次的对话），默认每次新建会话"},
+        "reuse_session": {"type": "boolean", "description": "默认 true：每次都接着同一个会话执行（能看到上次的对话；会话被用户删了，下次自动新建一个再接着用）。false：每次新建一个会话。用户没提就不要传"},
         "notify_on_success": {"type": "boolean", "description": "成功时发通知，默认 true"},
         "notify_on_failure": {"type": "boolean", "description": "失败时发通知，默认 true"},
         "enabled": {"type": "boolean", "description": "启用，默认 true；false 就是暂停"}
@@ -436,7 +436,7 @@ async fn run(ctx: &ExecCtx<'_>, reg: &Registry, referenced: &[String], name: &st
                 disabled_mcp: ctx.disabled_mcp.to_vec(),
                 schedule: Schedule::Interval { minutes: 60 },
                 missed: "catch_up".into(),
-                reuse_session: false,
+                reuse_session: true,
                 notify: TaskNotify { on_success: true, on_failure: true },
                 enabled: true,
             };
